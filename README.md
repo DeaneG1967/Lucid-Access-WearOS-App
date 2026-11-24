@@ -8,7 +8,7 @@ If the car is plugged in, an indicator replaces the nickname, and charging power
 
 The Charging button at the bottom has a ring surround if the car is plugged in, color coded for charging speed. When pressed, the Charging button takes the user to other screens where charge level and charging speed can be set.
 
-The Climate button at the bottom center shows climate status and when pressed, takes the user to Climate screens that control climate preconditioning and seat heating/cooling.
+The Climate button at the bottom center shows climate status and when pressed, takes the user to Climate screens that control climate preconditioning, seat heating/cooling, and windows.
 
 There's also a tiny yellow polling status dot that appears briefly at the very bottom of the screen each time the app polls Lucid's Cloud API. The app connects to the car through Lucid's cloud, so it works when both the car and the watch have access to the internet (WiFi or LTE) - the same mechanism as Lucid's phone app.
 
