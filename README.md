@@ -4,9 +4,9 @@ Battery SOC percentage is displayed at the top of the watchface. The battery ico
 
 The area below the Battery SOC% shows the car's chosen nickname when the car isn't plugged in for charging  The app can manage multiple Lucid vehicles on the same Lucid account - tap the vehicle nickname text to select a different vehicle.
 
-If the car is plugged in, an indicator replaces the nickname, and charging power is displayed. The charging power text and the lightning bolt to its left turn blue for RangeXChange discharging, Silver for zero charging power (plugged in but not charging), and green for charging. Tapping the charging current text issues a stop charging command to the car.
+If the car is plugged in, a lightning bolt indicator replaces the nickname, and charging power and remaining charging time are displayed. The charging power line turns blue for RangeXChange discharging, Silver for zero charging power (plugged in but not charging), and green for charging.
 
-The Charging button at the bottom has a ring surround if the car is plugged in, color coded for charging speed. When pressed, the Charging button takes the user to other screens where charge level and charging speed can be set.
+The Charging button at the bottom has a ring surround if the car is plugged in, color coded for charging speed. When pressed, the Charging button takes the user to other screens where charge level and charging speed can be set, and charging can be stopped.
 
 The Climate button at the bottom center shows climate status and when pressed, takes the user to Climate screens that control climate preconditioning, seat heating/cooling, and windows.
 
@@ -14,6 +14,7 @@ There's also a tiny yellow polling status dot that appears briefly at the very b
 
 The Frunk, Door Locks, and Trunk buttons ask for user confirmation before sending their request to the cloud for safety.
 
-<img width="480" height="480" alt="Home screen v2 0 0" src="https://github.com/user-attachments/assets/5a3d8be5-a14d-451d-8135-8b9d082bc8f3" />
+<img width="480" height="480" alt="Charging watchface" src="https://github.com/user-attachments/assets/40b2ade0-99f6-48df-b12b-b1c6a251c490" />
+
 
 
