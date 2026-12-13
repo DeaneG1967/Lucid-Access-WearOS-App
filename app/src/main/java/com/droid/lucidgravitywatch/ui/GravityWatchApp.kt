@@ -47,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -123,7 +124,6 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         onSetChargeLimit = viewModel::setChargeLimit,
         onSetChargeCurrentLimit = viewModel::setChargeCurrentLimit,
         onToggleCharging = viewModel::toggleCharging,
-        onStopCharging = viewModel::stopCharging,
         onFlashLights = viewModel::flashLights,
         onHonkHorn = viewModel::honkHorn,
         onSelectVehicle = viewModel::selectVehicle,
@@ -158,7 +158,6 @@ fun GravityWatchScreen(
     onSetChargeLimit: (Int) -> Unit = {},
     onSetChargeCurrentLimit: (Int) -> Unit = {},
     onToggleCharging: () -> Unit = {},
-    onStopCharging: () -> Unit = {},
     onFlashLights: () -> Unit = {},
     onHonkHorn: () -> Unit = {},
     onSelectVehicle: (String) -> Unit = {},
@@ -237,7 +236,6 @@ fun GravityWatchScreen(
                             onToggleFrunk = onToggleFrunk,
                             onToggleLock = onToggleLock,
                             onToggleRearTrunk = onToggleRearTrunk,
-                            onStopCharging = onStopCharging,
                             onOpenPage = onOpenPage,
                             onLogout = onLogout
                         )
@@ -616,8 +614,7 @@ private fun WatchTextEntryField(
 private enum class PendingConfirmationAction {
     FRUNK,
     UNLOCK,
-    TRUNK,
-    STOP_CHARGING
+    TRUNK
 }
 
 /**
@@ -639,7 +636,6 @@ private fun SimplifiedWatchDashboard(
     onToggleFrunk: () -> Unit,
     onToggleLock: () -> Unit,
     onToggleRearTrunk: () -> Unit,
-    onStopCharging: () -> Unit,
     onOpenPage: (WatchPage) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -704,11 +700,7 @@ private fun SimplifiedWatchDashboard(
             chargePercent >= 80 -> AuroraGreen
             else -> Color.White
         }
-        val powerColor = when {
-            vehicle.chargeRateKw < -0.1 -> CryoBlue
-            vehicle.chargeRateKw > 0.1 -> AuroraGreen
-            else -> LucidSilver
-        }
+        val powerColor = mainScreenChargingPowerColor(vehicle)
         val boltTint = if (vehicle.chargeState == ChargeState.EVSE_NOT_READY) {
             CrimsonAlert
         } else {
@@ -749,7 +741,14 @@ private fun SimplifiedWatchDashboard(
                 vehicle.chargeRateKw > 0.1 ||
                 vehicle.chargeRateKw < -0.1
             val statusLine = uiState.errorMessage ?: controlsLockedReason
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = if (statusLine == null && showChargingPower) {
+                    Modifier.padding(top = 3.dp)
+                } else {
+                    Modifier
+                }
+            ) {
                 if (uiState.hasMultipleVehicles) {
                     SwapVehicleButton(onClick = onOpenVehicleSelector)
                     Spacer(modifier = Modifier.width(4.dp))
@@ -788,7 +787,7 @@ private fun SimplifiedWatchDashboard(
                         )
                         Spacer(modifier = Modifier.width(2.dp))
                         Text(
-                            text = vehicle.formatChargingPowerKw(),
+                            text = formatMainScreenChargingPower(vehicle),
                             color = powerColor,
                             fontSize = 12.sp,
                             lineHeight = 12.sp,
@@ -797,9 +796,6 @@ private fun SimplifiedWatchDashboard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .offset(y = 1.dp)
-                                .clickable(enabled = controlsEnabled) {
-                                    pendingConfirmation = PendingConfirmationAction.STOP_CHARGING
-                                }
                                 .testTag("vehicle_nickname_text")
                         )
                     }
@@ -820,10 +816,11 @@ private fun SimplifiedWatchDashboard(
             }
         }
 
-        // Middle Section: Three Icon Buttons (Frunk, Door Lock/Unlock, Trunk) - 10% smaller, centered vertically on screen
+        // Middle Section: Three Icon Buttons (Frunk, Door Lock/Unlock, Trunk) - 10% smaller, shifted up 2dp from center
         Row(
             modifier = Modifier
                 .align(Alignment.Center)
+                .offset(y = (-2).dp)
                 .fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
@@ -885,14 +882,24 @@ private fun SimplifiedWatchDashboard(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(bottom = 4.dp + twentyPixelsInDp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.Bottom
         ) {
             val isChargePortOpen = vehicle.chargePortState.isOpen
+            val isWakingCar = uiState.isWakingVehicle && !uiState.isVehicleReachable
+            val previousChargingRingVisible = remember(vehicle.vehicleId) { booleanArrayOf(false) }
+            val chargingRingVisible = resolveChargingButtonRingVisible(
+                previouslyVisible = previousChargingRingVisible[0],
+                isChargePortOpen = isChargePortOpen,
+                isWakingCar = isWakingCar
+            )
+            SideEffect {
+                previousChargingRingVisible[0] = chargingRingVisible
+            }
             DrilldownNavButton(
                 icon = R.drawable.nav_ev_station_24px,
                 contentDesc = "Charging",
-                isActive = isChargePortOpen,
+                isActive = chargingRingVisible,
                 activeColor = powerColor,
                 onClick = { onOpenPage(WatchPage.CHARGING) },
                 enabled = controlsEnabled,
@@ -934,7 +941,7 @@ private fun SimplifiedWatchDashboard(
             )
         }
 
-        // Confirmation pop-up for Frunk, Unlock, Trunk, and Stop Charging actions
+        // Confirmation pop-up for Frunk, Unlock, and Trunk actions
         val activeConfirmation = pendingConfirmation
         if (activeConfirmation != null) {
             ConfirmationOverlay(
@@ -942,7 +949,6 @@ private fun SimplifiedWatchDashboard(
                     PendingConfirmationAction.FRUNK -> if (vehicle.frunkState.isOpen) "Close Frunk?" else "Open Frunk?"
                     PendingConfirmationAction.UNLOCK -> "Unlock Doors?"
                     PendingConfirmationAction.TRUNK -> if (vehicle.rearTrunkState.isOpen) "Close Trunk?" else "Open Trunk?"
-                    PendingConfirmationAction.STOP_CHARGING -> "Stop Charging?"
                 },
                 onCancel = { pendingConfirmation = null },
                 onConfirm = {
@@ -951,7 +957,6 @@ private fun SimplifiedWatchDashboard(
                         PendingConfirmationAction.FRUNK -> onToggleFrunk()
                         PendingConfirmationAction.UNLOCK -> onToggleLock()
                         PendingConfirmationAction.TRUNK -> onToggleRearTrunk()
-                        PendingConfirmationAction.STOP_CHARGING -> onStopCharging()
                     }
                 }
             )
@@ -991,6 +996,64 @@ private fun DrilldownNavButton(
                 modifier = Modifier.size(26.dp)
             )
         }
+    }
+}
+
+internal const val UNKNOWN_SESSION_MINUTES_REMAINING = 65535
+
+/**
+ * Determines whether the main-screen Charging button active ring should be visible.
+ * While in the Waking Car state, the ring is not allowed to change from hidden to visible.
+ */
+internal fun resolveChargingButtonRingVisible(
+    previouslyVisible: Boolean,
+    isChargePortOpen: Boolean,
+    isWakingCar: Boolean
+): Boolean = if (isWakingCar) {
+    previouslyVisible && isChargePortOpen
+} else {
+    isChargePortOpen
+}
+
+/**
+ * Main-screen charging power color:
+ * - [CryoBlue] when in V2X_mode (`READY_TO_DISCHARGE` or `DISCHARGING`)
+ * - [AuroraGreen] when charging (`chargeRateKw > 0.1`)
+ * - [LucidSilver] otherwise
+ */
+internal fun mainScreenChargingPowerColor(vehicle: GravityVehicleSnapshot): Color = when {
+    vehicle.chargeState.isV2xMode -> CryoBlue
+    vehicle.chargeRateKw > 0.1 -> AuroraGreen
+    else -> LucidSilver
+}
+
+/**
+ * Formats the main-screen charging power string:
+ * - In V2X_mode (`READY_TO_DISCHARGE` or `DISCHARGING`) or negative charging power (`< -0.1 kW`):
+ *   `"<kW> kW (V2X)"` (no time remaining)
+ * - Non-discharging power (`> -0.1 kW`) with unknown time remaining (`== 65535`): `"<kW> kW · -- left"`
+ * - Positive charging power (`> 0.1 kW`) with known time remaining (`!= 65535`):
+ *   `"<kW> kW · Xh Ym left"` when hours > 0, or `"<kW> kW · Ym left"` when 0 hours remain (no leading zeros).
+ * - Otherwise (e.g., 0 kW without 65535 sentinel): `"<kW> kW"`
+ */
+internal fun formatMainScreenChargingPower(vehicle: GravityVehicleSnapshot): String {
+    val powerText = vehicle.formatChargingPowerKw()
+    val minutesRemaining = vehicle.sessionMinutesRemaining
+    return when {
+        vehicle.chargeState.isV2xMode || vehicle.chargeRateKw < -0.1 -> "$powerText (V2X)"
+        vehicle.chargeRateKw > -0.1 && minutesRemaining == UNKNOWN_SESSION_MINUTES_REMAINING ->
+            "$powerText · -- left"
+        vehicle.chargeRateKw > 0.1 && minutesRemaining != UNKNOWN_SESSION_MINUTES_REMAINING -> {
+            val clampedMinutes = minutesRemaining.coerceAtLeast(0)
+            val hours = clampedMinutes / 60
+            val minutes = clampedMinutes % 60
+            if (hours > 0) {
+                "$powerText · ${hours}h ${minutes}m left"
+            } else {
+                "$powerText · ${minutes}m left"
+            }
+        }
+        else -> powerText
     }
 }
 

@@ -36,9 +36,11 @@ import com.droid.lucidgravitywatch.model.SeatClimateMode
 import com.droid.lucidgravitywatch.model.SteeringWheelHeaterLevel
 import com.droid.lucidgravitywatch.model.VehicleModel
 import com.droid.lucidgravitywatch.model.WalkawayState
+import com.droid.lucidgravitywatch.theme.AuroraGreen
 import com.droid.lucidgravitywatch.theme.CrimsonAlert
 import com.droid.lucidgravitywatch.theme.CryoBlue
 import com.droid.lucidgravitywatch.theme.LucidGravityWatchTheme
+import com.droid.lucidgravitywatch.theme.LucidSilver
 import com.droid.lucidgravitywatch.theme.ThermalAmber
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchUiState
 import com.droid.lucidgravitywatch.viewmodel.WatchPage
@@ -162,7 +164,6 @@ class GravityWatchAppUiTest {
         var frunkClicked = false
         var lockClicked = false
         var trunkClicked = false
-        var stopChargingClicked = false
         val openedPages = mutableListOf<WatchPage>()
         val currentVehicle = mutableStateOf(sampleGravity)
 
@@ -183,32 +184,36 @@ class GravityWatchAppUiTest {
                         currentVehicle.value = currentVehicle.value.copy(lockState = LockState.UNLOCKED)
                     },
                     onToggleRearTrunk = { trunkClicked = true },
-                    onStopCharging = { stopChargingClicked = true },
                     onOpenPage = { openedPages += it }
                 )
             }
         }
 
-        // Verify charge level at top; sampleGravity has chargeRateKw = 19.2 (> 0.1kW) -> nearest kW "19 kW"
+        // Verify charge level at top; sampleGravity has chargeRateKw = 19.2 (> 0.1kW) and sessionMinutesRemaining = 18
         composeTestRule.onNodeWithTag("charge_level_text").assertIsDisplayed()
         composeTestRule.onNodeWithText("84%").assertIsDisplayed()
         composeTestRule.onNodeWithTag("charging_bolt_icon").assertIsDisplayed()
-        composeTestRule.onNodeWithText("19 kW").assertIsDisplayed()
+        composeTestRule.onNodeWithText("19 kW · 18m left").assertIsDisplayed()
 
-        // Tapping charging power text opens "Stop Charging?" confirmation dialog
-        composeTestRule.onNodeWithText("19 kW").performClick()
-        org.junit.Assert.assertFalse(stopChargingClicked)
-        composeTestRule.onNodeWithText("Stop Charging?").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
-        org.junit.Assert.assertFalse(stopChargingClicked)
-        composeTestRule.onNodeWithText("19 kW").performClick()
-        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
-        assertTrue(stopChargingClicked)
+        // Charging power text on the main screen is display-only (not clickable to stop charging)
+        composeTestRule.onNodeWithText("19 kW · 18m left").assertHasNoClickAction()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
 
-        // When plugged in with charging power between -0.1kW and 0.1kW -> shows lightning bolt + "0 kW"
+        // When charging power > -0.1 and sessionMinutesRemaining == 65535 -> appends " · -- left"
         currentVehicle.value = currentVehicle.value.copy(
             chargeState = ChargeState.CABLE_CONNECTED,
-            chargeRateKw = 0.05
+            chargeRateKw = 0.0,
+            sessionMinutesRemaining = 65535
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("charging_bolt_icon").assertIsDisplayed()
+        composeTestRule.onNodeWithText("0 kW · -- left").assertIsDisplayed()
+
+        // When plugged in with charging power between -0.1kW and 0.1kW (and time != 65535) -> shows lightning bolt + "0 kW"
+        currentVehicle.value = currentVehicle.value.copy(
+            chargeState = ChargeState.CABLE_CONNECTED,
+            chargeRateKw = 0.05,
+            sessionMinutesRemaining = 18
         )
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("charging_bolt_icon").assertIsDisplayed()
@@ -224,14 +229,14 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("charging_bolt_icon").assertIsDisplayed()
         composeTestRule.onNodeWithText("0 kW").assertIsDisplayed()
 
-        // When RangeXChange discharging (< -0.1kW) -> shows lightning bolt + "-9 kW"
+        // When RangeXChange discharging (< -0.1kW) -> shows lightning bolt + "-9 kW (V2X)"
         currentVehicle.value = currentVehicle.value.copy(
             chargeState = ChargeState.DISCHARGING,
             chargeRateKw = -9.4
         )
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("charging_bolt_icon").assertIsDisplayed()
-        composeTestRule.onNodeWithText("-9 kW").assertIsDisplayed()
+        composeTestRule.onNodeWithText("-9 kW (V2X)").assertIsDisplayed()
 
         // When unplugged and charging power within [-0.1, 0.1] -> shows vehicle nickname
         currentVehicle.value = currentVehicle.value.copy(
@@ -673,6 +678,19 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("charge_rate_decrease").performClick()
         composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
         assertEquals(listOf(75, 45, 20), rates)
+
+        // V2X_mode (READY_TO_DISCHARGE / DISCHARGING): bottom action pill is hidden
+        vehicle.value = vehicle.value.copy(chargeState = ChargeState.READY_TO_DISCHARGE, chargeRateKw = 0.0)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("charging_start_stop").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("charging_port_toggle").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("charging_port_status").assertDoesNotExist()
+
+        vehicle.value = vehicle.value.copy(chargeState = ChargeState.DISCHARGING, chargeRateKw = -9.4)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("charging_start_stop").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("charging_port_toggle").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("charging_port_status").assertDoesNotExist()
     }
 
     @Test
@@ -804,6 +822,156 @@ class GravityWatchAppUiTest {
         assertEquals(ThermalAmber, temperatureDisplayColor((85.0 - 32.0) * 5.0 / 9.0, useFahrenheit = true))
         assertEquals(ThermalAmber, temperatureDisplayColor((103.0 - 32.0) * 5.0 / 9.0, useFahrenheit = true))
         assertEquals(CrimsonAlert, temperatureDisplayColor((104.0 - 32.0) * 5.0 / 9.0, useFahrenheit = true))
+    }
+
+    @Test
+    fun formatMainScreenChargingPower_appendsRemainingTimeOrUnknownPlaceholder() {
+        assertEquals(
+            "19 kW · 18m left",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeRateKw = 19.2, sessionMinutesRemaining = 18))
+        )
+        assertEquals(
+            "19 kW · 5m left",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeRateKw = 19.2, sessionMinutesRemaining = 5))
+        )
+        assertEquals(
+            "11 kW · 2h 5m left",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeRateKw = 11.4, sessionMinutesRemaining = 125))
+        )
+        assertEquals(
+            "19 kW · 3h 25m left",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeRateKw = 19.2, sessionMinutesRemaining = 205))
+        )
+        assertEquals(
+            "19 kW · -- left",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeRateKw = 19.2, sessionMinutesRemaining = 65535))
+        )
+        assertEquals(
+            "0 kW · -- left",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeRateKw = 0.0, sessionMinutesRemaining = 65535))
+        )
+        assertEquals(
+            "0 kW",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeRateKw = 0.05, sessionMinutesRemaining = 18))
+        )
+        assertEquals(
+            "-9 kW (V2X)",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeState = ChargeState.DISCHARGING, chargeRateKw = -9.4, sessionMinutesRemaining = 65535))
+        )
+        assertEquals(
+            "-9 kW (V2X)",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeState = ChargeState.DISCHARGING, chargeRateKw = -9.4, sessionMinutesRemaining = 18))
+        )
+        // V2X_mode appends (V2X) and omits time remaining even when power is 0 or positive or sentinel is 65535
+        assertEquals(
+            "0 kW (V2X)",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeState = ChargeState.READY_TO_DISCHARGE, chargeRateKw = 0.0, sessionMinutesRemaining = 65535))
+        )
+        assertEquals(
+            "0 kW (V2X)",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeState = ChargeState.DISCHARGING, chargeRateKw = 0.0, sessionMinutesRemaining = 65535))
+        )
+        assertEquals(
+            "5 kW (V2X)",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeState = ChargeState.READY_TO_DISCHARGE, chargeRateKw = 5.0, sessionMinutesRemaining = 18))
+        )
+    }
+
+    @Test
+    fun v2xMode_drivesBluePowerColorAndProto17And19() {
+        assertEquals(ChargeState.READY_TO_DISCHARGE, ChargeState.fromProto(17))
+        assertEquals(ChargeState.DISCHARGING, ChargeState.fromProto(19))
+        assertTrue(ChargeState.READY_TO_DISCHARGE.isV2xMode)
+        assertTrue(ChargeState.DISCHARGING.isV2xMode)
+        org.junit.Assert.assertFalse(ChargeState.CABLE_CONNECTED.isV2xMode)
+        org.junit.Assert.assertFalse(ChargeState.CHARGING.isV2xMode)
+
+        assertEquals(
+            CryoBlue,
+            mainScreenChargingPowerColor(sampleGravity.copy(chargeState = ChargeState.READY_TO_DISCHARGE, chargeRateKw = 0.0))
+        )
+        assertEquals(
+            CryoBlue,
+            mainScreenChargingPowerColor(sampleGravity.copy(chargeState = ChargeState.DISCHARGING, chargeRateKw = -9.4))
+        )
+        assertEquals(
+            LucidSilver,
+            mainScreenChargingPowerColor(sampleGravity.copy(chargeState = ChargeState.CABLE_CONNECTED, chargeRateKw = -1.0))
+        )
+        assertEquals(
+            AuroraGreen,
+            mainScreenChargingPowerColor(sampleGravity.copy(chargeState = ChargeState.CHARGING, chargeRateKw = 11.0))
+        )
+
+        // Charging screen summary color uses V2X_mode rather than negative power
+        assertEquals(
+            CryoBlue,
+            chargingSummaryColor(sampleGravity.copy(chargeState = ChargeState.READY_TO_DISCHARGE, chargeRateKw = 0.0))
+        )
+        assertEquals(
+            CryoBlue,
+            chargingSummaryColor(sampleGravity.copy(chargeState = ChargeState.DISCHARGING, chargeRateKw = -9.4))
+        )
+        assertEquals(
+            LucidSilver,
+            chargingSummaryColor(sampleGravity.copy(chargeState = ChargeState.CABLE_CONNECTED, chargeRateKw = -1.0))
+        )
+        assertEquals(
+            AuroraGreen,
+            chargingSummaryColor(sampleGravity.copy(chargeState = ChargeState.CHARGING, chargeRateKw = 11.0))
+        )
+    }
+
+    @Test
+    fun chargingSummary_displaysDischargingV2xWhenNegativePower() {
+        assertEquals(
+            "Discharging (V2X) · -9 kW",
+            chargingSummary(sampleGravity.copy(chargeState = ChargeState.DISCHARGING, chargeRateKw = -9.4))
+        )
+        assertEquals(
+            "Charging · 19 kW · 18m left",
+            chargingSummary(sampleGravity.copy(chargeState = ChargeState.CHARGING, chargeRateKw = 19.2, sessionMinutesRemaining = 18))
+        )
+        assertEquals(
+            "Charging · 19 kW",
+            chargingSummary(sampleGravity.copy(chargeState = ChargeState.CHARGING, chargeRateKw = 19.2, sessionMinutesRemaining = 65535))
+        )
+    }
+
+    @Test
+    fun resolveChargingButtonRingVisible_blocksTransitionToVisibleWhileWakingCar() {
+        // Hidden -> Open while waking: stays hidden
+        org.junit.Assert.assertFalse(
+            resolveChargingButtonRingVisible(
+                previouslyVisible = false,
+                isChargePortOpen = true,
+                isWakingCar = true
+            )
+        )
+        // Hidden -> Open once awake: becomes visible
+        assertTrue(
+            resolveChargingButtonRingVisible(
+                previouslyVisible = false,
+                isChargePortOpen = true,
+                isWakingCar = false
+            )
+        )
+        // Already visible -> Open while waking: stays visible
+        assertTrue(
+            resolveChargingButtonRingVisible(
+                previouslyVisible = true,
+                isChargePortOpen = true,
+                isWakingCar = true
+            )
+        )
+        // Already visible -> Closed while waking: hides
+        org.junit.Assert.assertFalse(
+            resolveChargingButtonRingVisible(
+                previouslyVisible = true,
+                isChargePortOpen = false,
+                isWakingCar = true
+            )
+        )
     }
 }
 

@@ -120,12 +120,17 @@ enum class ChargeState(val protoValue: Int, val displayName: String) {
     CHARGING_END_ERROR(10, "Charge Error"),
     CHARGING_STOPPED(13, "Stopped"),
     CHARGING_PAUSED(14, "Paused"),
+    READY_TO_DISCHARGE(17, "Ready to Discharge"),
     DISCHARGING(19, "Discharging"),
     EVSE_NOT_READY(25, "Plugged In"),
     CHARGING_SCHEDULED(30, "Scheduled");
 
     val isActivelyCharging: Boolean
         get() = this == CHARGING
+
+    /** V2X_mode: CHARGE_STATE_READY_TO_DISCHARGE (17) or CHARGE_STATE_DISCHARGING (19). */
+    val isV2xMode: Boolean
+        get() = this == READY_TO_DISCHARGE || this == DISCHARGING
 
     /** The car is working towards charging: it has taken a start command (or a fresh plug-in). */
     val isStartingCharge: Boolean

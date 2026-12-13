@@ -119,6 +119,64 @@ class ControlRingRenderTest {
         }
     }
 
+    @Test
+    fun chargingRing_doesNotBecomeVisibleWhileWakingCar() {
+        val powerState = mutableStateOf(PowerState.SLEEP)
+        val isWaking = mutableStateOf(true)
+        val portState = mutableStateOf(DoorState.CLOSED)
+
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = GravityWatchUiState(
+                        isAuthenticated = true,
+                        hasFreshTelemetry = true,
+                        isWakingVehicle = isWaking.value,
+                        vehicles = listOf(
+                            air.copy(
+                                powerState = powerState.value,
+                                chargePortState = portState.value,
+                                chargeRateKw = 11.0
+                            )
+                        ),
+                        selectedVehicleId = air.vehicleId
+                    ),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> }
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        assertFalse("charging ring should be hidden when port is closed while waking", chargingRingIsGreen())
+
+        // Port flips OPEN while still in Waking Car state -> ring must NOT become visible
+        portState.value = DoorState.OPEN
+        composeTestRule.waitForIdle()
+        assertFalse("charging ring must not change to visible while waking car", chargingRingIsGreen())
+
+        // Once car wakes up -> ring becomes visible
+        powerState.value = PowerState.CLOUD_1
+        isWaking.value = false
+        composeTestRule.waitForIdle()
+        assertTrue("charging ring should become visible once car is awake", chargingRingIsGreen())
+    }
+
+    private fun chargingRingIsGreen(): Boolean {
+        val bounds = composeTestRule.onNodeWithTag("nav_charging_button").fetchSemanticsNode().boundsInWindow
+        val root = composeTestRule.activity.window.decorView
+        val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        composeTestRule.runOnUiThread { root.draw(Canvas(bitmap)) }
+        val x = ((bounds.left + bounds.right) / 2).toInt()
+        val top = bounds.top.toInt()
+        return (top..top + 3).any { y ->
+            val c = bitmap.getPixel(x, y)
+            // AuroraGreen (#32D74B), even when dimmed to 35% alpha over ObsidianBlack, has green strongly > red and blue
+            android.graphics.Color.green(c) - android.graphics.Color.red(c) > 40 &&
+                android.graphics.Color.green(c) - android.graphics.Color.blue(c) > 35
+        }
+    }
+
     /**
      * True if the top edge of the trunk button's border is the open-state yellow (0xFFFFEA00).
      * Draws the activity's view hierarchy into a bitmap (captureToImage() hangs under Robolectric).

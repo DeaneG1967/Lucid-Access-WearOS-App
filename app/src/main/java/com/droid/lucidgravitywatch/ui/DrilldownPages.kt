@@ -82,6 +82,7 @@ import com.droid.lucidgravitywatch.model.ClimateSeat
 import com.droid.lucidgravitywatch.model.SeatClimateKind
 import com.droid.lucidgravitywatch.theme.AuroraGreen
 import com.droid.lucidgravitywatch.theme.CrimsonAlert
+import com.droid.lucidgravitywatch.theme.CryoBlue
 import com.droid.lucidgravitywatch.theme.EurekaGold
 import com.droid.lucidgravitywatch.theme.LucidPlatinum
 import com.droid.lucidgravitywatch.theme.LucidSilver
@@ -419,7 +420,7 @@ internal fun ChargingPage(
                 )
                 Text(
                     text = chargingSummary(vehicle),
-                    color = if (isCharging) AuroraGreen else LucidSilver,
+                    color = chargingSummaryColor(vehicle),
                     fontSize = 11.sp,
                     lineHeight = 12.sp,
                     textAlign = TextAlign.Center,
@@ -435,22 +436,25 @@ internal fun ChargingPage(
                     onEditRate = { editingRate = true }
                 )
                 // The port can't close on a connected cable, and its state says nothing new while
-                // plugged in, so the cable decides which action is offered here.
-                if (pluggedIn) {
-                    ChargingSessionPill(
-                        charging = isCharging,
-                        starting = chargeState.isStartingCharge,
-                        enabled = controlsEnabled,
-                        onClick = { if (isCharging) confirmStop = true else onToggleCharging() }
-                    )
-                } else {
-                    // Gravity's port door is manual: show its state without offering a command.
-                    ChargePortPill(
-                        open = vehicle.chargePortState.isOpen,
-                        known = vehicle.chargePortState != DoorState.UNKNOWN,
-                        enabled = controlsEnabled,
-                        onClick = onToggleChargePort.takeIf { vehicle.hasPoweredChargePortDoor }
-                    )
+                // plugged in, so the cable decides which action is offered here. Hidden in V2X_mode
+                // where Start/Stop Charging does not apply.
+                if (!chargeState.isV2xMode) {
+                    if (pluggedIn) {
+                        ChargingSessionPill(
+                            charging = isCharging,
+                            starting = chargeState.isStartingCharge,
+                            enabled = controlsEnabled,
+                            onClick = { if (isCharging) confirmStop = true else onToggleCharging() }
+                        )
+                    } else {
+                        // Gravity's port door is manual: show its state without offering a command.
+                        ChargePortPill(
+                            open = vehicle.chargePortState.isOpen,
+                            known = vehicle.chargePortState != DoorState.UNKNOWN,
+                            enabled = controlsEnabled,
+                            onClick = onToggleChargePort.takeIf { vehicle.hasPoweredChargePortDoor }
+                        )
+                    }
                 }
             }
         }
@@ -717,12 +721,25 @@ private fun ChargePortPill(
     }
 }
 
-private fun chargingSummary(vehicle: GravityVehicleSnapshot): String {
+internal fun chargingSummaryColor(vehicle: GravityVehicleSnapshot): Color = when {
+    vehicle.chargeState.isV2xMode -> CryoBlue
+    vehicle.chargeState.isActivelyCharging -> AuroraGreen
+    else -> LucidSilver
+}
+
+internal fun chargingSummary(vehicle: GravityVehicleSnapshot): String {
     val state = vehicle.chargeState
-    if (state == ChargeState.UNKNOWN || state == ChargeState.NOT_CONNECTED) return "Unplugged"
-    val parts = mutableListOf(state.displayName)
+    val isDischarging = vehicle.chargeRateKw < -0.1
+    if (!isDischarging && (state == ChargeState.UNKNOWN || state == ChargeState.NOT_CONNECTED)) {
+        return "Unplugged"
+    }
+    val label = if (isDischarging) "Discharging (V2X)" else state.displayName
+    val parts = mutableListOf(label)
     if (abs(vehicle.chargeRateKw) > 0.1) parts += vehicle.formatChargingPowerKw()
-    if (state.isActivelyCharging && vehicle.sessionMinutesRemaining > 0) {
+    if (state.isActivelyCharging &&
+        vehicle.sessionMinutesRemaining > 0 &&
+        vehicle.sessionMinutesRemaining != UNKNOWN_SESSION_MINUTES_REMAINING
+    ) {
         val h = vehicle.sessionMinutesRemaining / 60
         val m = vehicle.sessionMinutesRemaining % 60
         parts += if (h > 0) "${h}h ${m}m left" else "${m}m left"
