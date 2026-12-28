@@ -326,8 +326,8 @@ internal fun ChargingPage(
     vehicle: GravityVehicleSnapshot,
     onSetChargeLimit: (Int) -> Unit,
     onSetChargeCurrentLimit: (Int) -> Unit,
-    onToggleCharging: () -> Unit,
-    onToggleChargePort: () -> Unit
+    onSetCharging: (Boolean) -> Unit,
+    onSetChargePortOpen: (Boolean) -> Unit
 ) {
     var editingLimit by rememberSaveable { mutableStateOf(false) }
     var editingRate by rememberSaveable { mutableStateOf(false) }
@@ -444,7 +444,7 @@ internal fun ChargingPage(
                             charging = isCharging,
                             starting = chargeState.isStartingCharge,
                             enabled = controlsEnabled,
-                            onClick = { if (isCharging) confirmStop = true else onToggleCharging() }
+                            onClick = { if (isCharging) confirmStop = true else onSetCharging(true) }
                         )
                     } else {
                         // Gravity's port door is manual: show its state without offering a command.
@@ -452,7 +452,8 @@ internal fun ChargingPage(
                             open = vehicle.chargePortState.isOpen,
                             known = vehicle.chargePortState != DoorState.UNKNOWN,
                             enabled = controlsEnabled,
-                            onClick = onToggleChargePort.takeIf { vehicle.hasPoweredChargePortDoor }
+                            onClick = { onSetChargePortOpen(!vehicle.chargePortState.isOpen) }
+                                .takeIf { vehicle.hasPoweredChargePortDoor }
                         )
                     }
                 }
@@ -464,7 +465,7 @@ internal fun ChargingPage(
                 onCancel = { confirmStop = false },
                 onConfirm = {
                     confirmStop = false
-                    onToggleCharging()
+                    onSetCharging(false)
                 }
             )
         }

@@ -154,6 +154,14 @@ object LucidProtobufCodec {
         return frame
     }
 
+    /** Largest message accepted after decompression. Real messages are a few kilobytes. */
+    const val MAX_MESSAGE_BYTES = 8 * 1024 * 1024
+
+    /**
+     * The message inside a gRPC frame. Throws [IllegalArgumentException] when the frame is cut
+     * short (fewer bytes than its header declares), compressed in an unknown way, or larger than
+     * [MAX_MESSAGE_BYTES]: a partial message would decode into a car state with made-up defaults.
+     */
     fun decodeGrpcFrame(framedBytes: ByteArray): ByteArray {
         if (framedBytes.isEmpty()) return ByteArray(0)
         if (framedBytes.size < 5) {
@@ -164,14 +172,43 @@ object LucidProtobufCodec {
             ((framedBytes[2].toInt() and 0xFF) shl 16) or
             ((framedBytes[3].toInt() and 0xFF) shl 8) or
             (framedBytes[4].toInt() and 0xFF)
+        // A length with the top bit set arrives here as a negative number.
+        if (length < 0 || length > framedBytes.size - 5) {
+            throw IllegalArgumentException(
+                "Truncated gRPC frame: header declares $length bytes, ${framedBytes.size - 5} received"
+            )
+        }
+        if (length > MAX_MESSAGE_BYTES) {
+            throw IllegalArgumentException("gRPC message too large: $length bytes")
+        }
         if (length == 0) return ByteArray(0)
-        val end = (5 + length).coerceAtMost(framedBytes.size)
-        val payload = framedBytes.copyOfRange(5, end)
+        val payload = framedBytes.copyOfRange(5, 5 + length)
         return when (compressed) {
             0 -> payload
-            1 -> GZIPInputStream(ByteArrayInputStream(payload)).use { it.readBytes() }
+            1 -> gunzip(payload)
             else -> throw IllegalArgumentException("Unsupported gRPC compression flag: $compressed")
         }
+    }
+
+    /** Decompresses [payload], refusing to produce more than [MAX_MESSAGE_BYTES]. */
+    private fun gunzip(payload: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        try {
+            GZIPInputStream(ByteArrayInputStream(payload)).use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (out.size() + read > MAX_MESSAGE_BYTES) {
+                        throw IllegalArgumentException("gRPC message too large after decompression")
+                    }
+                    out.write(buffer, 0, read)
+                }
+            }
+        } catch (err: java.io.IOException) {
+            throw IllegalArgumentException("Invalid compressed gRPC message", err)
+        }
+        return out.toByteArray()
     }
 
     fun parseRawFields(bytes: ByteArray): ProtoFieldMap {
@@ -207,7 +244,7 @@ object LucidProtobufCodec {
                     varints.getOrPut(fieldNumber) { mutableListOf() }.add(v)
                 }
                 WIRE_FIXED64 -> {
-                    if (index + 8 <= limit) {
+                    if (limit - index >= 8) {
                         val buf = ByteBuffer.wrap(bytes, index, 8).order(ByteOrder.LITTLE_ENDIAN)
                         fixed64s.getOrPut(fieldNumber) { mutableListOf() }.add(buf.long)
                         index += 8
@@ -217,7 +254,8 @@ object LucidProtobufCodec {
                 }
                 WIRE_LENGTH_DELIMITED -> {
                     val len = readVarint().toInt()
-                    if (len >= 0 && index + len <= limit) {
+                    // Written as a subtraction: index + len overflows for a huge declared length.
+                    if (len >= 0 && len <= limit - index) {
                         val sub = bytes.copyOfRange(index, index + len)
                         bytesList.getOrPut(fieldNumber) { mutableListOf() }.add(sub)
                         index += len
@@ -226,7 +264,7 @@ object LucidProtobufCodec {
                     }
                 }
                 WIRE_FIXED32 -> {
-                    if (index + 4 <= limit) {
+                    if (limit - index >= 4) {
                         val buf = ByteBuffer.wrap(bytes, index, 4).order(ByteOrder.LITTLE_ENDIAN)
                         fixed32s.getOrPut(fieldNumber) { mutableListOf() }.add(buf.int)
                         index += 4
@@ -499,10 +537,11 @@ object LucidProtobufCodec {
         val batteryCapacityKwh = battery?.getDouble(4) ?: 0.0
         val batteryPreconStatus = BatteryPreconStatus.fromProto(battery?.getInt(9) ?: 0)
 
-        // Out-of-range readings become NaN ("no reading"): merging a GetVehicleState then keeps
-        // the previous value, and with nothing to keep the screen shows "--".
-        val interiorTempCelsius = (cabin?.getDouble(1) ?: 21.0).takeIf { it in PLAUSIBLE_TEMP_C } ?: Double.NaN
-        val exteriorTempCelsius = (cabin?.getDouble(2) ?: 20.0).takeIf { it in PLAUSIBLE_TEMP_C } ?: Double.NaN
+        // A missing cabin block and out-of-range readings become NaN ("no reading"): merging a
+        // GetVehicleState then keeps the previous value, and with nothing to keep the screen shows
+        // "--" instead of an invented room temperature.
+        val interiorTempCelsius = (cabin?.getDouble(1) ?: Double.NaN).takeIf { it in PLAUSIBLE_TEMP_C } ?: Double.NaN
+        val exteriorTempCelsius = (cabin?.getDouble(2) ?: Double.NaN).takeIf { it in PLAUSIBLE_TEMP_C } ?: Double.NaN
 
         val lockState = LockState.fromProto(body?.getInt(1) ?: 0)
         val frunkState = DoorState.fromProto(body?.getInt(2) ?: 0)

@@ -6,9 +6,13 @@ import com.droid.lucidgravitywatch.network.GRPC_UNAUTHENTICATED
 import com.droid.lucidgravitywatch.network.LucidApiException
 import com.droid.lucidgravitywatch.network.LucidGrpcTransport
 import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
+import com.droid.lucidgravitywatch.network.OkHttpLucidGrpcTransport
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.storage.InMemorySessionStore
 import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -244,5 +248,45 @@ class LucidCloudVehicleRepositorySessionTest {
         repo.revokeSession(demo)
 
         assertTrue(transport.calls.isEmpty())
+    }
+
+    @Test
+    fun http401FromLucid_refreshesTheTokenAndRepeatsTheCall() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            fun grpcOk(message: ByteArray) = MockResponse()
+                .setResponseCode(200)
+                .addHeader("content-type", "application/grpc")
+                .addHeader("grpc-status", "0")
+                .setBody(Buffer().write(LucidProtobufCodec.encodeGrpcFrame(message)))
+            // The gateway rejects the token at the HTTP level, before the gRPC service sees it.
+            server.enqueue(MockResponse().setResponseCode(401))
+            server.enqueue(grpcOk(newTokenResponse("id-token-2")))
+            server.enqueue(
+                grpcOk(
+                    LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+                        vehicleId = "veh-gravity-777",
+                        vin = "50EA1GBA7RA000777",
+                        nickname = "Gravity Dream",
+                        modelCode = 2,
+                        powerCode = 2,
+                        lockCode = 2
+                    )
+                )
+            )
+            val store = InMemorySessionStore().apply { saveSession(session()) }
+            val transport = OkHttpLucidGrpcTransport(baseUrlOverride = server.url("/").toString())
+
+            val vehicles = LucidCloudVehicleRepository(transport, store).fetchVehicles()
+
+            assertEquals("veh-gravity-777", vehicles.single().vehicleId)
+            assertEquals("Bearer id-token-1", server.takeRequest().getHeader("authorization"))
+            assertEquals(LucidCloudVehicleRepository.METHOD_GET_NEW_JWT_TOKEN, server.takeRequest().path)
+            assertEquals("Bearer id-token-2", server.takeRequest().getHeader("authorization"))
+            assertEquals("id-token-2", store.loadSession()?.idToken)
+        } finally {
+            server.shutdown()
+        }
     }
 }

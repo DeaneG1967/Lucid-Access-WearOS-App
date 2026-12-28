@@ -17,14 +17,19 @@ import com.droid.lucidgravitywatch.model.SeatClimateMode
 import com.droid.lucidgravitywatch.model.SeatClimateSettings
 import com.droid.lucidgravitywatch.model.SteeringWheelHeaterLevel
 import com.droid.lucidgravitywatch.network.LucidApiException
+import com.droid.lucidgravitywatch.network.GrpcStatus
 import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
 import com.droid.lucidgravitywatch.repository.LucidVehicleRepository
 import com.droid.lucidgravitywatch.util.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -154,6 +159,14 @@ private class ExpectedCondition(
     val isMet: (GravityVehicleSnapshot) -> Boolean
 )
 
+/** How a command ended, for feedback the user can feel without looking at the watch. */
+enum class CommandFeedback {
+    /** The car did what was asked. */
+    CONFIRMED,
+    /** The command failed, was refused, or the car never confirmed it. */
+    FAILED
+}
+
 class GravityWatchViewModel(
     private val repository: LucidVehicleRepository,
     /** Whether the watch has a screen lock (PIN or pattern); see [GravityWatchUiState.requireScreenLock]. */
@@ -178,6 +191,16 @@ class GravityWatchViewModel(
         /** How long polling stays at [RATE_LIMITED_POLL_INTERVAL_MS] after a rate-limit error. */
         const val RATE_LIMIT_BACKOFF_MS = 60_000L
         const val STATE_CONFIRMATION_TIMEOUT_MS = 45_000L
+        /**
+         * How long a command error stays on screen. Polls succeed every 1-3 s and used to wipe it
+         * before it could be read.
+         */
+        const val COMMAND_ERROR_HOLD_MS = 10_000L
+        /**
+         * When the watch comes back to the app with a car state older than this, the controls stay
+         * frozen until a fresh one arrives: the car may have been locked, opened or driven since.
+         */
+        const val TELEMETRY_STALE_AFTER_MS = 15_000L
         private const val CONFIRMATION_TIMEOUT_TICK_MS = 1_000L
         const val WAKE_RETRY_INTERVAL_MS = 30_000L
         /**
@@ -208,7 +231,7 @@ class GravityWatchViewModel(
                 ?: MAX_CHARGE_CURRENT_AMPS
         /** Seat diagram taps are sent once there has been no tap for this long. */
         const val SEAT_TAP_SETTLE_MS = 1_500L
-        private const val GRPC_RESOURCE_EXHAUSTED = 8
+        private const val GRPC_RESOURCE_EXHAUSTED = GrpcStatus.RESOURCE_EXHAUSTED
         /** Shown when an opening command is refused because the watch has no screen lock. */
         const val SCREEN_LOCK_NEEDED_MESSAGE = "Watch screen lock needed"
         /** Shown on the sign-in screen after the session could not be refreshed. */
@@ -230,6 +253,20 @@ class GravityWatchViewModel(
     /** Other state a sent command should produce (climate, charging), checked against each poll. */
     private var expectedCondition: ExpectedCondition? = null
     private var awaitingPostCommandPoll: Boolean = false
+
+    private val _commandFeedback = MutableSharedFlow<CommandFeedback>(
+        extraBufferCapacity = 4,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    /** One event when a command ends; the UI turns it into a vibration. */
+    val commandFeedback: SharedFlow<CommandFeedback> = _commandFeedback.asSharedFlow()
+
+    /** A command error stays on screen until this time ([elapsedRealtimeMs]) even if polls succeed. */
+    private var errorHeldUntilMs: Long = Long.MIN_VALUE
+    /** Whether the command being settled failed (so its release is not reported as confirmed). */
+    private var settlingCommandFailed: Boolean = false
+    /** When the car's state was last fetched successfully ([elapsedRealtimeMs]). */
+    private var lastFetchSuccessAtMs: Long? = null
     private var vehicleListJob: Job? = null
     /**
      * Keeps polling at [FAST_POLL_INTERVAL_MS] until a poll satisfies this (or its time cap runs
@@ -314,10 +351,33 @@ class GravityWatchViewModel(
         if (!_uiState.value.isAuthenticated) return
 
         if (interactive && !wasInteractive) {
+            markTelemetryStaleIfOld()
             startPollingLoop(pollImmediately = true)
         } else if (pollingJob?.isActive != true) {
             startPollingLoop(pollImmediately = interactive)
         }
+    }
+
+    /** Freezes the controls until the next successful fetch when the shown car state is old. */
+    private fun markTelemetryStaleIfOld() {
+        val lastSuccess = lastFetchSuccessAtMs ?: return
+        if (!_uiState.value.hasFreshTelemetry) return
+        val ageMs = elapsedRealtimeMs() - lastSuccess
+        if (ageMs > TELEMETRY_STALE_AFTER_MS) {
+            AppLog.d(TAG) { "Car state is ${ageMs / 1000}s old; holding controls until it is refreshed" }
+            _uiState.update { it.copy(hasFreshTelemetry = false) }
+        }
+    }
+
+    /**
+     * Shows a command's error and keeps it up for [COMMAND_ERROR_HOLD_MS], with a "failed"
+     * vibration when [feedback] is set.
+     */
+    private fun showCommandError(message: String, feedback: Boolean = true) {
+        errorHeldUntilMs = elapsedRealtimeMs() + COMMAND_ERROR_HOLD_MS
+        settlingCommandFailed = true
+        _uiState.update { it.copy(errorMessage = message) }
+        if (feedback) _commandFeedback.tryEmit(CommandFeedback.FAILED)
     }
 
     /**
@@ -475,6 +535,10 @@ class GravityWatchViewModel(
             }
             val liveReports = polledVehicle?.let { observeReport(it) } ?: false
             val reachable = polledVehicle?.powerState?.isAwake == true || liveReports
+            val now = elapsedRealtimeMs()
+            lastFetchSuccessAtMs = now
+            // A command's error outlives the polls that follow it (see showCommandError).
+            val keepError = now < errorHeldUntilMs
 
             _uiState.update {
                 it.copy(
@@ -487,7 +551,7 @@ class GravityWatchViewModel(
                     isWakingVehicle = it.isWakingVehicle && !reachable,
                     isRateLimited = false,
                     statusBanner = "Telemetry synced",
-                    errorMessage = null
+                    errorMessage = if (keepError) it.errorMessage else null
                 )
             }
             releaseControlsIfSettled()
@@ -527,12 +591,14 @@ class GravityWatchViewModel(
     private fun userFacingError(err: Throwable): String = when (err) {
         is LucidApiException -> when (err.grpcStatus) {
             GRPC_RESOURCE_EXHAUSTED -> "Rate limited, retrying"
-            16 -> "Sign-in expired"
-            14 -> "Lucid cloud unavailable"
-            4 -> "Cloud timed out"
-            7 -> "Not permitted"
-            5 -> "Vehicle not found"
-            else -> "Cloud error ${err.grpcStatus}"
+            GrpcStatus.UNAUTHENTICATED -> "Sign-in expired"
+            GrpcStatus.UNAVAILABLE -> "Lucid cloud unavailable"
+            GrpcStatus.DEADLINE_EXCEEDED -> "Cloud timed out"
+            GrpcStatus.PERMISSION_DENIED -> "Not permitted"
+            GrpcStatus.NOT_FOUND -> "Vehicle not found"
+            GrpcStatus.INTERNAL -> "Bad reply from cloud"
+            GrpcStatus.UNIMPLEMENTED -> "Not supported by cloud"
+            else -> err.httpStatus?.let { "Cloud error HTTP $it" } ?: "Cloud error ${err.grpcStatus}"
         }
         is UnknownHostException, is ConnectException -> "No internet"
         is SocketTimeoutException -> "Network timed out"
@@ -665,6 +731,7 @@ class GravityWatchViewModel(
         if (state.isCommandPending || awaitingPostCommandPoll || hasPendingExpectedChanges()) return
         AppLog.i(TAG) { "\"${state.awaitingVehicleStateLabel}\" settled; controls released" }
         _uiState.update { it.copy(awaitingVehicleStateLabel = null) }
+        if (!settlingCommandFailed) _commandFeedback.tryEmit(CommandFeedback.CONFIRMED)
         if (seatDraftSent) discardSeatDraft()
     }
 
@@ -695,7 +762,7 @@ class GravityWatchViewModel(
                 return@launch
             } catch (err: Throwable) {
                 AppLog.w(TAG) { "WakeupVehicle failed: $err" }
-                _uiState.update { it.copy(errorMessage = "Wake failed: ${userFacingError(err)}") }
+                showCommandError("Wake failed: ${userFacingError(err)}", feedback = false)
             }
             delay(WAKE_RETRY_INTERVAL_MS)
         }
@@ -731,7 +798,7 @@ class GravityWatchViewModel(
     private fun mayOpenCar(action: String): Boolean {
         if (!_uiState.value.requireScreenLock || isDeviceSecure()) return true
         AppLog.i(TAG) { "Ignoring \"$action\": the watch has no screen lock" }
-        _uiState.update { it.copy(errorMessage = SCREEN_LOCK_NEEDED_MESSAGE) }
+        showCommandError(SCREEN_LOCK_NEEDED_MESSAGE)
         return false
     }
 
@@ -740,6 +807,7 @@ class GravityWatchViewModel(
     }
 
     fun clearMessages() {
+        errorHeldUntilMs = Long.MIN_VALUE
         _uiState.update { it.copy(errorMessage = null, statusBanner = null) }
     }
 
@@ -897,6 +965,8 @@ class GravityWatchViewModel(
         block: suspend (GravityVehicleSnapshot) -> Unit
     ) {
         AppLog.i(TAG) { "Command \"$actionLabel\" -> ${vehicle.describeState()}" }
+        settlingCommandFailed = false
+        errorHeldUntilMs = Long.MIN_VALUE
         _uiState.update {
             it.copy(
                 isCommandPending = true,
@@ -939,13 +1009,8 @@ class GravityWatchViewModel(
                 if (awaitsStateChange) {
                     clearExpectedChanges()
                 }
-                _uiState.update {
-                    it.copy(
-                        isCommandPending = false,
-                        statusBanner = null,
-                        errorMessage = "$actionLabel failed: ${userFacingError(err)}"
-                    )
-                }
+                _uiState.update { it.copy(isCommandPending = false, statusBanner = null) }
+                showCommandError("$actionLabel failed: ${userFacingError(err)}")
                 releaseControlsIfSettled()
             }
         }
@@ -974,7 +1039,7 @@ class GravityWatchViewModel(
             expectedRearTrunkOpen = null
             expectedCondition = null
             confirmationTimeoutJob = null
-            _uiState.update { it.copy(errorMessage = "$actionLabel not confirmed by car") }
+            showCommandError("$actionLabel not confirmed by car")
             releaseControlsIfSettled()
         }
     }
@@ -990,38 +1055,69 @@ class GravityWatchViewModel(
         activateFastPolling()
     }
 
+    /** Locks an unlocked car, unlocks a locked one. Prefer [setLock] where the wanted state is known. */
     fun toggleLock() {
-        val current = controllableVehicle("toggle lock") ?: return
-        val nextLock = if (current.lockState == LockState.LOCKED) {
-            LockState.UNLOCKED
-        } else {
-            LockState.LOCKED
+        val current = _uiState.value.activeVehicle ?: return
+        setLock(if (current.lockState == LockState.LOCKED) LockState.UNLOCKED else LockState.LOCKED)
+    }
+
+    /**
+     * Locks or unlocks the doors. The caller names the state it wants, so a confirmation the user
+     * answered for "Unlock" can never turn into "Lock" because the car's state changed meanwhile;
+     * nothing is sent when the car already reports [target].
+     */
+    fun setLock(target: LockState) {
+        if (target != LockState.LOCKED && target != LockState.UNLOCKED) return
+        val label = if (target == LockState.LOCKED) "Locking doors" else "Unlocking doors"
+        val current = controllableVehicle(label) ?: return
+        if (current.lockState == target) {
+            AppLog.i(TAG) { "Ignoring \"$label\": doors already ${target.displayName}" }
+            return
         }
-        if (nextLock == LockState.UNLOCKED && !mayOpenCar("unlock doors")) return
-        expectedLockState = nextLock
-        val label = if (nextLock == LockState.LOCKED) "Locking doors" else "Unlocking doors"
+        if (target == LockState.UNLOCKED && !mayOpenCar("unlock doors")) return
+        expectedLockState = target
         executeVehicleCommand(current, label, awaitsStateChange = true) { vehicle ->
-            repository.setDoorLocks(vehicle, nextLock)
+            repository.setDoorLocks(vehicle, target)
         }
     }
 
     fun toggleFrunk() {
-        val current = controllableVehicle("toggle frunk") ?: return
-        val nextState = if (current.frunkState.isOpen) DoorState.CLOSED else DoorState.OPEN
-        if (nextState.isOpen && !mayOpenCar("open frunk")) return
-        expectedFrunkOpen = nextState.isOpen
-        val label = if (nextState == DoorState.OPEN) "Opening Frunk" else "Closing Frunk"
+        val current = _uiState.value.activeVehicle ?: return
+        setFrunkOpen(!current.frunkState.isOpen)
+    }
+
+    /** Opens or closes the frunk; nothing is sent when it is already that way. See [setLock]. */
+    fun setFrunkOpen(open: Boolean) {
+        val label = if (open) "Opening Frunk" else "Closing Frunk"
+        val current = controllableVehicle(label) ?: return
+        if (current.frunkState.isOpen == open) {
+            AppLog.i(TAG) { "Ignoring \"$label\": frunk already ${current.frunkState.displayName}" }
+            return
+        }
+        if (open && !mayOpenCar("open frunk")) return
+        val nextState = if (open) DoorState.OPEN else DoorState.CLOSED
+        expectedFrunkOpen = open
         executeVehicleCommand(current, label, awaitsStateChange = true) { vehicle ->
             repository.setFrunkState(vehicle, nextState)
         }
     }
 
     fun toggleRearTrunk() {
-        val current = controllableVehicle("toggle trunk") ?: return
-        val nextState = if (current.rearTrunkState.isOpen) DoorState.CLOSED else DoorState.OPEN
-        if (nextState.isOpen && !mayOpenCar("open trunk")) return
-        expectedRearTrunkOpen = nextState.isOpen
-        val label = if (nextState == DoorState.OPEN) "Opening Rear Trunk" else "Closing Rear Trunk"
+        val current = _uiState.value.activeVehicle ?: return
+        setRearTrunkOpen(!current.rearTrunkState.isOpen)
+    }
+
+    /** Opens or closes the rear trunk; nothing is sent when it is already that way. See [setLock]. */
+    fun setRearTrunkOpen(open: Boolean) {
+        val label = if (open) "Opening Rear Trunk" else "Closing Rear Trunk"
+        val current = controllableVehicle(label) ?: return
+        if (current.rearTrunkState.isOpen == open) {
+            AppLog.i(TAG) { "Ignoring \"$label\": trunk already ${current.rearTrunkState.displayName}" }
+            return
+        }
+        if (open && !mayOpenCar("open trunk")) return
+        val nextState = if (open) DoorState.OPEN else DoorState.CLOSED
+        expectedRearTrunkOpen = open
         executeVehicleCommand(current, label, awaitsStateChange = true) { vehicle ->
             repository.setRearTrunkState(vehicle, nextState)
         }
@@ -1043,23 +1139,33 @@ class GravityWatchViewModel(
     }
 
     fun toggleChargePort() {
-        val current = controllableVehicle("toggle charge port") ?: return
+        val current = _uiState.value.activeVehicle ?: return
+        setChargePortOpen(!current.chargePortState.isOpen)
+    }
+
+    /** Opens or closes the charge port door; nothing is sent when it is already that way. */
+    fun setChargePortOpen(open: Boolean) {
+        val label = if (open) "Opening Charge Port" else "Closing Charge Port"
+        val current = controllableVehicle(label) ?: return
         if (!current.hasPoweredChargePortDoor) {
             // The Gravity's port door is manual: the car would never confirm a command.
-            AppLog.i(TAG) { "Ignoring \"toggle charge port\": ${current.model.displayName} has no powered port door" }
+            AppLog.i(TAG) { "Ignoring \"$label\": ${current.model.displayName} has no powered port door" }
             return
         }
         if (current.chargeState.isCablePluggedIn) {
             // The car won't move the port door with a cable connected.
-            AppLog.i(TAG) { "Ignoring \"toggle charge port\": charge cable connected" }
+            AppLog.i(TAG) { "Ignoring \"$label\": charge cable connected" }
             return
         }
-        val open = !current.chargePortState.isOpen
+        if (current.chargePortState.isOpen == open) {
+            AppLog.i(TAG) { "Ignoring \"$label\": port already ${current.chargePortState.displayName}" }
+            return
+        }
         if (open && !mayOpenCar("open charge port")) return
         val nextState = if (open) DoorState.OPEN else DoorState.CLOSED
         executeConfirmedCommand(
             current,
-            actionLabel = if (open) "Opening Charge Port" else "Closing Charge Port",
+            actionLabel = label,
             expectation = "charge port ${nextState.displayName}",
             isMet = { it.chargePortState.isOpen == open }
         ) { vehicle ->
@@ -1358,14 +1464,26 @@ class GravityWatchViewModel(
 
     /** Starts charging when a cable is connected and the car is not charging; otherwise stops it. */
     fun toggleCharging() {
-        val current = controllableVehicle("toggle charging") ?: return
-        val startCharging = !current.chargeState.isActivelyCharging
-        if (startCharging && !current.chargeState.isCablePluggedIn) {
-            AppLog.i(TAG) { "Ignoring \"start charging\": no charge cable connected" }
+        val current = _uiState.value.activeVehicle ?: return
+        setCharging(!current.chargeState.isActivelyCharging)
+    }
+
+    /**
+     * Starts or stops charging. The caller names what it wants, so answering "Stop Charging?" can
+     * never start a charge that ended while the question was on screen.
+     */
+    fun setCharging(start: Boolean) {
+        if (!start) {
+            stopCharging()
             return
         }
-        if (!startCharging) {
-            stopCharging()
+        val current = controllableVehicle("start charging") ?: return
+        if (current.chargeState.isActivelyCharging) {
+            AppLog.i(TAG) { "Ignoring \"start charging\": already charging" }
+            return
+        }
+        if (!current.chargeState.isCablePluggedIn) {
+            AppLog.i(TAG) { "Ignoring \"start charging\": no charge cable connected" }
             return
         }
         // The car has taken the command once it reports a starting stage (Connecting ... Preparing),
@@ -1387,6 +1505,10 @@ class GravityWatchViewModel(
 
     fun stopCharging() {
         val current = controllableVehicle("stop charging") ?: return
+        if (!current.chargeState.isActivelyCharging) {
+            AppLog.i(TAG) { "Ignoring \"stop charging\": not charging" }
+            return
+        }
         executeConfirmedCommand(
             current,
             actionLabel = "Stopping Charge",
@@ -1458,6 +1580,8 @@ class GravityWatchViewModel(
         defrostRestore = null
         stopFastPollUntil("signed out")
         awaitingPostCommandPoll = false
+        errorHeldUntilMs = Long.MIN_VALUE
+        lastFetchSuccessAtMs = null
         resetReportTracking()
         resetWakeSettle()
         repository.logout()

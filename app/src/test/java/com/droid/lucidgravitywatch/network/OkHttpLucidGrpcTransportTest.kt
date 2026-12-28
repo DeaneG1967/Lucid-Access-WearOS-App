@@ -94,4 +94,86 @@ class OkHttpLucidGrpcTransportTest {
             bearerToken = "expired-token"
         )
     }
+
+    private suspend fun callExpectingFailure(response: MockResponse): LucidApiException {
+        server.enqueue(response)
+        val transport = OkHttpLucidGrpcTransport(baseUrlOverride = server.url("/").toString())
+        try {
+            transport.unaryCall(
+                region = LucidRegion.US,
+                serviceMethod = "/mobilegateway.protos.LoginSession/GetUserVehicles",
+                requestProtobuf = ByteArray(0),
+                bearerToken = "token"
+            )
+        } catch (err: LucidApiException) {
+            return err
+        }
+        throw AssertionError("expected LucidApiException")
+    }
+
+    @Test
+    fun httpErrors_areReportedWithTheMatchingGrpcStatus_notTheHttpNumber() = runTest {
+        val expected = mapOf(
+            401 to GrpcStatus.UNAUTHENTICATED,
+            403 to GrpcStatus.PERMISSION_DENIED,
+            404 to GrpcStatus.UNIMPLEMENTED,
+            429 to GrpcStatus.RESOURCE_EXHAUSTED,
+            500 to GrpcStatus.UNKNOWN,
+            502 to GrpcStatus.UNAVAILABLE,
+            503 to GrpcStatus.UNAVAILABLE,
+            504 to GrpcStatus.UNAVAILABLE
+        )
+        for ((http, grpc) in expected) {
+            val err = callExpectingFailure(MockResponse().setResponseCode(http))
+            assertEquals("HTTP $http", grpc, err.grpcStatus)
+            assertEquals(http, err.httpStatus)
+        }
+    }
+
+    @Test
+    fun httpError_carryingAGrpcStatus_reportsThatStatus() = runTest {
+        val err = callExpectingFailure(
+            MockResponse().setResponseCode(500).addHeader("grpc-status", "8")
+        )
+        assertEquals(GrpcStatus.RESOURCE_EXHAUSTED, err.grpcStatus)
+        assertEquals(500, err.httpStatus)
+    }
+
+    @Test
+    fun grpcError_keepsItsStatus_andHasNoHttpStatus() = runTest {
+        val err = callExpectingFailure(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("content-type", "application/grpc")
+                .addHeader("grpc-status", "16")
+        )
+        assertEquals(GrpcStatus.UNAUTHENTICATED, err.grpcStatus)
+        assertNull(err.httpStatus)
+    }
+
+    @Test
+    fun responseCutShort_isAnError_notAPartialResult() = runTest {
+        val message = LucidProtobufCodec.encodeWakeupVehicleRequest("veh-gravity-01")
+        val frame = LucidProtobufCodec.encodeGrpcFrame(message)
+        val err = callExpectingFailure(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("content-type", "application/grpc")
+                .addHeader("grpc-status", "0")
+                .setBody(Buffer().write(frame, 0, frame.size - 3))
+        )
+        assertEquals(GrpcStatus.INTERNAL, err.grpcStatus)
+    }
+
+    @Test
+    fun answerFromSomethingOtherThanLucid_isReportedAsUnavailable() = runTest {
+        // A Wi-Fi sign-in page answers 200 with HTML.
+        val err = callExpectingFailure(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("content-type", "text/html")
+                .setBody("<html>Sign in to Wi-Fi</html>")
+        )
+        assertEquals(GrpcStatus.UNAVAILABLE, err.grpcStatus)
+    }
 }

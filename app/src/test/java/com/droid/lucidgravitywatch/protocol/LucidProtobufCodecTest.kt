@@ -502,4 +502,105 @@ class LucidProtobufCodecTest {
         assertEquals(PowerState.UNKNOWN, unknownPower.powerState)
         assertEquals(42, unknownPower.powerStateCode)
     }
+
+    private fun assertRejected(frame: ByteArray) {
+        try {
+            LucidProtobufCodec.decodeGrpcFrame(frame)
+            org.junit.Assert.fail("expected the frame to be rejected")
+        } catch (expected: IllegalArgumentException) {
+            // rejected
+        }
+    }
+
+    @Test
+    fun grpcFrame_cutShortOrMalformed_isRejected() {
+        val message = LucidProtobufCodec.encodeWakeupVehicleRequest("veh-gravity-01")
+        val frame = LucidProtobufCodec.encodeGrpcFrame(message)
+
+        // Fewer bytes than the header declares
+        assertRejected(frame.copyOf(frame.size - 1))
+        assertRejected(frame.copyOf(5))
+        // Header only partly received
+        assertRejected(frame.copyOf(3))
+        // Declared length with the top bit set (negative as an Int)
+        assertRejected(byteArrayOf(0, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 1, 2, 3))
+        // Marked gzip but not gzip
+        assertRejected(byteArrayOf(1, 0, 0, 0, 3, 1, 2, 3))
+        // Unknown compression flag
+        assertRejected(byteArrayOf(7, 0, 0, 0, 1, 1))
+
+        // Complete frames still decode; an empty body and an empty message are both "no message"
+        assertArrayEquals(message, LucidProtobufCodec.decodeGrpcFrame(frame))
+        assertEquals(0, LucidProtobufCodec.decodeGrpcFrame(ByteArray(0)).size)
+        assertEquals(0, LucidProtobufCodec.decodeGrpcFrame(byteArrayOf(0, 0, 0, 0, 0)).size)
+        // Bytes after the first message are ignored
+        assertArrayEquals(message, LucidProtobufCodec.decodeGrpcFrame(frame + byteArrayOf(9, 9)))
+    }
+
+    @Test
+    fun grpcFrame_gzipMessageLargerThanTheLimit_isRejected() {
+        val compressed = ByteArrayOutputStream().also { out ->
+            GZIPOutputStream(out).use { gzip ->
+                val zeros = ByteArray(64 * 1024)
+                repeat(LucidProtobufCodec.MAX_MESSAGE_BYTES / zeros.size + 1) { gzip.write(zeros) }
+            }
+        }.toByteArray()
+        val frame = ByteArray(5 + compressed.size)
+        frame[0] = 1
+        frame[1] = (compressed.size ushr 24).toByte()
+        frame[2] = (compressed.size ushr 16).toByte()
+        frame[3] = (compressed.size ushr 8).toByte()
+        frame[4] = compressed.size.toByte()
+        System.arraycopy(compressed, 0, frame, 5, compressed.size)
+
+        assertRejected(frame)
+    }
+
+    @Test
+    fun parseRawFields_fieldLongerThanTheMessage_isIgnoredWithoutFailing() {
+        // Field 1, length-delimited, declared length 0x7FFFFFFF, three bytes of data
+        val bytes = byteArrayOf(
+            0x0A, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x07, 1, 2, 3
+        )
+        val parsed = LucidProtobufCodec.parseRawFields(bytes)
+        assertTrue(parsed.bytesList.isEmpty())
+    }
+
+    @Test
+    fun vehicleWithoutCabinReadings_hasNoTemperature_insteadOfAnInventedOne() {
+        // GetUserVehiclesResponse { vehicle { vehicle_id = "veh-1"; state { power = 2 } } }
+        val state = LucidProtobufCodec.ProtoWriter().apply { writeIntField(2, 2) }.toByteArray()
+        val vehicle = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "veh-1")
+            writeBytesField(4, state)
+        }.toByteArray()
+        val response = LucidProtobufCodec.ProtoWriter().apply { writeBytesField(1, vehicle) }.toByteArray()
+
+        val decoded = LucidProtobufCodec.decodeGetUserVehiclesResponse(response).single()
+
+        assertTrue(decoded.interiorTempCelsius.isNaN())
+        assertTrue(decoded.exteriorTempCelsius.isNaN())
+    }
+
+    @Test
+    fun freezingCabin_isShownAsZero_notAsMissingOrThePreviousReading() {
+        val previous = LucidProtobufCodec.decodeGetUserVehiclesResponse(
+            LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+                vehicleId = "veh-1",
+                vin = "50EA1GBA7RA000001",
+                nickname = "Winter"
+            )
+        ).single()
+        // 0.0 is left out on the wire (proto3), so a cabin block without the field means 0 °C.
+        val response = LucidProtobufCodec.buildGetVehicleStateResponseBytesForTest(
+            vehicleId = "veh-1",
+            interiorTempC = 0.0,
+            exteriorTempC = -4.5
+        )
+
+        val decoded = LucidProtobufCodec.decodeGetVehicleStateResponse(response, previous)
+
+        assertEquals(0.0, decoded.interiorTempCelsius, 0.0)
+        assertEquals(-4.5, decoded.exteriorTempCelsius, 0.0)
+    }
 }

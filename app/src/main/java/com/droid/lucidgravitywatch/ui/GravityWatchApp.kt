@@ -1,5 +1,8 @@
 package com.droid.lucidgravitywatch.ui
 
+import android.annotation.SuppressLint
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import android.app.Activity
 import android.app.RemoteInput
 import android.view.inputmethod.EditorInfo
@@ -66,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -98,15 +102,32 @@ import com.droid.lucidgravitywatch.theme.StealthBorder
 import com.droid.lucidgravitywatch.theme.StealthCard
 import com.droid.lucidgravitywatch.theme.StealthSurface
 import com.droid.lucidgravitywatch.theme.ThermalAmber
+import com.droid.lucidgravitywatch.viewmodel.CommandFeedback
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchUiState
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel
 import com.droid.lucidgravitywatch.viewmodel.WatchPage
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
+/** The system vibration pattern for [feedback]; Android 10 and lower have no confirm/reject. */
+@SuppressLint("InlinedApi") // CONFIRM and REJECT are only returned when sdkInt is 30 or higher
+internal fun hapticConstantFor(feedback: CommandFeedback, sdkInt: Int = Build.VERSION.SDK_INT): Int = when {
+    sdkInt < Build.VERSION_CODES.R ->
+        if (feedback == CommandFeedback.CONFIRMED) HapticFeedbackConstants.VIRTUAL_KEY else HapticFeedbackConstants.LONG_PRESS
+    feedback == CommandFeedback.CONFIRMED -> HapticFeedbackConstants.CONFIRM
+    else -> HapticFeedbackConstants.REJECT
+}
+
 @Composable
 fun GravityWatchApp(viewModel: GravityWatchViewModel) {
     val uiState by viewModel.uiState.collectAsState()
+    // A command's outcome can be felt: the wrist is usually down again before the car answers.
+    val view = LocalView.current
+    LaunchedEffect(viewModel, view) {
+        viewModel.commandFeedback.collect { feedback ->
+            view.performHapticFeedback(hapticConstantFor(feedback))
+        }
+    }
     GravityWatchScreen(
         uiState = uiState,
         onSelectRegion = viewModel::selectRegion,
@@ -117,10 +138,10 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         onToggleWatchBezelFrame = viewModel::toggleWatchBezelFrame,
         onRefresh = viewModel::refreshVehicles,
         onWakeVehicle = viewModel::wakeVehicle,
-        onToggleLock = viewModel::toggleLock,
-        onToggleFrunk = viewModel::toggleFrunk,
-        onToggleRearTrunk = viewModel::toggleRearTrunk,
-        onToggleChargePort = viewModel::toggleChargePort,
+        onSetLock = viewModel::setLock,
+        onSetFrunkOpen = viewModel::setFrunkOpen,
+        onSetRearTrunkOpen = viewModel::setRearTrunkOpen,
+        onSetChargePortOpen = viewModel::setChargePortOpen,
         onToggleClimatePrecondition = viewModel::toggleClimatePrecondition,
         onSetTargetTemperature = viewModel::setCabinTargetTemperature,
         onToggleDefrost = viewModel::toggleDefrost,
@@ -131,7 +152,7 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         onToggleBatteryPrecon = viewModel::toggleBatteryPreconditioning,
         onSetChargeLimit = viewModel::setChargeLimit,
         onSetChargeCurrentLimit = viewModel::setChargeCurrentLimit,
-        onToggleCharging = viewModel::toggleCharging,
+        onSetCharging = viewModel::setCharging,
         onFlashLights = viewModel::flashLights,
         onHonkHorn = viewModel::honkHorn,
         onSelectVehicle = viewModel::selectVehicle,
@@ -152,10 +173,10 @@ fun GravityWatchScreen(
     onToggleWatchBezelFrame: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onWakeVehicle: () -> Unit = {},
-    onToggleLock: () -> Unit = {},
-    onToggleFrunk: () -> Unit = {},
-    onToggleRearTrunk: () -> Unit = {},
-    onToggleChargePort: () -> Unit = {},
+    onSetLock: (LockState) -> Unit = {},
+    onSetFrunkOpen: (Boolean) -> Unit = {},
+    onSetRearTrunkOpen: (Boolean) -> Unit = {},
+    onSetChargePortOpen: (Boolean) -> Unit = {},
     onToggleClimatePrecondition: () -> Unit = {},
     onSetTargetTemperature: (Double) -> Unit = {},
     onToggleDefrost: () -> Unit = {},
@@ -166,7 +187,7 @@ fun GravityWatchScreen(
     onToggleBatteryPrecon: () -> Unit = {},
     onSetChargeLimit: (Int) -> Unit = {},
     onSetChargeCurrentLimit: (Int) -> Unit = {},
-    onToggleCharging: () -> Unit = {},
+    onSetCharging: (Boolean) -> Unit = {},
     onFlashLights: () -> Unit = {},
     onHonkHorn: () -> Unit = {},
     onSelectVehicle: (String) -> Unit = {},
@@ -242,9 +263,9 @@ fun GravityWatchScreen(
                             vehicle = activeVehicle,
                             onRefresh = onRefresh,
                             onOpenVehicleSelector = onOpenVehicleSelector,
-                            onToggleFrunk = onToggleFrunk,
-                            onToggleLock = onToggleLock,
-                            onToggleRearTrunk = onToggleRearTrunk,
+                            onSetFrunkOpen = onSetFrunkOpen,
+                            onSetLock = onSetLock,
+                            onSetRearTrunkOpen = onSetRearTrunkOpen,
                             onOpenPage = onOpenPage,
                             onLogout = onLogout
                         )
@@ -287,8 +308,8 @@ fun GravityWatchScreen(
                                     vehicle = activeVehicle!!,
                                     onSetChargeLimit = onSetChargeLimit,
                                     onSetChargeCurrentLimit = onSetChargeCurrentLimit,
-                                    onToggleCharging = onToggleCharging,
-                                    onToggleChargePort = onToggleChargePort
+                                    onSetCharging = onSetCharging,
+                                    onSetChargePortOpen = onSetChargePortOpen
                                 )
                                 WatchPage.FLONK -> FlonkPage(
                                     uiState = uiState,
@@ -627,10 +648,16 @@ private fun WatchTextEntryField(
     }
 }
 
-private enum class PendingConfirmationAction {
-    FRUNK,
-    UNLOCK,
-    TRUNK
+/**
+ * What the user is being asked to confirm. Each value names the exact command, so "Yes" always
+ * sends what the question said, even if the car's state changes while it is on screen.
+ */
+private enum class PendingConfirmationAction(val prompt: String) {
+    OPEN_FRUNK("Open Frunk?"),
+    CLOSE_FRUNK("Close Frunk?"),
+    UNLOCK("Unlock Doors?"),
+    OPEN_TRUNK("Open Trunk?"),
+    CLOSE_TRUNK("Close Trunk?")
 }
 
 /**
@@ -649,9 +676,9 @@ private fun SimplifiedWatchDashboard(
     vehicle: GravityVehicleSnapshot?,
     onRefresh: () -> Unit,
     onOpenVehicleSelector: () -> Unit,
-    onToggleFrunk: () -> Unit,
-    onToggleLock: () -> Unit,
-    onToggleRearTrunk: () -> Unit,
+    onSetFrunkOpen: (Boolean) -> Unit,
+    onSetLock: (LockState) -> Unit,
+    onSetRearTrunkOpen: (Boolean) -> Unit,
     onOpenPage: (WatchPage) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -869,7 +896,13 @@ private fun SimplifiedWatchDashboard(
                 isActive = vehicle.frunkState.isOpen,
                 isPrimaryCenter = false,
                 activeColor = Color(0xFFFFEA00),
-                onClick = { pendingConfirmation = PendingConfirmationAction.FRUNK },
+                onClick = {
+                    pendingConfirmation = if (vehicle.frunkState.isOpen) {
+                        PendingConfirmationAction.CLOSE_FRUNK
+                    } else {
+                        PendingConfirmationAction.OPEN_FRUNK
+                    }
+                },
                 enabled = controlsEnabled,
                 testTag = "overview_frunk_button"
             )
@@ -884,7 +917,7 @@ private fun SimplifiedWatchDashboard(
                 inactiveColor = Color.Transparent,
                 onClick = {
                     // Locking is a single tap; unlocking asks first to avoid accidental unlocks.
-                    if (isLocked) pendingConfirmation = PendingConfirmationAction.UNLOCK else onToggleLock()
+                    if (isLocked) pendingConfirmation = PendingConfirmationAction.UNLOCK else onSetLock(LockState.LOCKED)
                 },
                 enabled = controlsEnabled,
                 testTag = "primary_lock_toggle_button"
@@ -897,7 +930,13 @@ private fun SimplifiedWatchDashboard(
                 isActive = vehicle.rearTrunkState.isOpen,
                 isPrimaryCenter = false,
                 activeColor = Color(0xFFFFEA00),
-                onClick = { pendingConfirmation = PendingConfirmationAction.TRUNK },
+                onClick = {
+                    pendingConfirmation = if (vehicle.rearTrunkState.isOpen) {
+                        PendingConfirmationAction.CLOSE_TRUNK
+                    } else {
+                        PendingConfirmationAction.OPEN_TRUNK
+                    }
+                },
                 enabled = controlsEnabled,
                 testTag = "overview_trunk_button"
             )
@@ -982,18 +1021,16 @@ private fun SimplifiedWatchDashboard(
         val activeConfirmation = pendingConfirmation
         if (activeConfirmation != null) {
             ConfirmationOverlay(
-                prompt = when (activeConfirmation) {
-                    PendingConfirmationAction.FRUNK -> if (vehicle.frunkState.isOpen) "Close Frunk?" else "Open Frunk?"
-                    PendingConfirmationAction.UNLOCK -> "Unlock Doors?"
-                    PendingConfirmationAction.TRUNK -> if (vehicle.rearTrunkState.isOpen) "Close Trunk?" else "Open Trunk?"
-                },
+                prompt = activeConfirmation.prompt,
                 onCancel = { pendingConfirmation = null },
                 onConfirm = {
                     pendingConfirmation = null
                     when (activeConfirmation) {
-                        PendingConfirmationAction.FRUNK -> onToggleFrunk()
-                        PendingConfirmationAction.UNLOCK -> onToggleLock()
-                        PendingConfirmationAction.TRUNK -> onToggleRearTrunk()
+                        PendingConfirmationAction.OPEN_FRUNK -> onSetFrunkOpen(true)
+                        PendingConfirmationAction.CLOSE_FRUNK -> onSetFrunkOpen(false)
+                        PendingConfirmationAction.UNLOCK -> onSetLock(LockState.UNLOCKED)
+                        PendingConfirmationAction.OPEN_TRUNK -> onSetRearTrunkOpen(true)
+                        PendingConfirmationAction.CLOSE_TRUNK -> onSetRearTrunkOpen(false)
                     }
                 }
             )

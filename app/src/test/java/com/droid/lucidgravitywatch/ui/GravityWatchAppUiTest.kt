@@ -164,6 +164,9 @@ class GravityWatchAppUiTest {
         var frunkClicked = false
         var lockClicked = false
         var trunkClicked = false
+        val frunkTargets = mutableListOf<Boolean>()
+        val lockTargets = mutableListOf<LockState>()
+        val trunkTargets = mutableListOf<Boolean>()
         val openedPages = mutableListOf<WatchPage>()
         val currentVehicle = mutableStateOf(sampleGravity)
 
@@ -178,12 +181,19 @@ class GravityWatchAppUiTest {
                     ),
                     onSelectRegion = {},
                     onLogin = { _, _, _ -> },
-                    onToggleFrunk = { frunkClicked = true },
-                    onToggleLock = {
+                    onSetFrunkOpen = {
+                        frunkClicked = true
+                        frunkTargets += it
+                    },
+                    onSetLock = {
                         lockClicked = true
+                        lockTargets += it
                         currentVehicle.value = currentVehicle.value.copy(lockState = LockState.UNLOCKED)
                     },
-                    onToggleRearTrunk = { trunkClicked = true },
+                    onSetRearTrunkOpen = {
+                        trunkClicked = true
+                        trunkTargets += it
+                    },
                     onOpenPage = { openedPages += it }
                 )
             }
@@ -267,6 +277,7 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("overview_frunk_button").performClick()
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertTrue(frunkClicked)
+        assertEquals(listOf(true), frunkTargets)
 
         // When Frunk is open, pressing Frunk shows "Close Frunk?"
         currentVehicle.value = currentVehicle.value.copy(frunkState = DoorState.OPEN)
@@ -282,10 +293,12 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertTrue(lockClicked)
         composeTestRule.onNodeWithContentDescription("Doors Unlocked - Tap to Lock").assertIsDisplayed()
+        assertEquals(listOf(LockState.UNLOCKED), lockTargets)
 
         lockClicked = false
         composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
         assertTrue(lockClicked)
+        assertEquals(listOf(LockState.UNLOCKED, LockState.LOCKED), lockTargets)
         composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
 
         // 3. Trunk button requires confirmation ("Open Trunk?" when closed, "Close Trunk?" when open)
@@ -300,6 +313,17 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("overview_trunk_button").performClick()
         composeTestRule.onNodeWithText("Close Trunk?").assertIsDisplayed()
         composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        assertEquals(listOf(true), trunkTargets)
+
+        // The question on screen decides what is sent, even if the car's state changes under it:
+        // "Close Trunk?" answered after the trunk has closed must never open it again.
+        composeTestRule.onNodeWithTag("overview_trunk_button").performClick()
+        composeTestRule.onNodeWithText("Close Trunk?").assertIsDisplayed()
+        currentVehicle.value = currentVehicle.value.copy(rearTrunkState = DoorState.CLOSED)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Close Trunk?").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(true, false), trunkTargets)
 
         // 4. Horn and lights moved off the home screen; the bottom row opens the drill-down pages
         composeTestRule.onNodeWithTag("overview_horn_button").assertDoesNotExist()
@@ -336,7 +360,7 @@ class GravityWatchAppUiTest {
                     ),
                     onSelectRegion = {},
                     onLogin = { _, _, _ -> },
-                    onToggleFrunk = { frunkClicked = true },
+                    onSetFrunkOpen = { frunkClicked = true },
                     onHonkHorn = { hornClicked = true },
                     onOpenPage = { openedPages += it }
                 )
@@ -611,6 +635,8 @@ class GravityWatchAppUiTest {
         )
         var chargingToggled = 0
         var portToggled = 0
+        val chargingTargets = mutableListOf<Boolean>()
+        val portTargets = mutableListOf<Boolean>()
         val limits = mutableListOf<Int>()
         val rates = mutableListOf<Int>()
 
@@ -620,8 +646,14 @@ class GravityWatchAppUiTest {
                     uiState = dashboardState(WatchPage.CHARGING, vehicle.value),
                     onSelectRegion = {},
                     onLogin = { _, _, _ -> },
-                    onToggleCharging = { chargingToggled++ },
-                    onToggleChargePort = { portToggled++ },
+                    onSetCharging = {
+                        chargingToggled++
+                        chargingTargets += it
+                    },
+                    onSetChargePortOpen = {
+                        portToggled++
+                        portTargets += it
+                    },
                     onSetChargeLimit = { limits += it },
                     onSetChargeCurrentLimit = { rates += it }
                 )
@@ -632,6 +664,7 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("charging_start_stop").assertDoesNotExist()
         composeTestRule.onNodeWithTag("charging_port_toggle").performClick()
         assertEquals(1, portToggled)
+        assertEquals(listOf(true), portTargets)
 
         // Plugged in: the port is no longer offered; Start Charging fires immediately
         vehicle.value = vehicle.value.copy(chargeState = ChargeState.CABLE_CONNECTED)
@@ -646,8 +679,15 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithText("Stop Charging").performClick()
         composeTestRule.onNodeWithText("Stop Charging?").assertIsDisplayed()
         assertEquals(1, chargingToggled)
+        assertEquals(listOf(true), chargingTargets)
+        // The charge ends by itself while the question is up: "yes" still means stop, never start.
+        vehicle.value = vehicle.value.copy(chargeState = ChargeState.CABLE_CONNECTED, chargeRateKw = 0.0)
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertEquals(2, chargingToggled)
+        assertEquals(listOf(true, false), chargingTargets)
+        vehicle.value = vehicle.value.copy(chargeState = ChargeState.CHARGING, chargeRateKw = 11.0)
+        composeTestRule.waitForIdle()
 
         // Charge limit 85% -> 86% on confirm
         composeTestRule.onNodeWithTag("charging_limit_row").performClick()
@@ -705,7 +745,7 @@ class GravityWatchAppUiTest {
                     uiState = dashboardState(WatchPage.CHARGING, vehicle.value),
                     onSelectRegion = {},
                     onLogin = { _, _, _ -> },
-                    onToggleChargePort = { portToggled++ }
+                    onSetChargePortOpen = { portToggled++ }
                 )
             }
         }
@@ -801,6 +841,26 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("settings_sign_out").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertEquals(1, signOuts)
+    }
+
+    @Test
+    fun commandFeedback_usesConfirmAndRejectVibrations_withAFallbackOnOlderWatches() {
+        assertEquals(
+            android.view.HapticFeedbackConstants.CONFIRM,
+            hapticConstantFor(com.droid.lucidgravitywatch.viewmodel.CommandFeedback.CONFIRMED, sdkInt = 34)
+        )
+        assertEquals(
+            android.view.HapticFeedbackConstants.REJECT,
+            hapticConstantFor(com.droid.lucidgravitywatch.viewmodel.CommandFeedback.FAILED, sdkInt = 34)
+        )
+        assertEquals(
+            android.view.HapticFeedbackConstants.VIRTUAL_KEY,
+            hapticConstantFor(com.droid.lucidgravitywatch.viewmodel.CommandFeedback.CONFIRMED, sdkInt = 28)
+        )
+        assertEquals(
+            android.view.HapticFeedbackConstants.LONG_PRESS,
+            hapticConstantFor(com.droid.lucidgravitywatch.viewmodel.CommandFeedback.FAILED, sdkInt = 28)
+        )
     }
 
     @Test
