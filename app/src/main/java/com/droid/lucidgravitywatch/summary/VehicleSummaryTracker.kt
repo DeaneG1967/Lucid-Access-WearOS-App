@@ -5,6 +5,12 @@ import com.droid.lucidgravitywatch.repository.LucidVehicleRepository
 import com.droid.lucidgravitywatch.repository.VehicleStateObserver
 import com.droid.lucidgravitywatch.util.AppLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -25,6 +31,9 @@ class VehicleSummaryTracker(
     private val lock = Any()
     private var cached: VehicleSummary? = null
     private var loaded = false
+    private class Refresh(val selection: String?, val work: Deferred<Boolean>, var readers: Int = 0)
+    private var refresh: Refresh? = null
+    private var failedAt: Long? = null
 
     fun current(): VehicleSummary? = synchronized(lock) {
         if (!loaded) {
@@ -53,6 +62,8 @@ class VehicleSummaryTracker(
     override fun onSelectionCleared() {
         val hadSummary: Boolean
         synchronized(lock) {
+            failedAt = null
+            refresh = null // Existing readers still own their job until they leave.
             hadSummary = current() != null
             cached = null
             loaded = true
@@ -78,17 +89,43 @@ class VehicleSummaryTracker(
         fun selected() = current()?.takeIf {
             repository.getActiveSession() != null && it.vehicleId == repository.getSelectedVehicleId()
         }
-        val stored = selected()
         if (repository.getActiveSession() == null) return null
-        val ageMs = stored?.let { nowMs() - it.updatedAtMs }
-        if (ageMs != null && ageMs in 0 until maxAgeMs) return stored
+        val context = currentCoroutineContext()
+        val flight = synchronized(lock) {
+            val stored = selected()
+            val now = nowMs()
+            if (stored != null && now - stored.updatedAtMs in 0 until maxAgeMs) return stored
+            if (failedAt?.let { now - it in 0 until RETRY_DELAY_MS } == true) return stored
+            val id = repository.getSelectedVehicleId()
+            val shared = refresh?.takeIf { it.selection == id } ?: run {
+                // Neither service owns the other one's request. The last reader cancels the work.
+                val work = CoroutineScope(context.minusKey(Job)).async(start = CoroutineStart.LAZY) {
+                    try {
+                        withTimeoutOrNull(REFRESH_TIMEOUT_MS) { repository.fetchVehicles() } != null
+                    } catch (err: CancellationException) {
+                        throw err
+                    } catch (err: Exception) {
+                        AppLog.w(TAG) { "Background refresh failed: ${err.javaClass.simpleName}" }
+                        false
+                    }
+                }
+                Refresh(id, work).also { refresh = it }
+            }
+            shared.readers++
+            shared
+        }
         try {
-            // fetchVehicles reports the selected car to onVehicleState, which stores it.
-            withTimeoutOrNull(REFRESH_TIMEOUT_MS) { repository.fetchVehicles() }
-        } catch (err: CancellationException) {
-            throw err
-        } catch (err: Exception) {
-            AppLog.w(TAG) { "Background refresh failed: ${err.javaClass.simpleName}" }
+            val success = flight.work.await()
+            synchronized(lock) {
+                if (flight === refresh) failedAt = if (success) null else nowMs()
+            }
+        } finally {
+            val last = synchronized(lock) {
+                flight.readers--
+                if (flight.readers == 0 && flight === refresh) refresh = null
+                flight.readers == 0
+            }
+            if (last) flight.work.cancel()
         }
         return selected()
     }
@@ -101,5 +138,6 @@ class VehicleSummaryTracker(
         const val REFRESH_AFTER_MS = 10 * 60_000L
         /** The system gives a tile or complication only a few seconds to answer. */
         const val REFRESH_TIMEOUT_MS = 6_000L
+        const val RETRY_DELAY_MS = 30_000L
     }
 }

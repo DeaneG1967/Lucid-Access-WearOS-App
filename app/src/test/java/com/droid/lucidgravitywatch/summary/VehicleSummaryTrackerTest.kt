@@ -8,6 +8,10 @@ import com.droid.lucidgravitywatch.network.LucidGrpcTransport
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.repository.LucidCloudVehicleRepository
 import com.droid.lucidgravitywatch.storage.InMemorySessionStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +25,8 @@ class VehicleSummaryTrackerTest {
 
     private class FakeTransport : LucidGrpcTransport {
         var calls = 0
+        var gate: CompletableDeferred<Unit>? = null
+        var cancelled = false
         var failure: Throwable? = null
         var lockCode = 2 // locked
 
@@ -32,6 +38,12 @@ class VehicleSummaryTrackerTest {
             extraHeaders: Map<String, String>
         ): ByteArray {
             calls++
+            try {
+                gate?.await()
+            } catch (err: kotlinx.coroutines.CancellationException) {
+                cancelled = true
+                throw err
+            }
             failure?.let { throw it }
             return LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
                 vehicleId = "veh-1",
@@ -84,6 +96,47 @@ class VehicleSummaryTrackerTest {
                 region = LucidRegion.US
             )
         )
+    }
+
+    @Test
+    fun concurrentDrawsShareOneRequestAndOnlyLastCancellationAbortsIt() = runTest {
+        signIn()
+        sessionStore.setSelectedVehicleId("veh-1")
+        val gate = CompletableDeferred<Unit>()
+        transport.gate = gate
+        val tile = async { tracker.currentOrRefreshed(repository) }
+        val watch = async { tracker.currentOrRefreshed(repository) }
+        yield()
+        yield()
+        assertEquals(1, transport.calls)
+        tile.cancelAndJoin()
+        assertFalse(transport.cancelled)
+        gate.complete(Unit)
+        assertEquals("veh-1", watch.await()?.vehicleId)
+        assertEquals(1, transport.calls)
+        now += VehicleSummaryTracker.REFRESH_AFTER_MS
+        transport.gate = CompletableDeferred()
+        val alone = async { tracker.currentOrRefreshed(repository) }
+        yield()
+        yield()
+        alone.cancelAndJoin()
+        yield()
+        assertTrue(transport.cancelled)
+        assertEquals(2, transport.calls)
+    }
+
+    @Test
+    fun timeoutBacksOffAndKeepsSelectedSummary() = runTest {
+        signIn()
+        repository.fetchVehicles()
+        now += VehicleSummaryTracker.REFRESH_AFTER_MS
+        transport.gate = CompletableDeferred()
+        repeat(3) { assertEquals("veh-1", tracker.currentOrRefreshed(repository)?.vehicleId) }
+        assertEquals(2, transport.calls)
+        now += VehicleSummaryTracker.RETRY_DELAY_MS
+        transport.gate = null
+        tracker.currentOrRefreshed(repository)
+        assertEquals(3, transport.calls)
     }
 
     @Test

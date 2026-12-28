@@ -24,7 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -41,17 +41,20 @@ class VehicleTileService : TileService() {
 
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> =
         CallbackToFutureAdapter.getFuture { completer ->
-            scope.launch {
+            val job = scope.async {
                 val services = LucidServices.get(applicationContext)
-                val summary = runCatching {
-                    services.summaryTracker.currentOrRefreshed(services.repository)
-                }.getOrNull()
+                val summary = services.summaryTracker.currentOrRefreshed(services.repository)
                 val content = VehicleTileContent.from(
                     summary = summary,
                     signedIn = services.repository.getActiveSession() != null,
                     useMiles = services.sessionStore.isMilesPreferred()
                 )
                 completer.set(VehicleTileRenderer.tile(content, packageName, MainActivity::class.java.name))
+            }
+            completer.addCancellationListener({ job.cancel() }, { it.run() })
+            job.invokeOnCompletion { error ->
+                if (error is kotlinx.coroutines.CancellationException) completer.setCancelled()
+                else if (error != null) completer.setException(error)
             }
             "VehicleTileService.onTileRequest"
         }

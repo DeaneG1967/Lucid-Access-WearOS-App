@@ -31,9 +31,7 @@ class BatteryComplicationService : SuspendingComplicationDataSourceService() {
 
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         val services = LucidServices.get(applicationContext)
-        val summary = runCatching {
-            services.summaryTracker.currentOrRefreshed(services.repository)
-        }.getOrNull()
+        val summary = services.summaryTracker.currentOrRefreshed(services.repository)
         return BatteryComplication.dataFor(summary, request.complicationType, icon(), openAppIntent(this))
     }
 

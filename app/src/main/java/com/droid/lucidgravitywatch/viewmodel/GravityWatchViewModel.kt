@@ -404,7 +404,10 @@ class GravityWatchViewModel(
             // The user is looking again: try at once, and allow a new round of wake-ups.
             consecutivePollFailures = 0
             autoWakeAttempts = 0
-            startPollingLoop(pollImmediately = true)
+            startPollingLoop(pollImmediately = rateLimitBackoffJob?.isActive != true)
+        } else if (wasInteractive && !interactive && waitingForPoll) {
+            // Replace an already scheduled fast tick without interrupting an in-flight read.
+            startPollingLoop(pollImmediately = false)
         } else if (pollingJob?.isActive != true) {
             startPollingLoop(pollImmediately = interactive)
         }
@@ -462,8 +465,8 @@ class GravityWatchViewModel(
 
     private fun resolvePollIntervalMs(): Long {
         val normal = when {
-            rateLimitBackoffJob?.isActive == true -> RATE_LIMITED_POLL_INTERVAL_MS
             !_uiState.value.isInteractive -> AMBIENT_POLL_INTERVAL_MS
+            rateLimitBackoffJob?.isActive == true -> RATE_LIMITED_POLL_INTERVAL_MS
             fastPollWindowJob?.isActive == true || fastPollUntil != null || _uiState.value.isWakingVehicle ||
                 wakeSettle.isSettling -> FAST_POLL_INTERVAL_MS
             else -> IDLE_POLL_INTERVAL_MS
@@ -521,8 +524,11 @@ class GravityWatchViewModel(
         rateLimitBackoffJob = viewModelScope.launch { delay(RATE_LIMIT_BACKOFF_MS) }
     }
 
+    private var waitingForPoll = false
+
     private fun startPollingLoop(pollImmediately: Boolean) {
         pollingJob?.cancel()
+        waitingForPoll = false
         pollingJob = viewModelScope.launch {
             var isFirstIteration = true
             while (isActive && isPollingPowerStateActive() && _uiState.value.isAuthenticated) {
@@ -533,7 +539,9 @@ class GravityWatchViewModel(
                     isFirstIteration = false
                     val delayMs = resolvePollIntervalMs()
                     _uiState.update { it.copy(currentPollIntervalMs = delayMs) }
+                    waitingForPoll = true
                     delay(delayMs)
+                    waitingForPoll = false
                     if (!isActive || !isPollingPowerStateActive() || !_uiState.value.isAuthenticated) {
                         break
                     }

@@ -1001,7 +1001,7 @@ class GravityWatchViewModelTest {
         runCurrent()
         assertTrue(viewModel.uiState.value.isAmbient)
         assertFalse(viewModel.uiState.value.isPolling)
-        advanceTimeBy(3_000L) // poll already scheduled on the interactive cadence
+        advanceTimeBy(3_000L) // the pending interactive tick must be rescheduled
         runCurrent()
         val ambientCount = repo.fetchStateCount
         assertEquals(30_000L, viewModel.uiState.value.currentPollIntervalMs)
@@ -1031,6 +1031,33 @@ class GravityWatchViewModelTest {
         assertEquals(suspendedCount, repo.fetchStateCount)
         // Only GetVehicleState was polled; the vehicle list came from login
         assertEquals(0, repo.fetchVehiclesCount)
+    }
+
+    @Test
+    fun rateLimitDoesNotAccelerateAmbientOrAllowImmediateResume() = runTest {
+        val repo = awakeUnlockableRepo()
+        val vm = GravityWatchViewModel(repo)
+        vm.login("test@example.com", "fake")
+        runCurrent()
+        repo.nextStateFetchError = LucidApiException(8, "slow down")
+        vm.setInteractivePowerState(true)
+        runCurrent()
+        vm.setInteractivePowerState(false)
+        runCurrent()
+        assertEquals(30_000L, vm.uiState.value.currentPollIntervalMs)
+        advanceTimeBy(29_999)
+        runCurrent()
+        assertEquals(1, repo.fetchStateCount)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(2, repo.fetchStateCount)
+        vm.setInteractivePowerState(true)
+        runCurrent()
+        assertEquals(2, repo.fetchStateCount)
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertEquals(3, repo.fetchStateCount)
+        vm.suspendPolling()
     }
 
     @Test
