@@ -134,6 +134,7 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         onLogin = viewModel::login,
         onOpenPage = viewModel::openPage,
         onToggleTemperatureUnit = viewModel::toggleTemperatureUnit,
+        onToggleDistanceUnit = viewModel::toggleDistanceUnit,
         onToggleScreenLockRequired = viewModel::toggleScreenLockRequired,
         onToggleWakeOnOpen = viewModel::toggleWakeOnOpen,
         onToggleWatchBezelFrame = viewModel::toggleWatchBezelFrame,
@@ -170,6 +171,7 @@ fun GravityWatchScreen(
     onLogin: (String, String, LucidRegion) -> Unit,
     onOpenPage: (WatchPage) -> Unit = {},
     onToggleTemperatureUnit: () -> Unit = {},
+    onToggleDistanceUnit: () -> Unit = {},
     onToggleScreenLockRequired: () -> Unit = {},
     onToggleWakeOnOpen: () -> Unit = {},
     onToggleWatchBezelFrame: () -> Unit = {},
@@ -321,7 +323,9 @@ fun GravityWatchScreen(
                                 )
                                 WatchPage.SETTINGS -> SettingsPage(
                                     uiState = uiState,
+                                    onToggleBatteryPrecon = onToggleBatteryPrecon,
                                     onToggleTemperatureUnit = onToggleTemperatureUnit,
+                                    onToggleDistanceUnit = onToggleDistanceUnit,
                                     onToggleScreenLockRequired = onToggleScreenLockRequired,
                                     onToggleWakeOnOpen = onToggleWakeOnOpen,
                                     onLogout = onLogout
@@ -763,7 +767,7 @@ private fun SimplifiedWatchDashboard(
                 .padding(top = topHeaderPadding)
                 .testTag("charge_level_header")
         ) {
-            // Tapping the battery level opens Settings (units, sign-out). It is a plain tap target
+            // Tapping the battery level opens the details page (car details, units, sign-out). It is a plain tap target
             // rather than Modifier.clickable so the readouts inside stay separate nodes, and it
             // works whatever state the car or the controls are in.
             val openSettings by rememberUpdatedState { onOpenPage(WatchPage.SETTINGS) }
@@ -774,7 +778,7 @@ private fun SimplifiedWatchDashboard(
                     .pointerInput(Unit) { detectTapGestures(onTap = { openSettings() }) }
                     .semantics {
                         role = Role.Button
-                        onClick(label = "Settings") {
+                        onClick(label = "Car details and settings") {
                             openSettings()
                             true
                         }

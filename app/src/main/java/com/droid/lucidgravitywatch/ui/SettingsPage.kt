@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,27 +24,39 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droid.lucidgravitywatch.BuildConfig
+import com.droid.lucidgravitywatch.model.BatteryPreconStatus
+import com.droid.lucidgravitywatch.model.DoorState
+import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.theme.CrimsonAlert
 import com.droid.lucidgravitywatch.theme.LucidSilver
+import com.droid.lucidgravitywatch.util.UnitDefaults
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchUiState
 import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.roundToLong
 
 /**
- * Settings, opened by tapping the battery level on the home screen: units, the screen lock
- * requirement for opening commands, waking the car on open, and sign-out. Always reachable while signed in, including
- * when the car is asleep or the controls are frozen.
+ * Car details and settings, opened by tapping the battery level on the home screen: range,
+ * odometer, doors, software and battery preconditioning, then units, the screen lock requirement
+ * for opening commands, waking the car on open, and sign-out. Always reachable while signed in,
+ * including when the car is asleep or the controls are frozen.
  */
 @Composable
 internal fun SettingsPage(
     uiState: GravityWatchUiState,
+    onToggleBatteryPrecon: () -> Unit,
     onToggleTemperatureUnit: () -> Unit,
+    onToggleDistanceUnit: () -> Unit,
     onToggleScreenLockRequired: () -> Unit,
     onToggleWakeOnOpen: () -> Unit,
     onLogout: () -> Unit
@@ -50,13 +64,41 @@ internal fun SettingsPage(
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        ScrollablePage(title = "SETTINGS", uiState = uiState, testTag = "settings_page") {
+        ScrollablePage(title = "DETAILS", uiState = uiState, testTag = "settings_page") {
+            uiState.activeVehicle?.let { vehicle ->
+                SectionLabel("CAR")
+                InfoRow("Range", formatDistance(vehicle.remainingRangeKm, uiState.useMiles), "details_range")
+                InfoRow("Odometer", formatDistance(vehicle.odometerKm, uiState.useMiles), "details_odometer")
+                InfoRow("Doors", describeDoors(vehicle), "details_doors")
+                InfoRow("Windows", if (vehicle.windowsOpen) "Open" else "Closed", "details_windows")
+                if (vehicle.softwareVersion.isNotBlank()) {
+                    InfoRow("Software", vehicle.softwareVersion, "details_software")
+                }
+                if (vehicle.batteryPreconStatus != BatteryPreconStatus.UNAVAILABLE) {
+                    ToggleRow(
+                        label = "Battery precondition",
+                        isOn = vehicle.batteryPreconStatus.isEnabled,
+                        enabled = !uiState.areControlsLocked,
+                        onClick = onToggleBatteryPrecon,
+                        testTag = "details_battery_precon",
+                        detail = "warms the battery for fast charging"
+                    )
+                }
+            }
+            SectionLabel("SETTINGS")
             ValueRow(
                 label = "Temperature",
                 value = if (uiState.useFahrenheit) "°F" else "°C",
                 enabled = true,
                 onClick = onToggleTemperatureUnit,
                 testTag = "settings_temperature_unit"
+            )
+            ValueRow(
+                label = "Distance",
+                value = if (uiState.useMiles) "mi" else "km",
+                enabled = true,
+                onClick = onToggleDistanceUnit,
+                testTag = "settings_distance_unit"
             )
             ToggleRow(
                 label = "Watch lock needed",
@@ -112,6 +154,54 @@ internal fun SettingsPage(
                 }
             )
         }
+    }
+}
+
+/** A distance the car reports in kilometres, in the user's unit. Zero or less means "no reading". */
+internal fun formatDistance(km: Double, useMiles: Boolean): String {
+    if (!km.isFinite() || km <= 0.0) return "--"
+    val value = if (useMiles) km * UnitDefaults.KM_TO_MILES else km
+    return "%,d %s".format(Locale.getDefault(), value.roundToLong(), if (useMiles) "mi" else "km")
+}
+
+/** "All closed", or which doors are open, front to back and left to right. */
+internal fun describeDoors(vehicle: GravityVehicleSnapshot): String {
+    val doors = listOf(
+        "FL" to vehicle.frontLeftDoor,
+        "FR" to vehicle.frontRightDoor,
+        "RL" to vehicle.rearLeftDoor,
+        "RR" to vehicle.rearRightDoor
+    )
+    val open = doors.filter { it.second.isOpen }.map { it.first }
+    return when {
+        open.isNotEmpty() -> "Open: ${open.joinToString(" ")}"
+        doors.all { it.second == DoorState.UNKNOWN } -> "--"
+        else -> "All closed"
+    }
+}
+
+/** A label and a value to read; not a control. */
+@Composable
+internal fun InfoRow(label: String, value: String, testTag: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 3.dp)
+            .semantics(mergeDescendants = true) {}
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(text = label, color = LucidSilver, fontSize = 11.sp, maxLines = 1)
+        Text(
+            text = value,
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 8.dp)
+        )
     }
 }
 

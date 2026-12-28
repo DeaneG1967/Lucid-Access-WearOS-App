@@ -1,0 +1,69 @@
+package com.droid.lucidgravitywatch
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.wear.tiles.TileService
+import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
+import com.droid.lucidgravitywatch.complication.BatteryComplicationService
+import com.droid.lucidgravitywatch.network.OkHttpLucidGrpcTransport
+import com.droid.lucidgravitywatch.repository.LucidCloudVehicleRepository
+import com.droid.lucidgravitywatch.repository.LucidVehicleRepository
+import com.droid.lucidgravitywatch.storage.SessionStore
+import com.droid.lucidgravitywatch.storage.SharedPreferencesSessionStore
+import com.droid.lucidgravitywatch.summary.SharedPreferencesVehicleSummaryStore
+import com.droid.lucidgravitywatch.summary.VehicleSummaryTracker
+import com.droid.lucidgravitywatch.tile.VehicleTileService
+import com.droid.lucidgravitywatch.util.AppLog
+
+/**
+ * The objects the activity, the tile and the complication share: one session store (and with it
+ * one token refresh at a time), one HTTP client and one summary of the car, however many of the
+ * three are alive in the process.
+ */
+class LucidServices(
+    val sessionStore: SessionStore,
+    val repository: LucidVehicleRepository,
+    val summaryTracker: VehicleSummaryTracker
+) {
+    companion object {
+        @Volatile
+        private var instance: LucidServices? = null
+
+        fun get(context: Context): LucidServices =
+            instance ?: synchronized(this) {
+                instance ?: create(context.applicationContext).also { instance = it }
+            }
+
+        /** Replaces the shared objects, for tests. Pass null to go back to the real ones. */
+        fun setForTest(services: LucidServices?) {
+            instance = services
+        }
+
+        private fun create(appContext: Context): LucidServices {
+            val sessionStore = SharedPreferencesSessionStore(appContext)
+            val summaryTracker = VehicleSummaryTracker(
+                store = SharedPreferencesVehicleSummaryStore(appContext),
+                requestSurfaceUpdate = { requestSurfaceUpdate(appContext) }
+            )
+            val repository = LucidCloudVehicleRepository(
+                transport = OkHttpLucidGrpcTransport(),
+                sessionStore = sessionStore,
+                autoWakeSleepingVehicle = true,
+                vehicleStateObserver = summaryTracker
+            )
+            return LucidServices(sessionStore, repository, summaryTracker)
+        }
+
+        /** Asks the system to redraw the tile and the complication, wherever they are in use. */
+        private fun requestSurfaceUpdate(appContext: Context) {
+            runCatching {
+                TileService.getUpdater(appContext).requestUpdate(VehicleTileService::class.java)
+            }.onFailure { AppLog.w("LucidServices") { "Tile update request failed: ${it.javaClass.simpleName}" } }
+            runCatching {
+                ComplicationDataSourceUpdateRequester
+                    .create(appContext, ComponentName(appContext, BatteryComplicationService::class.java))
+                    .requestUpdateAll()
+            }.onFailure { AppLog.w("LucidServices") { "Complication update request failed: ${it.javaClass.simpleName}" } }
+        }
+    }
+}

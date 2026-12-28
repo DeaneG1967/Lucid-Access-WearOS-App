@@ -1,0 +1,140 @@
+package com.droid.lucidgravitywatch.complication
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.Icon
+import androidx.wear.watchface.complications.data.ComplicationData
+import androidx.wear.watchface.complications.data.ComplicationType
+import androidx.wear.watchface.complications.data.MonochromaticImage
+import androidx.wear.watchface.complications.data.NoDataComplicationData
+import androidx.wear.watchface.complications.data.PlainComplicationText
+import androidx.wear.watchface.complications.data.RangedValueComplicationData
+import androidx.wear.watchface.complications.data.ShortTextComplicationData
+import androidx.wear.watchface.complications.datasource.ComplicationRequest
+import androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService
+import com.droid.lucidgravitywatch.LucidServices
+import com.droid.lucidgravitywatch.MainActivity
+import com.droid.lucidgravitywatch.R
+import com.droid.lucidgravitywatch.model.LockState
+import com.droid.lucidgravitywatch.summary.VehicleSummary
+
+/**
+ * A watch face complication with the car's battery level, as a gauge (RANGED_VALUE) or as text
+ * (SHORT_TEXT). The system asks for it every 30 minutes; a summary older than ten minutes is
+ * refreshed from Lucid first, which never wakes the car. Tapping it opens the app.
+ */
+class BatteryComplicationService : SuspendingComplicationDataSourceService() {
+
+    override fun getPreviewData(type: ComplicationType): ComplicationData? =
+        BatteryComplication.dataFor(PREVIEW_SUMMARY, type, icon = icon(), tapAction = null)
+
+    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
+        val services = LucidServices.get(applicationContext)
+        val summary = runCatching {
+            services.summaryTracker.currentOrRefreshed(services.repository)
+        }.getOrNull()
+        return BatteryComplication.dataFor(summary, request.complicationType, icon(), openAppIntent(this))
+    }
+
+    private fun icon(): MonochromaticImage =
+        MonochromaticImage.Builder(Icon.createWithResource(this, R.drawable.ic_complication_battery)).build()
+
+    companion object {
+        private val PREVIEW_SUMMARY = VehicleSummary(
+            vehicleId = "preview",
+            nickname = "Lucid",
+            batteryPercent = 78,
+            rangeKm = 540.0,
+            lockState = LockState.LOCKED,
+            isCharging = false,
+            isPluggedIn = false,
+            updatedAtMs = 0L
+        )
+
+        fun openAppIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    }
+}
+
+/** Builds the complication's data, apart from the service so it can be tested. */
+object BatteryComplication {
+
+    /** What a screen reader says; also the only place the lock state appears. */
+    fun description(summary: VehicleSummary?): String {
+        if (summary == null) return "Car battery unknown. Open Lucid Access."
+        val lock = when (summary.lockState) {
+            LockState.LOCKED -> ", locked"
+            LockState.UNLOCKED -> ", unlocked"
+            else -> ""
+        }
+        val charging = if (summary.isCharging) ", charging" else ""
+        return "Car battery ${summary.batteryPercent} percent$charging$lock"
+    }
+
+    fun dataFor(
+        summary: VehicleSummary?,
+        type: ComplicationType,
+        icon: MonochromaticImage?,
+        tapAction: PendingIntent?
+    ): ComplicationData? {
+        val description = PlainComplicationText.Builder(description(summary)).build()
+        return when (type) {
+            ComplicationType.RANGED_VALUE -> {
+                if (summary == null) return noData(type, description, icon, tapAction)
+                RangedValueComplicationData.Builder(
+                    value = summary.batteryPercent.toFloat(),
+                    min = 0f,
+                    max = 100f,
+                    contentDescription = description
+                )
+                    .setText(PlainComplicationText.Builder("${summary.batteryPercent}%").build())
+                    .setMonochromaticImage(icon)
+                    .setTapAction(tapAction)
+                    .build()
+            }
+            ComplicationType.SHORT_TEXT -> shortText(summary, description, icon, tapAction)
+            else -> null
+        }
+    }
+
+    private fun shortText(
+        summary: VehicleSummary?,
+        description: PlainComplicationText,
+        icon: MonochromaticImage?,
+        tapAction: PendingIntent?
+    ): ShortTextComplicationData =
+        ShortTextComplicationData.Builder(
+            text = PlainComplicationText.Builder(summary?.let { "${it.batteryPercent}%" } ?: "--").build(),
+            contentDescription = description
+        )
+            .setMonochromaticImage(icon)
+            .setTapAction(tapAction)
+            .build()
+
+    /** "No data" that still opens the app when tapped, so the user can sign in. */
+    private fun noData(
+        type: ComplicationType,
+        description: PlainComplicationText,
+        icon: MonochromaticImage?,
+        tapAction: PendingIntent?
+    ): ComplicationData = when (type) {
+        ComplicationType.RANGED_VALUE -> NoDataComplicationData(
+            RangedValueComplicationData.Builder(
+                value = RangedValueComplicationData.PLACEHOLDER,
+                min = 0f,
+                max = 100f,
+                contentDescription = description
+            )
+                .setText(PlainComplicationText.Builder("--").build())
+                .setMonochromaticImage(icon)
+                .setTapAction(tapAction)
+                .build()
+        )
+        else -> NoDataComplicationData()
+    }
+}

@@ -157,6 +157,12 @@ dependencies {
     implementation(libs.androidx.wear.compose.foundation)
     implementation(libs.androidx.wear.input)
 
+    // Tile and watch face complication
+    implementation(libs.androidx.wear.tiles)
+    implementation(libs.androidx.wear.protolayout)
+    implementation(libs.androidx.wear.complications.data.source)
+    implementation(libs.androidx.concurrent.futures)
+
     // HTTP/2 gRPC Transport for Lucid Cloud API
     implementation(libs.okhttp)
 

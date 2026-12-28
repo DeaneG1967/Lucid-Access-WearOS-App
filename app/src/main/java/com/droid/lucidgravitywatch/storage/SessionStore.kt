@@ -5,7 +5,9 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.droid.lucidgravitywatch.model.LucidRegion
 import com.droid.lucidgravitywatch.model.LucidSession
+import com.droid.lucidgravitywatch.util.UnitDefaults
 import org.json.JSONObject
+import java.util.Locale
 import java.util.UUID
 
 interface SessionStore {
@@ -17,6 +19,10 @@ interface SessionStore {
     fun setSelectedVehicleId(vehicleId: String?)
     fun isFahrenheitPreferred(): Boolean
     fun setFahrenheitPreferred(fahrenheit: Boolean)
+
+    /** Distances in miles (else kilometres). Until chosen, follows the watch's region. */
+    fun isMilesPreferred(): Boolean
+    fun setMilesPreferred(miles: Boolean)
 
     /**
      * Whether commands that open the car up (unlock, frunk, trunk, vent windows, charge port)
@@ -40,7 +46,9 @@ interface SessionStore {
  */
 class SharedPreferencesSessionStore(
     context: Context,
-    private val cipher: SecretCipher = KeystoreSecretCipher()
+    private val cipher: SecretCipher = KeystoreSecretCipher(),
+    /** The watch's region decides the units until the user picks them. */
+    private val locale: () -> Locale = Locale::getDefault
 ) : SessionStore {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -137,10 +145,26 @@ class SharedPreferencesSessionStore(
         prefs.edit { putString(KEY_SELECTED_VEHICLE_ID, vehicleId) }
     }
 
-    override fun isFahrenheitPreferred(): Boolean = prefs.getBoolean(KEY_USE_FAHRENHEIT, true)
+    override fun isFahrenheitPreferred(): Boolean =
+        if (prefs.contains(KEY_USE_FAHRENHEIT)) {
+            prefs.getBoolean(KEY_USE_FAHRENHEIT, true)
+        } else {
+            UnitDefaults.usesFahrenheit(locale())
+        }
 
     override fun setFahrenheitPreferred(fahrenheit: Boolean) {
         prefs.edit { putBoolean(KEY_USE_FAHRENHEIT, fahrenheit) }
+    }
+
+    override fun isMilesPreferred(): Boolean =
+        if (prefs.contains(KEY_USE_MILES)) {
+            prefs.getBoolean(KEY_USE_MILES, true)
+        } else {
+            UnitDefaults.usesMiles(locale())
+        }
+
+    override fun setMilesPreferred(miles: Boolean) {
+        prefs.edit { putBoolean(KEY_USE_MILES, miles) }
     }
 
     override fun isScreenLockRequired(): Boolean = prefs.getBoolean(KEY_REQUIRE_SCREEN_LOCK, true)
@@ -181,6 +205,7 @@ class SharedPreferencesSessionStore(
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_SELECTED_VEHICLE_ID = "selected_vehicle_id"
         private const val KEY_USE_FAHRENHEIT = "use_fahrenheit"
+        private const val KEY_USE_MILES = "use_miles"
         private const val KEY_REQUIRE_SCREEN_LOCK = "require_screen_lock"
         private const val KEY_WAKE_ON_OPEN = "wake_on_open"
 
@@ -220,6 +245,7 @@ class InMemorySessionStore : SessionStore {
     private var deviceId: String = "a1b2c3d4e5f60001"
     private var selectedVehicleId: String? = null
     private var useFahrenheit: Boolean = true
+    private var useMiles: Boolean = true
     private var requireScreenLock: Boolean = true
     private var wakeOnOpen: Boolean = true
 
@@ -246,6 +272,12 @@ class InMemorySessionStore : SessionStore {
 
     override fun setFahrenheitPreferred(fahrenheit: Boolean) {
         useFahrenheit = fahrenheit
+    }
+
+    override fun isMilesPreferred(): Boolean = useMiles
+
+    override fun setMilesPreferred(miles: Boolean) {
+        useMiles = miles
     }
 
     override fun isScreenLockRequired(): Boolean = requireScreenLock

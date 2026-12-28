@@ -54,7 +54,7 @@ enum class WatchPage(val title: String) {
     FLONK("Flonk"),
     SEAT_HEAT("Seat Heat"),
     SEAT_COOLING("Seat Cooling"),
-    SETTINGS("Settings");
+    SETTINGS("Details");
 
     /** Where back/swipe-back goes from this page. */
     val parent: WatchPage
@@ -74,6 +74,8 @@ data class GravityWatchUiState(
     val currentPollIntervalMs: Long = GravityWatchViewModel.IDLE_POLL_INTERVAL_MS,
     val selectedRegion: LucidRegion = LucidRegion.US,
     val useFahrenheit: Boolean = true,
+    /** Distances in miles, else kilometres. */
+    val useMiles: Boolean = true,
     /** Opening commands (unlock, frunk, trunk, vent windows, charge port) need a watch screen lock. */
     val requireScreenLock: Boolean = true,
     /** Opening the app wakes a sleeping car by itself; when off the user taps "Car asleep". */
@@ -326,9 +328,15 @@ class GravityWatchViewModel(
         val useF = repository.isFahrenheitPreferred()
         val requireLock = repository.isScreenLockRequired()
         val wakeOnOpen = repository.isWakeOnOpenEnabled()
+        val useMiles = repository.isMilesPreferred()
         if (session == null) {
             _uiState.update {
-                it.copy(useFahrenheit = useF, requireScreenLock = requireLock, wakeOnOpen = wakeOnOpen)
+                it.copy(
+                    useFahrenheit = useF,
+                    useMiles = useMiles,
+                    requireScreenLock = requireLock,
+                    wakeOnOpen = wakeOnOpen
+                )
             }
             return
         }
@@ -339,6 +347,7 @@ class GravityWatchViewModel(
                 isLoading = true,
                 selectedRegion = session.region,
                 useFahrenheit = useF,
+                useMiles = useMiles,
                 requireScreenLock = requireLock,
                 wakeOnOpen = wakeOnOpen,
                 userEmail = session.userEmail,
@@ -849,6 +858,13 @@ class GravityWatchViewModel(
         val next = !_uiState.value.useFahrenheit
         repository.setFahrenheitPreferred(next)
         _uiState.update { it.copy(useFahrenheit = next) }
+    }
+
+    /** Switches distances between miles and kilometres. */
+    fun toggleDistanceUnit() {
+        val next = !_uiState.value.useMiles
+        repository.setMilesPreferred(next)
+        _uiState.update { it.copy(useMiles = next) }
     }
 
     /** Turns waking a sleeping car when the app is opened on or off. */
@@ -1676,6 +1692,7 @@ class GravityWatchViewModel(
             isAmbient = _uiState.value.isAmbient,
             selectedRegion = _uiState.value.selectedRegion,
             useFahrenheit = repository.isFahrenheitPreferred(),
+            useMiles = repository.isMilesPreferred(),
             requireScreenLock = repository.isScreenLockRequired(),
             wakeOnOpen = repository.isWakeOnOpenEnabled()
         )

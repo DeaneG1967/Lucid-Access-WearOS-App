@@ -1,0 +1,219 @@
+package com.droid.lucidgravitywatch.summary
+
+import com.droid.lucidgravitywatch.model.LockState
+import com.droid.lucidgravitywatch.model.LucidRegion
+import com.droid.lucidgravitywatch.model.LucidSession
+import com.droid.lucidgravitywatch.network.LucidApiException
+import com.droid.lucidgravitywatch.network.LucidGrpcTransport
+import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
+import com.droid.lucidgravitywatch.repository.LucidCloudVehicleRepository
+import com.droid.lucidgravitywatch.storage.InMemorySessionStore
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The cached car summary behind the tile and the complication. */
+class VehicleSummaryTrackerTest {
+
+    private class FakeTransport : LucidGrpcTransport {
+        var calls = 0
+        var failure: Throwable? = null
+        var lockCode = 2 // locked
+
+        override suspend fun unaryCall(
+            region: LucidRegion,
+            serviceMethod: String,
+            requestProtobuf: ByteArray,
+            bearerToken: String?,
+            extraHeaders: Map<String, String>
+        ): ByteArray {
+            calls++
+            failure?.let { throw it }
+            return LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+                vehicleId = "veh-1",
+                vin = "50EA1GBA7RA000001",
+                nickname = "Gravity Dream",
+                modelCode = 2,
+                powerCode = 2,
+                lockCode = lockCode
+            )
+        }
+    }
+
+    private class CountingStore : VehicleSummaryStore {
+        var saves = 0
+        private var summary: VehicleSummary? = null
+        override fun load(): VehicleSummary? = summary
+        override fun save(summary: VehicleSummary) {
+            saves++
+            this.summary = summary
+        }
+
+        override fun clear() {
+            summary = null
+        }
+    }
+
+    private var now = 1_000_000L
+    private var updateRequests = 0
+    private val store = CountingStore()
+    private val tracker = VehicleSummaryTracker(store, nowMs = { now }, requestSurfaceUpdate = { updateRequests++ })
+    private val transport = FakeTransport()
+    private val sessionStore = InMemorySessionStore()
+    private val repository = LucidCloudVehicleRepository(
+        transport = transport,
+        sessionStore = sessionStore,
+        vehicleStateObserver = tracker
+    )
+
+    private fun signIn() {
+        sessionStore.saveSession(
+            LucidSession(
+                uid = "user-01",
+                idToken = "id-token",
+                refreshToken = "refresh-token",
+                gigyaJwt = "gigya",
+                expiryTimeSec = ((System.currentTimeMillis() / 1000L) + 3600L).toInt(),
+                userEmail = "driver@lucidmotors.com",
+                firstName = "Elena",
+                lastName = "Vance",
+                region = LucidRegion.US
+            )
+        )
+    }
+
+    @Test
+    fun fetchedCarState_isSummarisedAndStored_andSurfacesAreAskedToRedraw() = runTest {
+        signIn()
+
+        repository.fetchVehicles()
+
+        val summary = tracker.current()
+        assertNotNull(summary)
+        assertEquals("veh-1", summary!!.vehicleId)
+        assertEquals("Gravity Dream", summary.nickname)
+        assertEquals(LockState.LOCKED, summary.lockState)
+        assertEquals(now, summary.updatedAtMs)
+        assertEquals(summary, store.load())
+        assertEquals(1, updateRequests)
+    }
+
+    @Test
+    fun unchangedCarState_isNotWrittenOrRedrawnOnEveryPoll() = runTest {
+        signIn()
+        repository.fetchVehicles()
+
+        // The app polls every few seconds; nothing visible changes.
+        repeat(10) {
+            now += 3_000L
+            repository.fetchVehicles()
+        }
+        assertEquals(1, store.saves)
+        assertEquals(1, updateRequests)
+
+        // Once a minute the stored time is brought up to date, without a redraw.
+        now += VehicleSummaryTracker.RESAVE_INTERVAL_MS
+        repository.fetchVehicles()
+        assertEquals(2, store.saves)
+        assertEquals(1, updateRequests)
+        assertEquals(now, tracker.current()?.updatedAtMs)
+
+        // A visible change is stored and redrawn at once.
+        now += 3_000L
+        transport.lockCode = 1 // unlocked
+        repository.fetchVehicles()
+        assertEquals(3, store.saves)
+        assertEquals(2, updateRequests)
+        assertEquals(LockState.UNLOCKED, tracker.current()?.lockState)
+    }
+
+    @Test
+    fun signOut_removesTheSummary() = runTest {
+        signIn()
+        repository.fetchVehicles()
+
+        repository.logout()
+
+        assertNull(tracker.current())
+        assertNull(store.load())
+        assertEquals(2, updateRequests)
+        // Nothing to show to someone who is signed out, even if asked.
+        assertNull(tracker.currentOrRefreshed(repository))
+    }
+
+    @Test
+    fun drawingWithAFreshSummary_doesNotContactLucid() = runTest {
+        signIn()
+        repository.fetchVehicles()
+        val callsBefore = transport.calls
+
+        now += VehicleSummaryTracker.REFRESH_AFTER_MS - 1
+        val summary = tracker.currentOrRefreshed(repository)
+
+        assertNotNull(summary)
+        assertEquals(callsBefore, transport.calls)
+    }
+
+    @Test
+    fun drawingWithAnOldSummary_refreshesItFirst() = runTest {
+        signIn()
+        repository.fetchVehicles()
+        val callsBefore = transport.calls
+
+        now += VehicleSummaryTracker.REFRESH_AFTER_MS
+        transport.lockCode = 1
+        val summary = tracker.currentOrRefreshed(repository)
+
+        assertEquals(callsBefore + 1, transport.calls)
+        assertEquals(LockState.UNLOCKED, summary?.lockState)
+        assertEquals(now, summary?.updatedAtMs)
+    }
+
+    @Test
+    fun drawingWithNoSummaryYet_fetchesOne() = runTest {
+        signIn()
+
+        val summary = tracker.currentOrRefreshed(repository)
+
+        assertEquals(1, transport.calls)
+        assertEquals("veh-1", summary?.vehicleId)
+    }
+
+    @Test
+    fun failedRefresh_keepsTheOldSummary() = runTest {
+        signIn()
+        repository.fetchVehicles()
+        val stored = tracker.current()
+
+        now += VehicleSummaryTracker.REFRESH_AFTER_MS * 3
+        transport.failure = LucidApiException(14, "unavailable")
+        val summary = tracker.currentOrRefreshed(repository)
+
+        assertEquals(stored, summary)
+    }
+
+    @Test
+    fun onlyVisibleDifferences_countAsAChange() {
+        val summary = VehicleSummary(
+            vehicleId = "veh-1",
+            nickname = "Gravity Dream",
+            batteryPercent = 78,
+            rangeKm = 540.4,
+            lockState = LockState.UNLOCKED,
+            isCharging = true,
+            isPluggedIn = true,
+            updatedAtMs = 1_792_113_000_000L
+        )
+
+        assertFalse(summary.differsVisiblyFrom(summary.copy(updatedAtMs = 5L, rangeKm = 540.1)))
+        assertTrue(summary.differsVisiblyFrom(summary.copy(batteryPercent = 77)))
+        assertTrue(summary.differsVisiblyFrom(summary.copy(rangeKm = 541.4)))
+        assertTrue(summary.differsVisiblyFrom(summary.copy(lockState = LockState.LOCKED)))
+        assertTrue(summary.differsVisiblyFrom(summary.copy(isCharging = false)))
+        assertTrue(summary.differsVisiblyFrom(null))
+    }
+}

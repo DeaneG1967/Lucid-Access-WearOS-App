@@ -1,0 +1,168 @@
+package com.droid.lucidgravitywatch.complication
+
+import android.app.Application
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.wear.watchface.complications.data.ComplicationType
+import androidx.wear.watchface.complications.data.NoDataComplicationData
+import androidx.wear.watchface.complications.data.RangedValueComplicationData
+import androidx.wear.watchface.complications.data.ShortTextComplicationData
+import androidx.wear.watchface.complications.datasource.ComplicationRequest
+import com.droid.lucidgravitywatch.LucidServices
+import com.droid.lucidgravitywatch.model.LockState
+import com.droid.lucidgravitywatch.model.LucidRegion
+import com.droid.lucidgravitywatch.model.LucidSession
+import com.droid.lucidgravitywatch.network.LucidApiException
+import com.droid.lucidgravitywatch.network.LucidGrpcTransport
+import com.droid.lucidgravitywatch.repository.LucidCloudVehicleRepository
+import com.droid.lucidgravitywatch.storage.InMemorySessionStore
+import com.droid.lucidgravitywatch.summary.InMemoryVehicleSummaryStore
+import com.droid.lucidgravitywatch.summary.VehicleSummary
+import com.droid.lucidgravitywatch.summary.VehicleSummaryTracker
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.annotation.Config
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34], application = Application::class)
+class BatteryComplicationTest {
+
+    private val summary = VehicleSummary(
+        vehicleId = "veh-1",
+        nickname = "Gravity Dream",
+        batteryPercent = 78,
+        rangeKm = 540.0,
+        lockState = LockState.LOCKED,
+        isCharging = true,
+        isPluggedIn = true,
+        updatedAtMs = System.currentTimeMillis()
+    )
+
+    @After
+    fun tearDown() {
+        LucidServices.setForTest(null)
+    }
+
+    @Test
+    fun rangedValue_showsTheBatteryLevelAsAGauge() {
+        val data = BatteryComplication.dataFor(summary, ComplicationType.RANGED_VALUE, icon = null, tapAction = null)
+
+        data as RangedValueComplicationData
+        assertEquals(78f, data.value, 0f)
+        assertEquals(0f, data.min, 0f)
+        assertEquals(100f, data.max, 0f)
+    }
+
+    @Test
+    fun shortText_showsTheBatteryLevel_orDashesWithoutData() {
+        assertTrue(
+            BatteryComplication.dataFor(summary, ComplicationType.SHORT_TEXT, null, null) is ShortTextComplicationData
+        )
+        assertTrue(
+            BatteryComplication.dataFor(null, ComplicationType.SHORT_TEXT, null, null) is ShortTextComplicationData
+        )
+        assertTrue(
+            BatteryComplication.dataFor(null, ComplicationType.RANGED_VALUE, null, null) is NoDataComplicationData
+        )
+        // Types the manifest does not offer get nothing.
+        assertNull(BatteryComplication.dataFor(summary, ComplicationType.LONG_TEXT, null, null))
+    }
+
+    @Test
+    fun description_saysWhatAScreenReaderNeeds() {
+        assertEquals("Car battery 78 percent, charging, locked", BatteryComplication.description(summary))
+        assertEquals(
+            "Car battery 40 percent, unlocked",
+            BatteryComplication.description(
+                summary.copy(batteryPercent = 40, isCharging = false, lockState = LockState.UNLOCKED)
+            )
+        )
+        assertEquals("Car battery unknown. Open Lucid Access.", BatteryComplication.description(null))
+    }
+
+    /** A transport that must not be reached: the stored summary is fresh. */
+    private class UnreachableTransport : LucidGrpcTransport {
+        var calls = 0
+        override suspend fun unaryCall(
+            region: LucidRegion,
+            serviceMethod: String,
+            requestProtobuf: ByteArray,
+            bearerToken: String?,
+            extraHeaders: Map<String, String>
+        ): ByteArray {
+            calls++
+            throw LucidApiException(14, "unavailable")
+        }
+    }
+
+    private fun installServices(signedIn: Boolean, stored: VehicleSummary?): UnreachableTransport {
+        val sessionStore = InMemorySessionStore()
+        if (signedIn) {
+            sessionStore.saveSession(
+                LucidSession(
+                    uid = "user-01",
+                    idToken = "id-token",
+                    refreshToken = "refresh-token",
+                    gigyaJwt = "gigya",
+                    expiryTimeSec = ((System.currentTimeMillis() / 1000L) + 3600L).toInt(),
+                    userEmail = "driver@lucidmotors.com",
+                    firstName = "Elena",
+                    lastName = "Vance",
+                    region = LucidRegion.US
+                )
+            )
+        }
+        val summaryStore = InMemoryVehicleSummaryStore().apply { stored?.let(::save) }
+        val tracker = VehicleSummaryTracker(summaryStore)
+        val transport = UnreachableTransport()
+        LucidServices.setForTest(
+            LucidServices(
+                sessionStore = sessionStore,
+                repository = LucidCloudVehicleRepository(transport, sessionStore, vehicleStateObserver = tracker),
+                summaryTracker = tracker
+            )
+        )
+        return transport
+    }
+
+    @Test
+    fun service_answersFromTheStoredSummary_withoutContactingLucid() {
+        val transport = installServices(signedIn = true, stored = summary)
+        val service = Robolectric.buildService(BatteryComplicationService::class.java).create().get()
+
+        val data = runBlocking {
+            service.onComplicationRequest(ComplicationRequest(1, ComplicationType.RANGED_VALUE, false))
+        }
+
+        assertEquals(78f, (data as RangedValueComplicationData).value, 0f)
+        assertEquals(0, transport.calls)
+        assertTrue(data.tapAction != null)
+    }
+
+    @Test
+    fun service_showsNoData_whenSignedOut() {
+        val transport = installServices(signedIn = false, stored = null)
+        val service = Robolectric.buildService(BatteryComplicationService::class.java).create().get()
+
+        val data = runBlocking {
+            service.onComplicationRequest(ComplicationRequest(1, ComplicationType.RANGED_VALUE, false))
+        }
+
+        assertTrue(data is NoDataComplicationData)
+        assertEquals(0, transport.calls)
+    }
+
+    @Test
+    fun service_offersAPreviewForBothTypes() {
+        installServices(signedIn = false, stored = null)
+        val service = Robolectric.buildService(BatteryComplicationService::class.java).create().get()
+
+        assertTrue(service.getPreviewData(ComplicationType.RANGED_VALUE) is RangedValueComplicationData)
+        assertTrue(service.getPreviewData(ComplicationType.SHORT_TEXT) is ShortTextComplicationData)
+    }
+}

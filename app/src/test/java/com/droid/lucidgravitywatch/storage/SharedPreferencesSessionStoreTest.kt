@@ -213,6 +213,28 @@ class SharedPreferencesSessionStoreTest {
     }
 
     @Test
+    fun units_followTheWatchRegionUntilChosen_thenTheChoiceWins() {
+        fun storeIn(locale: java.util.Locale) = SharedPreferencesSessionStore(context, cipher) { locale }
+
+        assertTrue(storeIn(java.util.Locale.US).isFahrenheitPreferred())
+        assertTrue(storeIn(java.util.Locale.US).isMilesPreferred())
+        // United Kingdom: miles and Celsius
+        assertFalse(storeIn(java.util.Locale.UK).isFahrenheitPreferred())
+        assertTrue(storeIn(java.util.Locale.UK).isMilesPreferred())
+        assertFalse(storeIn(java.util.Locale.GERMANY).isFahrenheitPreferred())
+        assertFalse(storeIn(java.util.Locale.GERMANY).isMilesPreferred())
+
+        val german = storeIn(java.util.Locale.GERMANY)
+        german.setMilesPreferred(true)
+        german.setFahrenheitPreferred(true)
+        assertTrue(storeIn(java.util.Locale.GERMANY).isMilesPreferred())
+        assertTrue(storeIn(java.util.Locale.GERMANY).isFahrenheitPreferred())
+        // ...and it survives a sign-out.
+        german.clearSession()
+        assertTrue(german.isMilesPreferred())
+    }
+
+    @Test
     fun sessionJson_roundTrips_andRejectsGarbage() {
         with(SharedPreferencesSessionStore) {
             assertEquals(session, sessionFromJson(session.toJson()))

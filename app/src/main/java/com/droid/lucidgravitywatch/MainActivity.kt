@@ -16,9 +16,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
-import com.droid.lucidgravitywatch.network.OkHttpLucidGrpcTransport
-import com.droid.lucidgravitywatch.repository.LucidCloudVehicleRepository
-import com.droid.lucidgravitywatch.storage.SharedPreferencesSessionStore
 import com.droid.lucidgravitywatch.theme.LucidGravityWatchTheme
 import com.droid.lucidgravitywatch.ui.GravityWatchApp
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel
@@ -26,15 +23,9 @@ import com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel
 class MainActivity : ComponentActivity() {
 
     private val viewModel: GravityWatchViewModel by viewModels {
-        val sessionStore = SharedPreferencesSessionStore(applicationContext)
-        val transport = OkHttpLucidGrpcTransport()
-        val repository = LucidCloudVehicleRepository(
-            transport = transport,
-            sessionStore = sessionStore,
-            autoWakeSleepingVehicle = true
-        )
+        // Shared with the tile and the complication (see LucidServices).
         GravityWatchViewModel.Factory(
-            repository = repository,
+            repository = LucidServices.get(applicationContext).repository,
             isDeviceSecure = {
                 (getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isDeviceSecure == true
             }

@@ -33,6 +33,10 @@ interface LucidVehicleRepository {
     fun getSelectedVehicleId(): String?
     fun setSelectedVehicleId(vehicleId: String)
 
+    /** See [SessionStore.isMilesPreferred]. */
+    fun isMilesPreferred(): Boolean = true
+    fun setMilesPreferred(miles: Boolean) {}
+
     /** See [SessionStore.isScreenLockRequired]. */
     fun isScreenLockRequired(): Boolean = true
     fun setScreenLockRequired(required: Boolean) {}
@@ -111,10 +115,21 @@ interface LucidVehicleRepository {
     suspend fun revokeSession(session: LucidSession) {}
 }
 
+/** Told about the selected car's state whenever it is fetched, and about sign-out. */
+interface VehicleStateObserver {
+    fun onVehicleState(vehicle: GravityVehicleSnapshot)
+    fun onSignedOut()
+
+    /** A setting that changes how the car's state is shown (units) was changed. */
+    fun onDisplayPreferenceChanged() {}
+}
+
 class LucidCloudVehicleRepository(
     private val transport: LucidGrpcTransport,
     private val sessionStore: SessionStore,
-    private val autoWakeSleepingVehicle: Boolean = true
+    private val autoWakeSleepingVehicle: Boolean = true,
+    /** Feeds the tile and the complication (see VehicleSummaryTracker). */
+    private val vehicleStateObserver: VehicleStateObserver? = null
 ) : LucidVehicleRepository {
 
     private var demoVehicleSnapshot: GravityVehicleSnapshot = createDefaultDemoVehicle()
@@ -138,6 +153,14 @@ class LucidCloudVehicleRepository(
 
     override fun setSelectedVehicleId(vehicleId: String) {
         sessionStore.setSelectedVehicleId(vehicleId)
+    }
+
+    override fun isMilesPreferred(): Boolean = sessionStore.isMilesPreferred()
+
+    override fun setMilesPreferred(miles: Boolean) {
+        sessionStore.setMilesPreferred(miles)
+        // The tile shows the range in this unit.
+        vehicleStateObserver?.onDisplayPreferenceChanged()
     }
 
     override fun isScreenLockRequired(): Boolean = sessionStore.isScreenLockRequired()
@@ -327,7 +350,12 @@ class LucidCloudVehicleRepository(
                     requestProtobuf = LucidProtobufCodec.encodeGetVehicleStateRequest(vehicle.vehicleId),
                     bearerToken = session.idToken
                 )
-                LucidProtobufCodec.decodeGetVehicleStateResponse(responseBytes, vehicle)
+                LucidProtobufCodec.decodeGetVehicleStateResponse(responseBytes, vehicle).also { updated ->
+                    val selectedId = sessionStore.getSelectedVehicleId()
+                    if (selectedId == null || selectedId == updated.vehicleId) {
+                        vehicleStateObserver?.onVehicleState(updated)
+                    }
+                }
             }
         }
 
@@ -340,6 +368,8 @@ class LucidCloudVehicleRepository(
         )
         val vehicles = LucidProtobufCodec.decodeGetUserVehiclesResponse(responseBytes)
         autoSelectOnlyVehicle(vehicles)
+        val selectedId = sessionStore.getSelectedVehicleId()
+        vehicles.firstOrNull { it.vehicleId == selectedId }?.let { vehicleStateObserver?.onVehicleState(it) }
         return vehicles
     }
 
@@ -732,6 +762,7 @@ class LucidCloudVehicleRepository(
 
     override fun logout() {
         sessionStore.clearSession()
+        vehicleStateObserver?.onSignedOut()
     }
 
     override suspend fun revokeSession(session: LucidSession) {

@@ -902,7 +902,7 @@ internal fun PageStatusLine(uiState: GravityWatchUiState) {
 }
 
 @Composable
-private fun SectionLabel(text: String) {
+internal fun SectionLabel(text: String) {
     Text(
         text = text,
         color = LucidSilver,

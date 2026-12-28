@@ -50,6 +50,8 @@ class GravityWatchViewModelTest {
         var useFahrenheit: Boolean = true
         var requireLock: Boolean = true
         var wakeOnOpenPref: Boolean = true
+        var milesPref: Boolean = true
+        var batteryPreconCommands = mutableListOf<BatteryPreconStatus>()
         /** Sessions passed to revokeSession (the remote sign-out). */
         val revokedSessions = mutableListOf<LucidSession>()
         /** Thrown by the next fetchVehicles call, then cleared. */
@@ -137,6 +139,11 @@ class GravityWatchViewModelTest {
         override fun isScreenLockRequired(): Boolean = requireLock
         override fun setScreenLockRequired(required: Boolean) {
             requireLock = required
+        }
+
+        override fun isMilesPreferred(): Boolean = milesPref
+        override fun setMilesPreferred(miles: Boolean) {
+            milesPref = miles
         }
 
         override fun isWakeOnOpenEnabled(): Boolean = wakeOnOpenPref
@@ -2069,5 +2076,24 @@ class GravityWatchViewModelTest {
         } finally {
             viewModel.suspendPolling()
         }
+    }
+
+    @Test
+    fun distanceUnit_isRestoredToggledAndRemembered() = runTest {
+        val repo = FakeLucidVehicleRepository().apply { milesPref = false }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.useMiles)
+
+        viewModel.toggleDistanceUnit()
+        assertTrue(viewModel.uiState.value.useMiles)
+        assertTrue(repo.milesPref)
+
+        // The choice is kept through sign-in and sign-out.
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        advanceUntilIdle()
+        viewModel.logout()
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.useMiles)
     }
 }

@@ -893,6 +893,93 @@ class GravityWatchAppUiTest {
     }
 
     @Test
+    fun detailsPage_showsRangeOdometerDoorsAndSoftware_inTheChosenUnit() {
+        val vehicle = sampleGravity.copy(
+            remainingRangeKm = 540.0,
+            odometerKm = 12_345.0,
+            softwareVersion = "2.5.10",
+            frontLeftDoor = DoorState.CLOSED,
+            frontRightDoor = DoorState.CLOSED,
+            rearLeftDoor = DoorState.CLOSED,
+            rearRightDoor = DoorState.OPEN
+        )
+        val state = mutableStateOf(dashboardState(WatchPage.SETTINGS, vehicle).copy(useMiles = true))
+        var distanceToggles = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onToggleDistanceUnit = { distanceToggles++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("336 mi").assertIsDisplayed()
+        composeTestRule.onNodeWithText("7,671 mi").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Open: RR").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("2.5.10").performScrollTo().assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("settings_distance_unit").performScrollTo().performClick()
+        assertEquals(1, distanceToggles)
+        state.value = state.value.copy(useMiles = false)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("540 km").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("12,345 km").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun detailsPage_batteryPreconditioning_isAControlOnlyWhileTheCarCanBeControlled() {
+        val state = mutableStateOf(dashboardState(WatchPage.SETTINGS))
+        var preconToggles = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onToggleBatteryPrecon = { preconToggles++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("details_battery_precon").performScrollTo().performClick()
+        assertEquals(1, preconToggles)
+
+        // Car state unknown: the row stays, the command is not offered.
+        state.value = state.value.copy(hasFreshTelemetry = false)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("details_battery_precon").performScrollTo().performClick()
+        assertEquals(1, preconToggles)
+    }
+
+    @Test
+    fun distancesAndDoors_areFormattedForReading() {
+        assertEquals("--", formatDistance(0.0, useMiles = true))
+        assertEquals("--", formatDistance(Double.NaN, useMiles = false))
+        assertEquals("1 km", formatDistance(0.6, useMiles = false))
+        assertEquals("62 mi", formatDistance(100.0, useMiles = true))
+
+        assertEquals("All closed", describeDoors(sampleGravity))
+        assertEquals(
+            "Open: FL RR",
+            describeDoors(sampleGravity.copy(frontLeftDoor = DoorState.OPEN, rearRightDoor = DoorState.AJAR))
+        )
+        assertEquals(
+            "--",
+            describeDoors(
+                sampleGravity.copy(
+                    frontLeftDoor = DoorState.UNKNOWN,
+                    frontRightDoor = DoorState.UNKNOWN,
+                    rearLeftDoor = DoorState.UNKNOWN,
+                    rearRightDoor = DoorState.UNKNOWN
+                )
+            )
+        )
+    }
+
+    @Test
     fun drilldownPage_backReturnsHome() {
         val page = mutableStateOf(WatchPage.CHARGING)
         composeTestRule.setContent {

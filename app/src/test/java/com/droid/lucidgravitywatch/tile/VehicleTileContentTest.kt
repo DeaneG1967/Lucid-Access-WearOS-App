@@ -1,0 +1,102 @@
+package com.droid.lucidgravitywatch.tile
+
+import com.droid.lucidgravitywatch.model.LockState
+import com.droid.lucidgravitywatch.summary.VehicleSummary
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Locale
+
+class VehicleTileContentTest {
+
+    private val summary = VehicleSummary(
+        vehicleId = "veh-1",
+        nickname = "Gravity Dream",
+        batteryPercent = 78,
+        rangeKm = 540.0,
+        lockState = LockState.LOCKED,
+        isCharging = false,
+        isPluggedIn = false,
+        updatedAtMs = 1_792_113_000_000L
+    )
+
+    @Test
+    fun showsBatteryRangeAndLockState_inTheChosenDistanceUnit() {
+        val miles = VehicleTileContent.from(summary, signedIn = true, useMiles = true, locale = Locale.US)
+        assertEquals("Gravity Dream", miles.title)
+        assertEquals("78%", miles.headline)
+        assertEquals("336 mi", miles.detail)
+        assertTrue(miles.footnote.startsWith("Locked · as of "))
+        assertEquals(78, miles.batteryPercent)
+        assertFalse(miles.isCharging)
+
+        val km = VehicleTileContent.from(summary, signedIn = true, useMiles = false, locale = Locale.GERMANY)
+        assertEquals("540 km", km.detail)
+    }
+
+    @Test
+    fun showsChargingAndUnlocked() {
+        val charging = VehicleTileContent.from(
+            summary.copy(isCharging = true, isPluggedIn = true, lockState = LockState.UNLOCKED),
+            signedIn = true,
+            useMiles = false,
+            locale = Locale.US
+        )
+        assertEquals("540 km · Charging", charging.detail)
+        assertTrue(charging.footnote.startsWith("Unlocked · "))
+        assertTrue(charging.isCharging)
+
+        val pluggedIn = VehicleTileContent.from(
+            summary.copy(isPluggedIn = true, lockState = LockState.UNKNOWN),
+            signedIn = true,
+            useMiles = false,
+            locale = Locale.US
+        )
+        assertEquals("540 km · Plugged in", pluggedIn.detail)
+        assertTrue(pluggedIn.footnote.startsWith("as of "))
+    }
+
+    @Test
+    fun saysWhatToDo_whenThereIsNothingToShow() {
+        val signedOut = VehicleTileContent.from(summary, signedIn = false, useMiles = true)
+        assertEquals("Not signed in", signedOut.detail)
+        assertEquals("--", signedOut.headline)
+        assertNull(signedOut.batteryPercent)
+
+        val noData = VehicleTileContent.from(null, signedIn = true, useMiles = true)
+        assertEquals("No car data yet", noData.detail)
+        assertNull(noData.batteryPercent)
+    }
+
+    @Test
+    fun tile_buildsForEveryKindOfContent_andAsksToBeRefreshed() {
+        val contents = listOf(
+            VehicleTileContent.from(summary, signedIn = true, useMiles = true, locale = Locale.US),
+            VehicleTileContent.from(summary.copy(batteryPercent = 0), signedIn = true, useMiles = true),
+            VehicleTileContent.from(summary.copy(batteryPercent = 100, isCharging = true), signedIn = true, useMiles = false),
+            VehicleTileContent.from(null, signedIn = true, useMiles = true),
+            VehicleTileContent.from(null, signedIn = false, useMiles = true)
+        )
+        for (content in contents) {
+            val tile = VehicleTileRenderer.tile(content, "com.droid.wearoslucidwatch", "com.example.MainActivity")
+            assertEquals(VehicleTileRenderer.RESOURCES_VERSION, tile.resourcesVersion)
+            assertEquals(VehicleTileRenderer.FRESHNESS_INTERVAL_MS, tile.freshnessIntervalMillis)
+            assertNotNull(tile.tileTimeline)
+            assertEquals(1, tile.tileTimeline!!.timelineEntries.size)
+        }
+    }
+
+    @Test
+    fun ringColour_matchesTheAppsBatteryIcon() {
+        val low = VehicleTileRenderer.ringColor(20)
+        val mid = VehicleTileRenderer.ringColor(21)
+        val high = VehicleTileRenderer.ringColor(80)
+        assertEquals(low, VehicleTileRenderer.ringColor(0))
+        assertEquals(mid, VehicleTileRenderer.ringColor(79))
+        assertEquals(high, VehicleTileRenderer.ringColor(100))
+        assertEquals(3, setOf(low, mid, high).size)
+    }
+}
