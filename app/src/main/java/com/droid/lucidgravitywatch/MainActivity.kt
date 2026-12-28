@@ -11,10 +11,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.wear.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.wear.compose.material3.LocalContentColor
+import androidx.wear.compose.material3.MaterialTheme
 import androidx.lifecycle.Lifecycle
 import com.droid.lucidgravitywatch.theme.LucidGravityWatchTheme
 import com.droid.lucidgravitywatch.ui.GravityWatchApp
@@ -47,12 +50,16 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             LucidGravityWatchTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background,
-                    contentColor = MaterialTheme.colorScheme.onBackground
-                ) {
-                    GravityWatchApp(viewModel = viewModel)
+                // The app's background and the default colour for text and icons.
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                        propagateMinConstraints = true
+                    ) {
+                        GravityWatchApp(viewModel = viewModel)
+                    }
                 }
             }
         }

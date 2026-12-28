@@ -44,12 +44,6 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Watch
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -84,6 +78,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.ProgressIndicatorDefaults
+import androidx.wear.compose.material3.Text
 import com.droid.lucidgravitywatch.R
 import com.droid.lucidgravitywatch.model.ChargeState
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
@@ -250,7 +248,7 @@ fun GravityWatchScreen(
                 val activeVehicle = uiState.activeVehicle
 
                 if (uiState.isRestoringSession) {
-                    CircularProgressIndicator(color = EurekaGold)
+                    CircularProgressIndicator(colors = progressColors())
                 } else if (!uiState.isAuthenticated) {
                     LucidWatchLoginView(
                         uiState = uiState,
@@ -580,8 +578,8 @@ private fun LoginForm(
                 Spacer(modifier = Modifier.height(6.dp))
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = EurekaGold
+                    colors = progressColors(),
+                    strokeWidth = 2.dp
                 )
             }
 
@@ -1351,7 +1349,7 @@ internal fun ControlIconButton(
     // colour after the closure state changed (yellow on a closed trunk). Rebuilding the button
     // whenever either changes guarantees a fresh draw.
     key(isActive, enabled) {
-        Surface(
+        Box(
             modifier = Modifier
                 .size(buttonSize)
                 .clip(CircleShape)
@@ -1369,9 +1367,9 @@ internal fun ControlIconButton(
                 .alpha(if (enabled) 1f else 0.35f)
                 .clickable(enabled = enabled, onClick = onClick)
                 .semantics { contentDescription = contentDesc }
-                .testTag(testTag),
-            color = ObsidianBlack,
-            shape = CircleShape
+                .testTag(testTag)
+                .background(ObsidianBlack),
+            propagateMinConstraints = true
         ) {
             if (isPrimaryCenter) {
                 Box(
@@ -1451,3 +1449,10 @@ private fun trunkIconRes(model: VehicleModel, isOpen: Boolean): Int = when (mode
     VehicleModel.AIR -> if (isOpen) R.drawable.btn_trunk_open_air else R.drawable.btn_open_trunk_air
     else -> if (isOpen) R.drawable.btn_trunk_open else R.drawable.btn_open_trunk
 }
+
+/** A gold spinner with no track behind it. */
+@Composable
+private fun progressColors() = ProgressIndicatorDefaults.colors(
+    indicatorColor = EurekaGold,
+    trackColor = Color.Transparent
+)
