@@ -4,6 +4,8 @@ Lucid Access is an unofficial WearOS Android watch companion app for Lucid's veh
 
 The app connects to the car through Lucid's cloud, so it works when both the car and the watch have access to the internet (WiFi or LTE) - the same mechanism as Lucid's phone app. It needs no phone app of its own.
 
+> **Unofficial software, used at your own risk.** Lucid Access is not made, endorsed or supported by Lucid, and it comes with no warranty. Read the [Disclaimer](#disclaimer) before you use it.
+
 | Home | Charging | Climate | Details |
 | :---: | :---: | :---: | :---: |
 | <img src="docs/screenshots/home.png" width="190" alt="Home screen: battery level, car name, frunk, lock, trunk, charging, climate and horn buttons"> | <img src="docs/screenshots/charging.png" width="190" alt="Charging page: battery level, charge limit, charge rate and Stop Charging"> | <img src="docs/screenshots/climate.png" width="190" alt="Climate page: cabin and outside temperature, climate power, defrost, seat heat and windows"> | <img src="docs/screenshots/details.png" width="190" alt="Details page: range, odometer and doors"> |
@@ -25,6 +27,8 @@ The pictures on this page are drawn from the app's own screens with a made-up ca
 - [Building](#building)
 - [Project layout](#project-layout)
 - [Redrawing the pictures](#redrawing-the-pictures)
+- [Disclaimer](#disclaimer)
+- [License](#license)
 
 ## Home screen
 
@@ -214,8 +218,35 @@ An earlier picture of the home screen while charging:
 
 <img width="480" height="480" alt="Charging watchface" src="https://github.com/user-attachments/assets/40b2ade0-99f6-48df-b12b-b1c6a251c490" />
 
+## Disclaimer
+
+Lucid Access is an independent, unofficial, open-source project.
+
+**Not affiliated with Lucid.** This project is not affiliated with, authorized, endorsed, sponsored or supported by Lucid Group, Inc., Lucid Motors or any of their affiliates. "Lucid", "Lucid Air", "Lucid Gravity" and related names and logos are trademarks of their owners. They are used here only to say which cars the app works with.
+
+**Unofficial interface.** The app talks to Lucid's cloud through an interface that Lucid has not published or approved for use by others. Lucid can change or block it at any time, and using it may be against the terms of your Lucid account. Checking that is your responsibility, and so is any consequence for your account, your vehicle, its warranty or its connected services.
+
+**No warranty.** The software is provided "as is" and "as available", without warranty of any kind, express or implied. That includes warranties of merchantability, fitness for a particular purpose, accuracy, reliability and non-infringement. Nobody promises that it works, that it keeps working, or that it shows the true state of your car.
+
+**No liability.** To the fullest extent the law allows, the authors, maintainers and contributors are not liable for any claim, loss, damage, cost or expense arising from or connected with the software, its use, or the inability to use it. This applies whether the loss is direct, indirect, incidental, special, consequential or punitive, and whether the claim is based on contract, tort (including negligence), product liability or any other legal theory. It includes, without limitation:
+
+- a vehicle that is unlocked, opened, woken or left that way, whether by mistake, by a fault in the software or by someone else using your watch
+- theft of a vehicle or of anything in it
+- damage to a vehicle, its battery or other property, and injury to people or animals, including from a frunk, trunk or window that moves, from climate control and from charging commands
+- battery drain, and charging that did not start, stopped or was limited
+- credentials or data that are lost, exposed or misused, and a Lucid account that is restricted or closed
+- any cost, fine, lost time or lost use
+
+**Your responsibility.** You use the software at your own risk, and you are responsible for every command sent from your watch and your account. Commands can fail, arrive late, or be carried out without the app showing it, and the state the app shows can be out of date. Check the car yourself. Do not rely on the app as your only key, to secure the car, or for anything that affects safety. Make sure nobody and nothing is in the way before you open or close a lid or a window from a distance. Do not use the app while driving. Keep the official app and your key available.
+
+**Your watch and account.** You are responsible for keeping your watch, its screen lock and your Lucid account secure. Anyone who can use your unlocked watch can control your car.
+
+**No support.** Nobody owes you support, maintenance, updates or fixes. Features can change or be removed without notice.
+
+**Acceptance.** By building, installing or using the software you accept these terms. If you do not accept them, or if the law where you live does not allow them to apply to you, do not use the software.
+
+This disclaimer adds to the [MIT License](LICENSE) and does not replace or limit it. If any part of it cannot be enforced, the rest still applies. Nothing in it excludes liability that the law does not allow to be excluded.
+
 ## License
 
-MIT. See [LICENSE](LICENSE).
-
-Lucid Access is not affiliated with or endorsed by Lucid Motors.
+MIT. See [LICENSE](LICENSE). The license's own warranty and liability terms apply to the software and to everything in this repository.
