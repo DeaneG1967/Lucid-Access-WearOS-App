@@ -35,7 +35,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1134,9 +1136,9 @@ internal fun ToggleRow(
     enabled: Boolean,
     onClick: () -> Unit,
     testTag: String,
+    modifier: Modifier = Modifier,
     detail: String? = null,
     onColor: Color = AuroraGreen,
-    modifier: Modifier = Modifier,
     horizontalPadding: Dp = 14.dp
 ) = key(enabled, isOn) {
     Column(
@@ -1192,9 +1194,9 @@ private fun ValueEditor(
     onCancel: () -> Unit,
     onConfirm: (Double) -> Unit
 ) {
-    var value by rememberSaveable { mutableStateOf(initialValue.coerceIn(minValue, maxValue)) }
+    var value by rememberSaveable { mutableDoubleStateOf(initialValue.coerceIn(minValue, maxValue)) }
     var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
-    var lastClickMillis by remember { mutableStateOf(0L) }
+    var lastClickMillis by remember { mutableLongStateOf(0L) }
     // Steps for one bezel click's worth of arc (at least 1): temperature 1, limit 3, rate 4
     val spinStepsPerClick = remember(minValue, maxValue, fineStep) {
         ((maxValue - minValue) / fineStep * BEZEL_DEGREES_PER_CLICK / ARC_SWEEP_DEGREES)

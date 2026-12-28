@@ -988,7 +988,7 @@ class GravityWatchViewModel(
                         } else if (preferredVehicle == null) {
                             "Choose a vehicle"
                         } else {
-                            "Connected to ${preferredVehicle?.nickname ?: "Lucid Gravity"}"
+                            "Connected to ${preferredVehicle.nickname}"
                         },
                         errorMessage = null
                     )

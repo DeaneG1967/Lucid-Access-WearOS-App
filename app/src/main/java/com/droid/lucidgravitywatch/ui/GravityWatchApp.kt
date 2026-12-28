@@ -56,6 +56,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -206,7 +207,7 @@ fun GravityWatchScreen(
         contentAlignment = Alignment.Center
     ) {
         val isLargeDisplay = maxWidth > 320.dp && maxHeight > 320.dp
-        var selectedWatchSizeDp by rememberSaveable { mutableStateOf(227) }
+        var selectedWatchSizeDp by rememberSaveable { mutableIntStateOf(227) }
 
         Column(
             modifier = Modifier
@@ -1066,9 +1067,9 @@ private fun DrilldownNavButton(
     isActive: Boolean,
     activeColor: Color,
     onClick: () -> Unit,
-    enabled: Boolean = true,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     key(isActive, enabled) {
         Box(
@@ -1187,9 +1188,9 @@ private fun ClimateTempNavButton(
     isActive: Boolean,
     activeColor: Color,
     onClick: () -> Unit,
-    enabled: Boolean = true,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     key(isActive, enabled) {
         Box(
