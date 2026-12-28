@@ -343,6 +343,48 @@ class VehicleSummaryTrackerTest {
     }
 
     @Test
+    fun unchangedNumbersAfterWake_restoreNormalCadenceAcrossRestart() = runTest {
+        signIn()
+        val hour = 3_600_000L
+        now = 100 * hour
+        transport.reportMs = now - 8 * hour
+        repository.fetchVehicles()
+        now += 3_000L
+        transport.reportMs = now
+        repository.fetchVehicles()
+        assertEquals(2, updateRequests)
+        assertEquals(now, store.load()?.reportedAtMs)
+        val restarted = VehicleSummaryTracker(store, nowMs = { now })
+        now += VehicleSummaryTracker.REFRESH_AFTER_MS
+        restarted.currentOrRefreshed(repository)
+        assertEquals(3, transport.calls)
+    }
+
+    @Test
+    fun emptyDrawRepliesKeepTheLastReadingAndRespectRetryDelay() = runTest {
+        signIn()
+        repository.fetchVehicles()
+        val original = tracker.current()
+        now += VehicleSummaryTracker.REFRESH_AFTER_MS
+        transport.answersWithNoCars = true
+        repeat(4) { assertEquals(original, tracker.currentOrRefreshed(repository)) }
+        assertEquals(2, transport.calls)
+        now += VehicleSummaryTracker.RETRY_DELAY_MS
+        transport.answersWithNoCars = false
+        assertEquals(now, tracker.currentOrRefreshed(repository)?.updatedAtMs)
+        assertEquals(3, transport.calls)
+    }
+
+    @Test
+    fun movingWatchClockBackDoesNotFetchOnEveryDraw() = runTest {
+        signIn()
+        repository.fetchVehicles()
+        now -= 120_000L
+        repeat(3) { assertEquals(now, tracker.currentOrRefreshed(repository)?.updatedAtMs) }
+        assertEquals(2, transport.calls)
+    }
+
+    @Test
     fun carSilentForHours_isAskedAboutLessOften_andAReportingCarEveryTenMinutes() = runTest {
         signIn()
         val hour = 3_600_000L

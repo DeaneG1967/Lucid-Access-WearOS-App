@@ -51,8 +51,13 @@ class VehicleSummaryTracker(
             // The repository decides which report is the newest. A second check here against the
             // stored one could only disagree with it, after a restart or when a car's clock was
             // set back, and the tile would then keep its old numbers for good.
-            changed = summary.differsVisiblyFrom(previous)
-            val due = previous == null || summary.updatedAtMs - previous.updatedAtMs >= RESAVE_INTERVAL_MS
+            // A car can resume reporting before its rounded range or battery changes. Persist
+            // that transition even if the app is closed again within the one-minute write window.
+            val resumed = previous != null && refreshAfterMs(previous) > REFRESH_AFTER_MS &&
+                refreshAfterMs(summary) == REFRESH_AFTER_MS && summary.reportedAtMs > previous.reportedAtMs
+            changed = summary.differsVisiblyFrom(previous) || resumed
+            val due = previous == null || summary.updatedAtMs < previous.updatedAtMs ||
+                summary.updatedAtMs - previous.updatedAtMs >= RESAVE_INTERVAL_MS
             if (!changed && !due) return
             cached = summary
             store.save(summary)
@@ -102,7 +107,11 @@ class VehicleSummaryTracker(
                 // Neither service owns the other one's request. The last reader cancels the work.
                 val work = CoroutineScope(context.minusKey(Job)).async(start = CoroutineStart.LAZY) {
                     try {
-                        withTimeoutOrNull(REFRESH_TIMEOUT_MS) { repository.fetchVehicles() } != null
+                        // An empty list has no new reading. Keep the cached car and back off
+                        // instead of repeating the same list request on every surface draw.
+                        withTimeoutOrNull(REFRESH_TIMEOUT_MS) {
+                            repository.fetchVehicles().isNotEmpty()
+                        } == true
                     } catch (err: CancellationException) {
                         throw err
                     } catch (err: Exception) {
