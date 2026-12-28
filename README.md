@@ -104,7 +104,7 @@ Tap the battery percentage at the top of the home screen to open the Details pag
 - **Tile** ("Lucid battery"): battery level with a ring, range, charging state, lock state and the time of the reading. Tap it to open the app. Add it from the watch's tile list.
 - **Complication** ("Car battery"): battery level as a gauge or as text, for watch faces that take a ranged-value or short-text complication. Add it when you customize a watch face.
 
-Both draw from the last car state the app has seen. When that is more than ten minutes old they ask Lucid's cloud for the car's latest report, at most about every 30 minutes. This never wakes the car, so a sleeping car shows the state it reported before it went to sleep. Signing out clears what they show.
+Both draw from the last car state the app has seen. When that is more than ten minutes old they ask Lucid's cloud for the car's latest report, at most about every 30 minutes. For a car that has been silent for hours (parked and asleep) they ask less often, down to once every two hours, because its numbers do not change and each request costs battery. This never wakes the car, so a sleeping car shows the state it reported before it went to sleep, with the date when that was not today. Signing out clears what they show.
 
 ## Signing in and choosing a car
 
@@ -148,7 +148,7 @@ The watch vibrates when the car confirms a command, and with a different pattern
 
 ### Sleeping cars
 
-A sleeping car does not take commands. With **Wake car on open** on, the app wakes the car when you open it, and tries up to three times. After that, or with the setting off, the status line reads "Car asleep · tap to wake", and tapping it sends one more wake request.
+A sleeping car does not take commands. With **Wake car on open** on, the app wakes the car when you open it, and tries up to three times. After that, or with the setting off, the status line reads "Car asleep · tap to wake", and tapping it sends one more wake request. A car that is installing a software update is not woken automatically: the status line reads "Car updating · tap to wake".
 
 ## Security
 

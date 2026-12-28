@@ -316,7 +316,7 @@ class LucidCloudVehicleRepositorySessionTest {
         val repo = LucidCloudVehicleRepository(transport, store)
 
         // The tile asks with an expired token and runs out of time just before Lucid answers.
-        val tile = backgroundScope.launch { runCatching { repo.fetchVehicles() } }
+        val tile = backgroundScope.launch { repo.fetchVehicles() }
         asked.await()
         tile.cancel()
         tile.join()

@@ -341,4 +341,64 @@ class VehicleSummaryTrackerTest {
         assertNotNull(tracker.current())
         assertNotNull(store.load())
     }
+
+    @Test
+    fun carSilentForHours_isAskedAboutLessOften_andAReportingCarEveryTenMinutes() = runTest {
+        signIn()
+        val hour = 3_600_000L
+        now = 100 * hour
+        transport.reportMs = now - 8 * hour // parked and asleep since the morning
+        repository.fetchVehicles()
+        val calls = transport.calls
+
+        // The complication is redrawn every half hour. Nothing about a sleeping car changes
+        // that fast, and each request starts the app and the radio from cold.
+        repeat(3) {
+            now += hour / 2
+            tracker.currentOrRefreshed(repository)
+        }
+        assertEquals(calls, transport.calls)
+
+        // Two hours after the last check it does ask.
+        now += hour / 2 + 1
+        tracker.currentOrRefreshed(repository)
+        assertEquals(calls + 1, transport.calls)
+
+        // A car that reports (driving, charging) is asked about every ten minutes, as before.
+        now += 2 * 60_000L
+        transport.reportMs = now - 5_000L
+        repository.fetchVehicles()
+        now += VehicleSummaryTracker.REFRESH_AFTER_MS + 1
+        tracker.currentOrRefreshed(repository)
+        assertEquals(calls + 3, transport.calls)
+    }
+
+    @Test
+    fun refreshWait_growsWithTheCarsSilence_withinItsLimits() {
+        fun wait(silentMs: Long) = VehicleSummaryTracker.refreshAfterMs(
+            summaryWith(reportedAtMs = 1_000_000_000L, updatedAtMs = 1_000_000_000L + silentMs)
+        )
+        assertEquals(VehicleSummaryTracker.REFRESH_AFTER_MS, wait(0L))
+        assertEquals(VehicleSummaryTracker.REFRESH_AFTER_MS, wait(15 * 60_000L))
+        assertEquals(30 * 60_000L, wait(60 * 60_000L))
+        assertEquals(VehicleSummaryTracker.MAX_REFRESH_AFTER_MS, wait(24 * 60 * 60_000L))
+        // A car clock ahead of the watch, or no report time at all: the usual wait.
+        assertEquals(VehicleSummaryTracker.REFRESH_AFTER_MS, wait(-60_000L))
+        assertEquals(
+            VehicleSummaryTracker.REFRESH_AFTER_MS,
+            VehicleSummaryTracker.refreshAfterMs(summaryWith(reportedAtMs = 0L, updatedAtMs = 5_000_000_000L))
+        )
+    }
+
+    private fun summaryWith(reportedAtMs: Long, updatedAtMs: Long) = VehicleSummary(
+        vehicleId = "veh-1",
+        nickname = "Gravity Dream",
+        batteryPercent = 72,
+        rangeKm = 400.0,
+        lockState = LockState.LOCKED,
+        isCharging = false,
+        isPluggedIn = false,
+        updatedAtMs = updatedAtMs,
+        reportedAtMs = reportedAtMs
+    )
 }

@@ -95,7 +95,7 @@ class VehicleSummaryTracker(
         val flight = synchronized(lock) {
             val stored = selected()
             val now = nowMs()
-            if (stored != null && now - stored.updatedAtMs in 0 until maxAgeMs) return stored
+            if (stored != null && now - stored.updatedAtMs in 0 until refreshAfterMs(stored, maxAgeMs)) return stored
             if (failedAt?.let { now - it in 0 until RETRY_DELAY_MS } == true) return stored
             val id = repository.getSelectedVehicleId()
             val shared = refresh?.takeIf { it.selection == id } ?: run {
@@ -137,6 +137,21 @@ class VehicleSummaryTracker(
         const val RESAVE_INTERVAL_MS = 60_000L
         /** A tile or complication draw refreshes a summary older than this. */
         const val REFRESH_AFTER_MS = 10 * 60_000L
+        /** The longest a draw waits before it asks again about a car that has been silent. */
+        const val MAX_REFRESH_AFTER_MS = 2 * 60 * 60_000L
+
+        /**
+         * How old [summary] may get before a draw asks Lucid again. A car that had not reported
+         * for hours when it was last checked is parked and asleep: its numbers do not change,
+         * and each check starts the app and the radio from cold. So the wait grows to half the
+         * time the car had been silent, between [base] and [MAX_REFRESH_AFTER_MS]. A car that is
+         * driving or charging reports all the time and is still checked every [base].
+         */
+        fun refreshAfterMs(summary: VehicleSummary, base: Long = REFRESH_AFTER_MS): Long {
+            if (summary.reportedAtMs <= 0L) return base
+            val silentForMs = summary.updatedAtMs - summary.reportedAtMs
+            return (silentForMs / 2).coerceIn(base, maxOf(base, MAX_REFRESH_AFTER_MS))
+        }
         /** The system gives a tile or complication only a few seconds to answer. */
         const val REFRESH_TIMEOUT_MS = 6_000L
         const val RETRY_DELAY_MS = 30_000L

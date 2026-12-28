@@ -3,7 +3,9 @@ package com.droid.lucidgravitywatch.network
 import com.droid.lucidgravitywatch.model.LucidRegion
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.util.AppLog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Interceptor
@@ -92,17 +94,28 @@ interface LucidGrpcTransport {
  * the proxied stream with `RST_STREAM` (`PROTOCOL_ERROR`).
  */
 class OkHttpLucidGrpcTransport(
-    httpClient: OkHttpClient = defaultOkHttpClient(),
+    httpClient: OkHttpClient? = null,
     private val baseUrlOverride: String? = null
 ) : LucidGrpcTransport {
 
-    private val client: OkHttpClient = if (httpClient.networkInterceptors.contains(GRPC_HEADER_SANITIZER)) {
-        httpClient
-    } else {
-        httpClient.newBuilder()
-            .addNetworkInterceptor(GRPC_HEADER_SANITIZER)
-            .build()
+    /**
+     * Built at the first request, not with the app: the tile and the complication usually answer
+     * from the stored reading and never need it, and building it takes a while on a watch.
+     */
+    private val lazyClient = lazy {
+        val base = httpClient ?: defaultOkHttpClient()
+        if (base.networkInterceptors.contains(GRPC_HEADER_SANITIZER)) {
+            base
+        } else {
+            base.newBuilder()
+                .addNetworkInterceptor(GRPC_HEADER_SANITIZER)
+                .build()
+        }
     }
+
+    /** The client, built off the caller's thread (the main thread, for the app) the first time. */
+    private suspend fun client(): OkHttpClient =
+        if (lazyClient.isInitialized()) lazyClient.value else withContext(Dispatchers.IO) { lazyClient.value }
 
     override suspend fun unaryCall(
         region: LucidRegion,
@@ -153,7 +166,7 @@ class OkHttpLucidGrpcTransport(
         // Asynchronous and cancellable: when the caller is cancelled (the app is left, a poll
         // times out) the request is aborted instead of holding a thread and the radio until the
         // network gives up.
-        val call = client.newCall(requestBuilder.build())
+        val call = client().newCall(requestBuilder.build())
         return suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
