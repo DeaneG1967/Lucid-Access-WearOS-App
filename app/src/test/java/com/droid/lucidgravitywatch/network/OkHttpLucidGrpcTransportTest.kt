@@ -235,4 +235,35 @@ class OkHttpLucidGrpcTransportTest {
         )
         assertEquals(GrpcStatus.INTERNAL, err.grpcStatus)
     }
+
+    @Test
+    fun redirect_isAnError_andTheRequestIsNotSentAgain() = runTest {
+        // Followed, the request (a sign-in carries the password) would go to the new address.
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(307)
+                .addHeader("Location", server.url("/elsewhere").toString())
+        )
+        // What the new address would answer, if it were asked.
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("content-type", "application/grpc")
+                .addHeader("grpc-status", "0")
+                .setBody(Buffer().write(LucidProtobufCodec.encodeGrpcFrame(ByteArray(0))))
+        )
+        val transport = OkHttpLucidGrpcTransport(baseUrlOverride = server.url("/").toString())
+        try {
+            transport.unaryCall(
+                region = LucidRegion.US,
+                serviceMethod = "/mobilegateway.protos.LoginSession/Login",
+                requestProtobuf = ByteArray(0),
+                bearerToken = null
+            )
+            throw AssertionError("expected LucidApiException")
+        } catch (err: LucidApiException) {
+            assertEquals(307, err.httpStatus)
+        }
+        assertEquals(1, server.requestCount)
+    }
 }

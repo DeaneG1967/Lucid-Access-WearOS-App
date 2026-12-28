@@ -91,7 +91,7 @@ Swipe right, or press the watch's back button, to go back from any page.
 Tap the battery percentage at the top of the home screen to open the Details page. It shows range, odometer, which doors are open, window state and the car's software version, and it has the battery preconditioning switch. Scroll by touch or with the crown. Below that are the settings:
 
 - **Temperature** (°F or °C) and **Distance** (miles or kilometres). Until you choose, they follow the watch's region.
-- **Watch lock needed**. When on (the default), unlocking the doors, opening the frunk, trunk or charge port and venting the windows only work if the watch has a screen lock (PIN or pattern). A watch with a screen lock locks itself when it leaves your wrist. Locking and closing always work.
+- **Watch lock needed**. When on (the default), unlocking the doors, opening the frunk, trunk or charge port and venting the windows only work if the watch has a screen lock (PIN or pattern). A watch with a screen lock locks itself when it leaves your wrist. Locking and closing always work. The app does not ask for the PIN before this switch is turned off, so it protects you from forgetting to set a screen lock, not from a person who holds your unlocked watch. Keep a screen lock on the watch.
 - **Wake car on open**. When on (the default), opening the app wakes a sleeping car, up to three attempts. When off, or when the car did not wake, the status line reads "Car asleep · tap to wake".
 - **Sign Out**. Removes the sign-in from the watch and tells Lucid to end the session.
 
@@ -155,7 +155,7 @@ A sleeping car does not take commands. With **Wake car on open** on, the app wak
 - The sign-in tokens are stored encrypted with a key kept in the watch's Android Keystore, and the app's data is excluded from backups and device transfer.
 - Release builds do not write vehicle data, account details or network payloads to the system log.
 - Your password is sent only to Lucid's sign-in service and is not stored.
-- Commands that open the car need a screen lock on the watch (see **Watch lock needed** above).
+- Commands that open the car need a screen lock on the watch, unless you turn that off (see **Watch lock needed** above). The screen lock of the watch is what stops someone else from using the app.
 - All traffic uses HTTPS to Lucid's servers. The app has no server of its own and sends nothing anywhere else.
 - This is an unofficial app that uses Lucid's private API. It can stop working when Lucid changes that API.
 
@@ -163,11 +163,23 @@ A sleeping car does not take commands. With **Wake car on open** on, the app wak
 
 The app needs a Wear OS watch running Android 8.0 (API 26) or newer.
 
-To install a build you made yourself, turn on developer options and ADB debugging on the watch, connect to it with `adb`, then:
+To install a build you made yourself, turn on developer options and ADB debugging on the watch and connect to it with `adb`.
+
+For daily use, install a signed release build (see **Building** for the signing key):
+
+```
+adb install app/build/outputs/apk/release/LucidAccess-release.apk
+```
+
+A debug build is quicker to make and is meant for development only:
 
 ```
 adb install app/build/outputs/apk/debug/LucidAccess-debug.apk
 ```
+
+The debug build writes car state, the commands you send and request details to the system log of the watch, where anyone with ADB access to the watch can read them, and it can be inspected with a debugger. The release build writes none of that. The two are signed with different keys, so uninstall one before you install the other.
+
+Turn ADB debugging off again when you are done.
 
 ## Building
 

@@ -273,7 +273,7 @@ class OkHttpLucidGrpcTransport(
         const val CALL_TIMEOUT_SECONDS = 25L
 
         /** Largest response body accepted. Real responses are a few kilobytes. */
-        const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024
+        const val MAX_RESPONSE_BYTES = 1L * 1024 * 1024
 
         private fun readBody(response: Response): ByteArray {
             val source = response.body.source()
@@ -326,6 +326,10 @@ class OkHttpLucidGrpcTransport(
                 .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .writeTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                // A gRPC call is never redirected. Following one would send the request again,
+                // with the password of a sign-in in it, to wherever the answer points.
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .addNetworkInterceptor(GRPC_HEADER_SANITIZER)
                 .build()
         }

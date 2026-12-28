@@ -155,7 +155,7 @@ object LucidProtobufCodec {
     }
 
     /** Largest message accepted after decompression. Real messages are a few kilobytes. */
-    const val MAX_MESSAGE_BYTES = 8 * 1024 * 1024
+    const val MAX_MESSAGE_BYTES = 1024 * 1024
 
     /**
      * The message inside a gRPC frame. Throws [IllegalArgumentException] when the frame is cut

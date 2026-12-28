@@ -1202,7 +1202,10 @@ class GravityWatchViewModel(
                 if (isPollingPowerStateActive()) remainingMs -= stepMs
             }
             if (!hasPendingExpectedChanges()) return@launch
-            AppLog.w(TAG) { "\"$actionLabel\" not confirmed by car within ${STATE_CONFIRMATION_TIMEOUT_MS / 1000}s" }
+            // Warnings are written in release builds too: they do not name the command, which
+            // can carry a value (a temperature, a charge limit).
+            AppLog.w(TAG) { "Command not confirmed by car within ${STATE_CONFIRMATION_TIMEOUT_MS / 1000}s" }
+            AppLog.i(TAG) { "not confirmed: \"$actionLabel\"" }
             AppLog.i(TAG) { "last state: ${_uiState.value.activeVehicle?.describeState()}" }
             expectedLockState = null
             expectedFrunkOpen = null
@@ -1733,7 +1736,8 @@ class GravityWatchViewModel(
      */
     private fun handleSessionExpired(source: String) {
         if (!_uiState.value.isAuthenticated) return
-        AppLog.w(TAG) { "Sign-in expired ($source); returning to sign-in" }
+        AppLog.w(TAG) { "Sign-in expired; returning to sign-in" }
+        AppLog.i(TAG) { "sign-in expired during $source" }
         clearSignedInState()
         _uiState.update { it.copy(errorMessage = SESSION_EXPIRED_MESSAGE) }
     }
