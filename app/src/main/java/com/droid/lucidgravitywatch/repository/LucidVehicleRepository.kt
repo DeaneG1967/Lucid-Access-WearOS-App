@@ -23,6 +23,9 @@ import com.droid.lucidgravitywatch.network.LucidGrpcTransport
 import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.storage.SessionStore
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -30,6 +33,7 @@ internal class SupersededRead : java.io.IOException("Vehicle read superseded")
 
 interface LucidVehicleRepository {
     fun getActiveSession(): LucidSession?
+    suspend fun restoreSession(): LucidSession? = getActiveSession()
     fun isFahrenheitPreferred(): Boolean
     fun setFahrenheitPreferred(fahrenheit: Boolean)
     fun getSelectedVehicleId(): String?
@@ -132,8 +136,12 @@ class LucidCloudVehicleRepository(
     private val sessionStore: SessionStore,
     private val autoWakeSleepingVehicle: Boolean = true,
     /** Feeds the tile and the complication (see VehicleSummaryTracker). */
-    private val vehicleStateObserver: VehicleStateObserver? = null
+    private val vehicleStateObserver: VehicleStateObserver? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : LucidVehicleRepository {
+
+    override suspend fun restoreSession(): LucidSession? =
+        withContext(ioDispatcher) { sessionStore.loadSession() }
 
     private var demoVehicleSnapshot: GravityVehicleSnapshot = createDefaultDemoVehicle()
 
@@ -247,7 +255,7 @@ class LucidCloudVehicleRepository(
                 region = region
             )
             demoVehicleSnapshot = createDefaultDemoVehicle()
-            sessionStore.saveSession(demoSession)
+            withContext(ioDispatcher) { sessionStore.saveSession(demoSession) }
             sessionStore.setSelectedVehicleId(demoVehicleSnapshot.vehicleId)
             return listOf(demoVehicleSnapshot)
         }
@@ -270,7 +278,7 @@ class LucidCloudVehicleRepository(
                 message = "Authentication failed: Lucid Cloud did not return an ID token."
             )
         }
-        sessionStore.saveSession(decoded.session)
+        withContext(ioDispatcher) { sessionStore.saveSession(decoded.session) }
 
         val vehicles = decoded.vehicles.ifEmpty {
             fetchVehiclesInternal(decoded.session)
@@ -332,11 +340,16 @@ class LucidCloudVehicleRepository(
         val refreshed = LucidProtobufCodec.decodeGetNewJwtTokenResponse(resp, current)
         // The user may have signed out (or signed in again) while the refresh was in flight:
         // saving now would bring a signed-out session back.
-        val stored = sessionStore.loadSession()
-        if (stored == null || stored.refreshToken != current.refreshToken) {
-            throw LucidSessionExpiredException("Not signed in to Lucid account.")
+        withContext(ioDispatcher) {
+            // Keep the check and write atomic with logout even when a surface refreshes on IO.
+            synchronized(publicationLock) {
+                val stored = sessionStore.loadSession()
+                if (stored == null || stored.refreshToken != current.refreshToken) {
+                    throw LucidSessionExpiredException("Not signed in to Lucid account.")
+                }
+                sessionStore.saveSession(refreshed)
+            }
         }
-        sessionStore.saveSession(refreshed)
         return refreshed
     }
 

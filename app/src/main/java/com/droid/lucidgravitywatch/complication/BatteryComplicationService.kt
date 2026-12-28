@@ -30,8 +30,10 @@ class BatteryComplicationService : SuspendingComplicationDataSourceService() {
         BatteryComplication.dataFor(PREVIEW_SUMMARY, type, icon = icon(), tapAction = null)
 
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
-        val services = LucidServices.get(applicationContext)
-        val summary = services.summaryTracker.currentOrRefreshed(services.repository)
+        val summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val services = LucidServices.get(applicationContext)
+            services.summaryTracker.currentOrRefreshed(services.repository)
+        }
         return BatteryComplication.dataFor(summary, request.complicationType, icon(), openAppIntent(this))
     }
 

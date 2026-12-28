@@ -46,6 +46,13 @@ class GravityWatchViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
 
     private class FakeLucidVehicleRepository : LucidVehicleRepository {
+        var restoreGate: CompletableDeferred<Unit>? = null
+        var restoreCalls = 0
+        override suspend fun restoreSession(): LucidSession? {
+            restoreCalls++
+            restoreGate?.await()
+            return currentSession
+        }
         var currentSession: LucidSession? = null
         var useFahrenheit: Boolean = true
         var requireLock: Boolean = true
@@ -842,6 +849,30 @@ class GravityWatchViewModelTest {
         } finally {
             viewModel.suspendPolling()
         }
+    }
+
+    @Test
+    fun resumeDuringColdRestoreStartsOneListReadAndOnePollingLoop() = runTest {
+        val repo = awakeUnlockableRepo()
+        repo.login("test@example.com", "fake", LucidRegion.US)
+        val gate = CompletableDeferred<Unit>()
+        repo.restoreGate = gate
+        val vm = GravityWatchViewModel(repo)
+        vm.setInteractivePowerState(true)
+        vm.setInteractivePowerState(true)
+        runCurrent()
+        assertTrue(vm.uiState.value.isRestoringSession)
+        assertEquals(0, repo.fetchVehiclesCount)
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(vm.uiState.value.isRestoringSession)
+        assertTrue(vm.uiState.value.isAuthenticated)
+        assertEquals(1, repo.restoreCalls)
+        assertEquals(1, repo.fetchVehiclesCount)
+        advanceTimeBy(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS)
+        runCurrent()
+        assertEquals(1, repo.fetchStateCount)
+        vm.suspendPolling()
     }
 
     @Test

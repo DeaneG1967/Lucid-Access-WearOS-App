@@ -248,7 +248,9 @@ fun GravityWatchScreen(
             ) {
                 val activeVehicle = uiState.activeVehicle
 
-                if (!uiState.isAuthenticated) {
+                if (uiState.isRestoringSession) {
+                    CircularProgressIndicator()
+                } else if (!uiState.isAuthenticated) {
                     LucidWatchLoginView(
                         uiState = uiState,
                         onSelectRegion = onSelectRegion,

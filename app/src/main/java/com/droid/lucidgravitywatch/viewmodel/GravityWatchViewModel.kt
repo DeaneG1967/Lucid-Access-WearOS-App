@@ -65,6 +65,7 @@ enum class WatchPage(val title: String) {
 }
 
 data class GravityWatchUiState(
+    val isRestoringSession: Boolean = false,
     val isAuthenticated: Boolean = false,
     val isLoading: Boolean = false,
     val isCommandPending: Boolean = false,
@@ -331,11 +332,23 @@ class GravityWatchViewModel(
     private var lastNewReportElapsedMs: Long = 0L
 
     init {
-        restoreExistingSession()
+        _uiState.update { it.copy(isRestoringSession = true) }
+        viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try {
+                restoreExistingSession()
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Exception) {
+                AppLog.w(TAG) { "Session restore failed: ${err.javaClass.simpleName}" }
+                _uiState.update { it.copy(errorMessage = "Could not restore sign-in") }
+            } finally {
+                _uiState.update { it.copy(isRestoringSession = false) }
+            }
+        }
     }
 
-    private fun restoreExistingSession() {
-        val session = repository.getActiveSession()
+    private suspend fun restoreExistingSession() {
+        val session = repository.restoreSession()
         val useF = repository.isFahrenheitPreferred()
         val requireLock = repository.isScreenLockRequired()
         val wakeOnOpen = repository.isWakeOnOpenEnabled()
@@ -370,6 +383,8 @@ class GravityWatchViewModel(
             )
         }
         refreshVehicles()
+        // onResume may have arrived while the keystore was still loading.
+        if (isPollingPowerStateActive()) startPollingLoop(pollImmediately = false)
     }
 
     private fun isPollingPowerStateActive(): Boolean =
@@ -860,7 +875,7 @@ class GravityWatchViewModel(
                 handleSessionExpired("wake")
                 return@launch
             } catch (err: Throwable) {
-                AppLog.w(TAG) { "WakeupVehicle failed: $err" }
+                AppLog.w(TAG) { "WakeupVehicle failed: ${err.javaClass.simpleName}" }
                 showCommandError("Wake failed: ${userFacingError(err)}", feedback = false)
             }
             delay(WAKE_RETRY_INTERVAL_MS)
@@ -985,7 +1000,7 @@ class GravityWatchViewModel(
                     startPollingLoop(pollImmediately = false)
                 }
             }.onFailure { err ->
-                AppLog.w(TAG) { "Sign-in failed: $err" }
+                AppLog.w(TAG) { "Sign-in failed: ${err.javaClass.simpleName}" }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -1134,7 +1149,7 @@ class GravityWatchViewModel(
                     handleSessionExpired("command \"$actionLabel\"")
                     return@launch
                 }
-                AppLog.w(TAG) { "Command \"$actionLabel\" failed: $err" }
+                AppLog.w(TAG) { "Vehicle command failed: ${err.javaClass.simpleName}" }
                 if (awaitsStateChange) {
                     clearExpectedChanges()
                 }
