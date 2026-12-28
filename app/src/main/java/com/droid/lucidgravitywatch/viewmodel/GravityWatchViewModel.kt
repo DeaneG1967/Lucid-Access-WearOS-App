@@ -32,7 +32,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -219,7 +218,6 @@ class GravityWatchViewModel(
          * frozen until a fresh one arrives: the car may have been locked, opened or driven since.
          */
         const val TELEMETRY_STALE_AFTER_MS = 15_000L
-        private const val CONFIRMATION_TIMEOUT_TICK_MS = 1_000L
         const val WAKE_RETRY_INTERVAL_MS = 30_000L
         /**
          * Automatic wake-ups sent in a row while the car stays unreachable. After these the app
@@ -284,7 +282,12 @@ class GravityWatchViewModel(
 
     private var pollingJob: Job? = null
     private var wakeJob: Job? = null
-    private var confirmationTimeoutJob: Job? = null
+    private class Confirmation(val label: String) {
+        var remainingMs = STATE_CONFIRMATION_TIMEOUT_MS
+        var startedAtMs = 0L
+        var timer: Job? = null
+    }
+    private var confirmation: Confirmation? = null
     private var fastPollWindowJob: Job? = null
     private var rateLimitBackoffJob: Job? = null
     private var expectedLockState: LockState? = null
@@ -422,6 +425,7 @@ class GravityWatchViewModel(
 
         if (!_uiState.value.isAuthenticated) return
 
+        resumeConfirmation()
         if (interactive && !wasInteractive) {
             markTelemetryStaleIfOld()
             // The user is looking again: try at once, and allow a new round of wake-ups.
@@ -463,6 +467,14 @@ class GravityWatchViewModel(
      */
     fun suspendPolling() {
         AppLog.d(TAG) { "Polling suspended" }
+        confirmation?.let { pending ->
+            pending.timer?.let { timer ->
+                timer.cancel()
+                pending.timer = null
+                val elapsed = (elapsedRealtimeMs() - pending.startedAtMs).coerceAtLeast(0L)
+                pending.remainingMs = (pending.remainingMs - elapsed).coerceAtLeast(0L)
+            }
+        }
         _uiState.update {
             it.copy(
                 isInteractive = false,
@@ -482,8 +494,8 @@ class GravityWatchViewModel(
         expectedFrunkOpen = null
         expectedRearTrunkOpen = null
         expectedCondition = null
-        confirmationTimeoutJob?.cancel()
-        confirmationTimeoutJob = null
+        confirmation?.timer?.cancel()
+        confirmation = null
     }
 
     private fun resolvePollIntervalMs(): Long {
@@ -622,7 +634,7 @@ class GravityWatchViewModel(
                     // not from what is displayed (which may be a held port state).
                     val base = wakeSettle.lastRawReport(activeVehicle.vehicleId) ?: activeVehicle
                     val updated = repository.fetchVehicleState(base)
-                    _uiState.value.vehicles.map { if (it.vehicleId == updated.vehicleId) updated else it }
+                    _uiState.value.vehicles.replacing(updated)
                 } else {
                     repository.fetchVehicles()
                 }
@@ -809,8 +821,12 @@ class GravityWatchViewModel(
         return result.shown
     }
 
-    private fun List<GravityVehicleSnapshot>.replacing(vehicle: GravityVehicleSnapshot?): List<GravityVehicleSnapshot> =
-        if (vehicle == null) this else map { if (it.vehicleId == vehicle.vehicleId) vehicle else it }
+    private fun List<GravityVehicleSnapshot>.replacing(vehicle: GravityVehicleSnapshot?): List<GravityVehicleSnapshot> {
+        if (vehicle == null) return this
+        val index = indexOfFirst { it.vehicleId == vehicle.vehicleId }
+        if (index < 0 || this[index] === vehicle) return this
+        return toMutableList().apply { this[index] = vehicle }
+    }
 
     private fun reconcileExpectedChanges(polledVehicle: GravityVehicleSnapshot) {
         if (expectedLockState != null && polledVehicle.lockState == expectedLockState) {
@@ -831,8 +847,8 @@ class GravityWatchViewModel(
             expectedCondition = null
         }
         if (!hasPendingExpectedChanges()) {
-            confirmationTimeoutJob?.cancel()
-            confirmationTimeoutJob = null
+            confirmation?.timer?.cancel()
+            confirmation = null
         }
     }
 
@@ -1187,21 +1203,20 @@ class GravityWatchViewModel(
      * app returns then shows it, instead of a false "not confirmed".
      */
     private fun startConfirmationTimeout(actionLabel: String) {
-        confirmationTimeoutJob?.cancel()
-        confirmationTimeoutJob = viewModelScope.launch {
-            var remainingMs = STATE_CONFIRMATION_TIMEOUT_MS
-            while (remainingMs > 0) {
-                if (!isPollingPowerStateActive()) {
-                    // Screen off or app stopped: sleep until polling resumes instead of waking
-                    // up every second to find that out.
-                    _uiState.first { it.isInteractive || it.isAmbient }
-                    continue
-                }
-                val stepMs = minOf(CONFIRMATION_TIMEOUT_TICK_MS, remainingMs)
-                delay(stepMs)
-                if (isPollingPowerStateActive()) remainingMs -= stepMs
-            }
-            if (!hasPendingExpectedChanges()) return@launch
+        confirmation?.timer?.cancel()
+        confirmation = Confirmation(actionLabel)
+        resumeConfirmation()
+    }
+
+    // One delay per visible period. Dimming and repeated focus callbacks keep the same deadline.
+    private fun resumeConfirmation() {
+        val pending = confirmation ?: return
+        if (pending.timer != null || !isPollingPowerStateActive()) return
+        pending.startedAtMs = elapsedRealtimeMs()
+        pending.timer = viewModelScope.launch {
+            delay(pending.remainingMs)
+            if (confirmation !== pending || !hasPendingExpectedChanges()) return@launch
+            val actionLabel = pending.label
             // Warnings are written in release builds too: they do not name the command, which
             // can carry a value (a temperature, a charge limit).
             AppLog.w(TAG) { "Command not confirmed by car within ${STATE_CONFIRMATION_TIMEOUT_MS / 1000}s" }
@@ -1211,7 +1226,7 @@ class GravityWatchViewModel(
             expectedFrunkOpen = null
             expectedRearTrunkOpen = null
             expectedCondition = null
-            confirmationTimeoutJob = null
+            confirmation = null
             if (fastPollUntilAction == actionLabel) stopFastPollUntil("not confirmed")
             showCommandError("$actionLabel not confirmed by car")
             releaseControlsIfSettled()

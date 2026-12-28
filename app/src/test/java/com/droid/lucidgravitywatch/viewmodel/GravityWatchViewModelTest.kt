@@ -1585,7 +1585,7 @@ class GravityWatchViewModelTest {
             deferCloudStateUpdateOnCommand = true // the car never confirms
             snapshot = snapshot.copy(powerState = PowerState.CLOUD_1)
         }
-        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        val viewModel = GravityWatchViewModel(repo, elapsedRealtimeMs = { testScheduler.currentTime })
         viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
         runCurrent()
         try {
@@ -1594,21 +1594,24 @@ class GravityWatchViewModelTest {
             viewModel.toggleFrunk()
             runCurrent()
 
-            // 30 s on screen, then 10 minutes off screen
-            advanceTimeBy(30_000L)
+            // Stop partway through a second and repeat the stop after the app has gone idle.
+            advanceTimeBy(30_375L)
             viewModel.suspendPolling()
             advanceTimeBy(10 * 60_000L)
+            viewModel.suspendPolling()
             runCurrent()
             assertTrue(viewModel.uiState.value.areControlsLocked)
             assertNull(viewModel.uiState.value.errorMessage)
 
-            // Back on screen: the remaining ~15 s of polling time then times out
+            // Exactly 14,625 ms remain, including time spent in ambient mode.
             viewModel.setInteractivePowerState(true)
             runCurrent()
-            advanceTimeBy(14_000L)
+            advanceTimeBy(7_000L)
+            viewModel.setInteractivePowerState(false)
+            advanceTimeBy(7_624L)
             runCurrent()
             assertTrue(viewModel.uiState.value.areControlsLocked)
-            advanceTimeBy(2_000L)
+            advanceTimeBy(1L)
             runCurrent()
             assertFalse(viewModel.uiState.value.areControlsLocked)
             assertEquals("Opening Frunk not confirmed by car", viewModel.uiState.value.errorMessage)

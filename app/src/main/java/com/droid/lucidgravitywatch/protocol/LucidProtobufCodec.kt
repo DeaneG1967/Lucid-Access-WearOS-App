@@ -385,7 +385,9 @@ object LucidProtobufCodec {
         val state = parseRawFields(bytes).getSubMessage(2)
             ?.takeIf { it.varints.isNotEmpty() || it.bytesList.isNotEmpty() }
             ?: throw java.io.IOException("Missing vehicle state")
+        val battery = state.getSubMessage(1)
         val decoded = decodeVehicleState(
+            battery = battery,
             hasHeatedRearSeats = vehicle.hasHeatedRearSeats,
             hasVentilatedFrontSeats = vehicle.hasVentilatedFrontSeats,
             state = state,
@@ -396,11 +398,12 @@ object LucidProtobufCodec {
             variantName = vehicle.variantName,
             paintColorName = vehicle.paintColorName
         )
-        return decoded.keepSectionsMissingFrom(state, previous = vehicle)
+        return decoded.keepSectionsMissingFrom(state, battery, previous = vehicle)
     }
 
     private fun GravityVehicleSnapshot.keepSectionsMissingFrom(
         state: ProtoFieldMap,
+        battery: ProtoFieldMap?,
         previous: GravityVehicleSnapshot
     ): GravityVehicleSnapshot {
         fun missing(fieldNumber: Int) = state.bytesList[fieldNumber].isNullOrEmpty()
@@ -410,7 +413,7 @@ object LucidProtobufCodec {
         }
         // While the car's battery management is still booting after a wake, the battery block
         // carries placeholder values (255% charge, 655 kWh) rather than being omitted.
-        val rawBatteryPercent = state.getSubMessage(1)?.fixed64s?.get(2)?.lastOrNull()?.let(Double::fromBits)
+        val rawBatteryPercent = battery?.fixed64s?.get(2)?.lastOrNull()?.let(Double::fromBits)
         if (missing(1) || rawBatteryPercent == null || rawBatteryPercent !in 0.0..100.0) {
             merged = merged.copy(
                 batteryPercent = previous.batteryPercent,
@@ -519,9 +522,9 @@ object LucidProtobufCodec {
         nickname: String,
         model: VehicleModel,
         variantName: String,
-        paintColorName: String
+        paintColorName: String,
+        battery: ProtoFieldMap? = state?.getSubMessage(1)
     ): GravityVehicleSnapshot {
-        val battery = state?.getSubMessage(1)
         val powerStateCode = state?.getInt(2) ?: 0
         val powerState = PowerState.fromProto(powerStateCode)
         val cabin = state?.getSubMessage(3)
