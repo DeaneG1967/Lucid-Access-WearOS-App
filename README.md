@@ -167,18 +167,18 @@ adb install app/build/outputs/apk/debug/LucidAccess-debug.apk
 
 ## Building
 
-Requires JDK 21. The Android SDK location goes in `local.properties` (`sdk.dir=...`) or `ANDROID_HOME`.
+Requires JDK 21 and Android SDK Platform 37.1 for compilation. The app still targets API 36 and supports API 26 and up. The Android SDK location goes in `local.properties` (`sdk.dir=...`) or `ANDROID_HOME`.
 
 ```
 ./gradlew testDebugUnitTest   # unit and Robolectric tests
-./gradlew lintDebug           # Android lint
+./gradlew lintDebug lintRelease  # Android lint for both build types
 ./gradlew assembleDebug       # debug APK, signed with the debug key
 ./gradlew assembleRelease     # release APK
 ```
 
 A release build is signed when `app/keystore/release.jks` exists and `KEYSTORE_PASSWORD` and `KEY_PASSWORD` are set in the environment (`KEY_ALIAS` is optional and defaults to `releaseKey`). Without them the release APK is left unsigned.
 
-Every pull request and every push to `main` runs the tests, lint and a debug build (`.github/workflows/ci.yml`).
+Every pull request and every push to `main` runs the tests, debug and release lint, and both APK builds (`.github/workflows/ci.yml`).
 
 The tests need no car and no account. Three tests under `tools/` are probes of Lucid's live API. They are skipped unless `LUCID_PROBE_EMAIL` and `LUCID_PROBE_PASSWORD` are set, they only read, and they never send a command or wake a car.
 

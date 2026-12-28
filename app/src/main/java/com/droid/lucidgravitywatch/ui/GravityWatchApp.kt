@@ -250,7 +250,7 @@ fun GravityWatchScreen(
                 val activeVehicle = uiState.activeVehicle
 
                 if (uiState.isRestoringSession) {
-                    CircularProgressIndicator()
+                    CircularProgressIndicator(color = EurekaGold)
                 } else if (!uiState.isAuthenticated) {
                     LucidWatchLoginView(
                         uiState = uiState,

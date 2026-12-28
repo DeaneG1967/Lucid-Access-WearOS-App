@@ -12,7 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
@@ -49,7 +49,8 @@ class MainActivity : ComponentActivity() {
             LucidGravityWatchTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
+                    color = MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.onBackground
                 ) {
                     GravityWatchApp(viewModel = viewModel)
                 }
@@ -87,7 +88,7 @@ class MainActivity : ComponentActivity() {
         // Not visible any more (backgrounded, or the watch returned to its face): stop polling so a
         // hidden app never spends the watch's battery or Lucid's rate limit.
         viewModel.suspendPolling()
-        runCatching { unregisterReceiver(powerStateReceiver) }
+        unregisterReceiver(powerStateReceiver)
         super.onStop()
     }
 

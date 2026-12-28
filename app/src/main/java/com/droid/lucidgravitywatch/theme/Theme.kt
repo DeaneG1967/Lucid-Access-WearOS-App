@@ -1,11 +1,11 @@
 package com.droid.lucidgravitywatch.theme
 
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val LucidWatchDarkScheme = darkColorScheme(
+private val LucidWatchDarkScheme = ColorScheme(
     primary = EurekaGold,
     onPrimary = ObsidianBlack,
     secondary = CryoBlue,
@@ -13,9 +13,9 @@ private val LucidWatchDarkScheme = darkColorScheme(
     tertiary = AuroraGreen,
     background = ObsidianBlack,
     onBackground = LucidPlatinum,
-    surface = StealthSurface,
+    surfaceContainerLow = StealthSurface,
     onSurface = LucidPlatinum,
-    surfaceVariant = StealthCard,
+    surfaceContainer = StealthCard,
     onSurfaceVariant = LucidSilver,
     error = CrimsonAlert,
     onError = Color.White

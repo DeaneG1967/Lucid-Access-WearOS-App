@@ -265,7 +265,7 @@ class OkHttpLucidGrpcTransport(
         const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024
 
         private fun readBody(response: Response): ByteArray {
-            val source = response.body?.source() ?: return ByteArray(0)
+            val source = response.body.source()
             if (source.request(MAX_RESPONSE_BYTES + 1)) {
                 throw LucidApiException(
                     grpcStatus = GrpcStatus.INTERNAL,

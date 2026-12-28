@@ -12,7 +12,9 @@ base {
 
 android {
     namespace = "com.droid.lucidgravitywatch"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.droid.wearoslucidwatch"
@@ -155,6 +157,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.wear.compose.foundation)
+    implementation(libs.androidx.wear.compose.material3)
     implementation(libs.androidx.wear.input)
 
     // Tile and watch face complication
