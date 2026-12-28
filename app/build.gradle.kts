@@ -3,7 +3,6 @@ import org.gradle.testing.jacoco.tasks.JacocoReport
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
-    alias(libs.plugins.kotlin.serialization)
     jacoco
 }
 
@@ -23,27 +22,38 @@ android {
         versionName = "2.0.3"
     }
 
+    // Release signing is optional: it needs the private keystore (never committed) and its
+    // passwords in the environment. Without them, debug builds use the standard debug key and
+    // release builds are left unsigned, so anyone can build and test the project.
+    val releaseKeystore = file("keystore/release.jks")
+    val releaseStorePassword = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
+    val releaseKeyPassword = providers.environmentVariable("KEY_PASSWORD").orNull
+    val hasReleaseSigning = releaseKeystore.exists() &&
+        !releaseStorePassword.isNullOrEmpty() &&
+        !releaseKeyPassword.isNullOrEmpty()
+
     signingConfigs {
-        create("release") {
-            storeFile = file("keystore/release.jks")
-            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "lucidWatchKeystore2026"
-            keyAlias = "releaseKey"
-            keyPassword = System.getenv("KEY_PASSWORD") ?: "lucidWatchKeystore2026"
-            enableV1Signing = true
-            enableV2Signing = true
-            enableV3Signing = true
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = releaseStorePassword
+                keyAlias = providers.environmentVariable("KEY_ALIAS").orNull ?: "releaseKey"
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("release")
             enableUnitTestCoverage = true
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -144,7 +154,6 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
-    implementation(libs.androidx.wear.compose.material)
     implementation(libs.androidx.wear.compose.foundation)
     implementation(libs.androidx.wear.input)
 
