@@ -41,8 +41,6 @@ import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
@@ -644,9 +642,7 @@ class GravityWatchViewModel(
             val selectedId = resolveSelectedVehicleId(fetched)
             val rawPolledVehicle = fetched.firstOrNull { it.vehicleId == selectedId }
 
-            AppLog.i(TAG) {
-                "$source: ${rawPolledVehicle?.describeState() ?: "no vehicle selected (${fetched.size} on account)"}"
-            }
+            AppLog.i(TAG) { "$source completed" }
             val polledVehicle = rawPolledVehicle?.let { settleWake(it) }
             val vehicles = fetched.replacing(polledVehicle)
             if (polledVehicle != null) {
@@ -772,10 +768,10 @@ class GravityWatchViewModel(
         if (live != wasLive && !vehicle.powerState.isAwake) {
             AppLog.i(TAG) {
                 if (live) {
-                    "${vehicle.nickname} is ${vehicle.powerState.name}(${vehicle.powerStateCode}) but reporting " +
+                    "Vehicle is ${vehicle.powerState.name}(${vehicle.powerStateCode}) but reporting " +
                         "every ${(newReportTimesMs.last() - newReportTimesMs.first()) / 1000.0}s; treating as reachable"
                 } else {
-                    "${vehicle.nickname} stopped sending new reports; no longer treated as reachable"
+                    "Vehicle stopped sending new reports; no longer treated as reachable"
                 }
             }
         }
@@ -803,13 +799,13 @@ class GravityWatchViewModel(
     private fun settleWake(raw: GravityVehicleSnapshot): GravityVehicleSnapshot {
         val wasSettling = wakeSettle.isSettling
         val result = wakeSettle.apply(raw)
-        result.event?.let { AppLog.i(TAG) { "${raw.nickname} $it" } }
+        result.event?.let { AppLog.i(TAG) { it } }
         if (wakeSettle.isSettling && !wasSettling) {
             wakeSettleCapJob?.cancel()
             wakeSettleCapJob = viewModelScope.launch {
                 delay(WAKE_SETTLE_MAX_MS)
                 if (wakeSettle.isSettling) {
-                    AppLog.i(TAG) { "${raw.nickname} still settling after ${WAKE_SETTLE_MAX_MS / 1000}s; showing reports as received" }
+                    AppLog.i(TAG) { "Vehicle still settling after ${WAKE_SETTLE_MAX_MS / 1000}s; showing reports as received" }
                     wakeSettle.endSettling()
                     _uiState.update { it.copy(currentPollIntervalMs = resolvePollIntervalMs()) }
                 }
@@ -1001,7 +997,7 @@ class GravityWatchViewModel(
                 val session = repository.getActiveSession()
                 val preferredId = resolveSelectedVehicleId(signedInVehicles)
                 val rawPreferred = signedInVehicles.firstOrNull { v -> v.vehicleId == preferredId }
-                AppLog.i(TAG) { "Signed in; ${signedInVehicles.size} vehicle(s): ${rawPreferred?.describeState()}" }
+                AppLog.i(TAG) { "Signed in" }
                 val preferredVehicle = rawPreferred?.let { settleWake(it) }
                 val vehicles = signedInVehicles.replacing(preferredVehicle)
                 _uiState.update {
@@ -1079,7 +1075,7 @@ class GravityWatchViewModel(
      */
     fun selectVehicle(vehicleId: String) {
         val vehicle = _uiState.value.vehicles.firstOrNull { it.vehicleId == vehicleId }
-        AppLog.i(TAG) { "Selected vehicle ${vehicle?.describeState() ?: vehicleId}" }
+        AppLog.i(TAG) { "Vehicle selected" }
         if (vehicle == null) return
         repository.setSelectedVehicleId(vehicleId)
         if (vehicleId != _uiState.value.selectedVehicleId) {
@@ -1137,7 +1133,7 @@ class GravityWatchViewModel(
         refreshAfter: Boolean = true,
         block: suspend (GravityVehicleSnapshot) -> Unit
     ) {
-        AppLog.i(TAG) { "Command \"$actionLabel\" -> ${vehicle.describeState()}" }
+        AppLog.i(TAG) { "Command \"$actionLabel\" requested" }
         val generation = selectionGeneration
         invalidateReads()
         settlingCommandFailed = false
@@ -1221,7 +1217,6 @@ class GravityWatchViewModel(
             // can carry a value (a temperature, a charge limit).
             AppLog.w(TAG) { "Command not confirmed by car within ${STATE_CONFIRMATION_TIMEOUT_MS / 1000}s" }
             AppLog.i(TAG) { "not confirmed: \"$actionLabel\"" }
-            AppLog.i(TAG) { "last state: ${_uiState.value.activeVehicle?.describeState()}" }
             expectedLockState = null
             expectedFrunkOpen = null
             expectedRearTrunkOpen = null
@@ -1791,15 +1786,6 @@ class GravityWatchViewModel(
             wakeOnOpen = repository.isWakeOnOpenEnabled()
         )
     }
-
-    private fun GravityVehicleSnapshot.describeState(): String =
-        "$nickname [$model] power=${powerState.name}($powerStateCode) lock=${lockState.name} " +
-            "frunk=${frunkState.name} trunk=${rearTrunkState.name} charge=${chargeState.name} " +
-            "battery=${batteryPercent.toInt()}% reported=${formatReportTime(lastUpdatedMs)}"
-
-    /** Lucid's report time (server clock) as wall-clock time in the watch's time zone. */
-    private fun formatReportTime(epochMs: Long): String =
-        if (epochMs <= 0L) "?" else SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date(epochMs))
 
     class Factory(
         private val repository: LucidVehicleRepository,

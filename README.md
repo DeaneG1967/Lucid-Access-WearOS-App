@@ -155,7 +155,7 @@ A sleeping car does not take commands. With **Wake car on open** on, the app wak
 ## Security
 
 - The sign-in tokens are stored encrypted with a key kept in the watch's Android Keystore, and the app's data is excluded from backups and device transfer.
-- Release builds do not write vehicle data, account details or network payloads to the system log.
+- Release builds omit debug and info logs. Even in debug builds the transport logs method names, byte counts, status and timing without dumping request bodies, response bodies or server error text.
 - Your password is sent only to Lucid's sign-in service and is not stored.
 - Commands that open the car need a screen lock on the watch, unless you turn that off (see **Watch lock needed** above). The screen lock of the watch is what stops someone else from using the app.
 - All traffic uses HTTPS to Lucid's servers. The app has no server of its own and sends nothing anywhere else.

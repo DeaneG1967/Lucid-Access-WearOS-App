@@ -156,12 +156,8 @@ class OkHttpLucidGrpcTransport(
             requestBuilder.header(k, v)
         }
 
-        val redactPayloads = normalizedMethod in SENSITIVE_METHODS
-        AppLog.i(TAG) {
-            "→ $normalizedMethod host=${region.apiHost} auth=${!bearerToken.isNullOrBlank()} " +
-                "request=${describePayload(requestProtobuf, redactPayloads)}"
-        }
-        val startedAtMs = System.currentTimeMillis()
+        AppLog.i(TAG) { "→ $normalizedMethod request=${requestProtobuf.size}B" }
+        val startedAtNanos = System.nanoTime()
 
         // Asynchronous and cancellable: when the caller is cancelled (the app is left, a poll
         // times out) the request is aborted instead of holding a thread and the radio until the
@@ -171,7 +167,7 @@ class OkHttpLucidGrpcTransport(
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    val elapsedMs = System.currentTimeMillis() - startedAtMs
+                    val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAtNanos)
                     AppLog.w(TAG) {
                         "✕ $normalizedMethod network failure after ${elapsedMs}ms: ${e.javaClass.simpleName}"
                     }
@@ -180,11 +176,11 @@ class OkHttpLucidGrpcTransport(
 
                 override fun onResponse(call: Call, response: Response) {
                     val result = runCatching {
-                        response.use { readResponse(it, normalizedMethod, startedAtMs, redactPayloads) }
+                        response.use { readResponse(it, normalizedMethod, startedAtNanos) }
                     }
                     result.exceptionOrNull()?.let { err ->
                         if (err is IOException && err !is LucidApiException) {
-                            val elapsedMs = System.currentTimeMillis() - startedAtMs
+                            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAtNanos)
                             AppLog.w(TAG) {
                                 "✕ $normalizedMethod network failure after ${elapsedMs}ms: ${err.javaClass.simpleName}"
                             }
@@ -200,10 +196,9 @@ class OkHttpLucidGrpcTransport(
     private fun readResponse(
         response: Response,
         normalizedMethod: String,
-        startedAtMs: Long,
-        redactPayloads: Boolean
+        startedAtNanos: Long
     ): ByteArray {
-        val elapsedMs = System.currentTimeMillis() - startedAtMs
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAtNanos)
         if (!response.isSuccessful) {
             AppLog.w(TAG) { "← $normalizedMethod HTTP ${response.code} (${elapsedMs}ms)" }
             // An HTTP status is not a gRPC status (HTTP 401 is not gRPC 401): use the
@@ -241,7 +236,6 @@ class OkHttpLucidGrpcTransport(
                 URLDecoder.decode(rawMessage, "UTF-8")
             }.getOrDefault(rawMessage)
             AppLog.w(TAG) { "← $normalizedMethod grpc-status=$grpcStatus (${elapsedMs}ms)" }
-            AppLog.i(TAG) { "← $normalizedMethod grpc-message=\"$decodedMessage\"" }
             throw LucidApiException(
                 grpcStatus = grpcStatus,
                 message = "Lucid Cloud API Error ($grpcStatus): $decodedMessage"
@@ -271,15 +265,13 @@ class OkHttpLucidGrpcTransport(
             )
         }
         AppLog.i(TAG) {
-            "← $normalizedMethod OK (${elapsedMs}ms) response=${describePayload(decoded, redactPayloads)}"
+            "← $normalizedMethod OK (${elapsedMs}ms) response=${decoded.size}B"
         }
         return decoded
     }
 
     companion object {
         private const val TAG = "LucidGrpc"
-        private const val MAX_LOGGED_PAYLOAD_BYTES = 1024
-        private const val HEX_DIGITS = "0123456789abcdef"
 
         const val CONNECT_TIMEOUT_SECONDS = 10L
         const val READ_TIMEOUT_SECONDS = 15L
@@ -297,26 +289,6 @@ class OkHttpLucidGrpcTransport(
                 )
             }
             return source.readByteArray()
-        }
-
-        /** Methods whose payloads carry passwords or tokens and must never be logged. */
-        private val SENSITIVE_METHODS = setOf(
-            "/mobilegateway.protos.LoginSession/Login",
-            "/mobilegateway.protos.LoginSession/GetNewJWTToken",
-            "/mobilegateway.protos.LoginSession/Logout"
-        )
-
-        /** Hex dump for debug builds only (see [AppLog]); never called in a release build. */
-        private fun describePayload(bytes: ByteArray, redact: Boolean): String {
-            if (redact) return "${bytes.size}B <redacted>"
-            val count = minOf(bytes.size, MAX_LOGGED_PAYLOAD_BYTES)
-            val text = StringBuilder(count * 2 + 16).append(bytes.size).append("B ")
-            for (i in 0 until count) {
-                val b = bytes[i].toInt() and 0xFF
-                text.append(HEX_DIGITS[b ushr 4]).append(HEX_DIGITS[b and 0x0F])
-            }
-            if (bytes.size > MAX_LOGGED_PAYLOAD_BYTES) text.append('…')
-            return text.toString()
         }
 
         private val GRPC_MEDIA_TYPE = "application/grpc".toMediaType()
