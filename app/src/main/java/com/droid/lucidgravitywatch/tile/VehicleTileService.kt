@@ -26,8 +26,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.async
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.roundToInt
 
 /**
@@ -89,7 +91,9 @@ data class VehicleTileContent(
             summary: VehicleSummary?,
             signedIn: Boolean,
             useMiles: Boolean,
-            locale: Locale = Locale.getDefault()
+            locale: Locale = Locale.getDefault(),
+            nowMs: Long = System.currentTimeMillis(),
+            timeZone: TimeZone = TimeZone.getDefault()
         ): VehicleTileContent {
             if (!signedIn) {
                 return VehicleTileContent("Lucid Access", "--", "Not signed in", "Tap to open", null, false)
@@ -114,7 +118,7 @@ data class VehicleTileContent(
             }
             val reported = summary.reportedAtMs.takeIf { it > 0L }
             val timestamp = reported ?: summary.updatedAtMs
-            val time = DateFormat.getTimeInstance(DateFormat.SHORT, locale).format(Date(timestamp))
+            val time = formatReadingTime(timestamp, nowMs, locale, timeZone)
             val label = if (reported != null) "as of" else "Checked"
             return VehicleTileContent(
                 title = summary.nickname.ifBlank { "Lucid" },
@@ -126,6 +130,19 @@ data class VehicleTileContent(
             )
         }
     }
+}
+
+/**
+ * The time of a reading, with its date when it was not taken today: a sleeping car's last report
+ * can be days old, and "6:10 PM" alone would read as today's.
+ */
+internal fun formatReadingTime(timestampMs: Long, nowMs: Long, locale: Locale, timeZone: TimeZone): String {
+    val time = DateFormat.getTimeInstance(DateFormat.SHORT, locale).apply { this.timeZone = timeZone }
+        .format(Date(timestampMs))
+    val day = SimpleDateFormat("yyyyMMdd", Locale.ROOT).apply { this.timeZone = timeZone }
+    if (day.format(Date(timestampMs)) == day.format(Date(nowMs))) return time
+    val date = SimpleDateFormat("MMM d", locale).apply { this.timeZone = timeZone }.format(Date(timestampMs))
+    return "$date, $time"
 }
 
 /** Draws [VehicleTileContent] with the basic ProtoLayout elements. */

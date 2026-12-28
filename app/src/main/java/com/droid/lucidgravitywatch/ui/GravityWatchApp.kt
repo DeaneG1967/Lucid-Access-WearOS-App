@@ -67,8 +67,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -705,13 +707,22 @@ private fun SimplifiedWatchDashboard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            // Say why there is no car to show: the fetch failed, the account has none, or it is
+            // still being fetched.
+            val failure = uiState.errorMessage
+            val noCar = failure == null && uiState.hasFreshTelemetry && uiState.vehicles.isEmpty() &&
+                !uiState.isLoading
             Text(
-                text = "Contacting Cloud...",
-                color = LucidSilver,
+                text = failure ?: if (noCar) "No car on this Lucid account" else "Contacting Cloud...",
+                color = if (failure != null && !uiState.isRateLimited) CrimsonAlert else LucidSilver,
                 fontSize = 13.2.sp,
-                textAlign = TextAlign.Center
+                lineHeight = 17.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("empty_status_text")
             )
-            if (showEmptyActions) {
+            if (showEmptyActions || failure != null || noCar) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SmallChipButton(
@@ -840,11 +851,14 @@ private fun SimplifiedWatchDashboard(
                         fontSize = 11.sp,
                         lineHeight = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        // An error needs its cause, which is at the end: give it a second line.
+                        maxLines = if (uiState.errorMessage != null) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier
                             .offset(y = 2.dp)
                             .widthIn(max = 150.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
                             .then(
                                 if (offerWake) {
                                     Modifier.clickable(onClickLabel = "Wake car", onClick = onWakeVehicle)
@@ -893,6 +907,17 @@ private fun SimplifiedWatchDashboard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .offset(y = 2.dp)
+                            .then(
+                                if (uiState.hasMultipleVehicles) {
+                                    Modifier.clickable(
+                                        onClickLabel = "Choose vehicle",
+                                        role = Role.Button,
+                                        onClick = onOpenVehicleSelector
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .testTag("vehicle_nickname_text")
                     )
                 }
@@ -911,7 +936,7 @@ private fun SimplifiedWatchDashboard(
             // 1. Frunk Icon Button (matches lock/unlock icon color/line weight and yellow ring when open; original when closed)
             ControlIconButton(
                 drawableRes = frunkIconRes(vehicle.model, vehicle.frunkState.isOpen),
-                contentDesc = "Frunk Open Button",
+                contentDesc = if (vehicle.frunkState.isOpen) "Frunk open - Tap to close" else "Frunk closed - Tap to open",
                 isActive = vehicle.frunkState.isOpen,
                 isPrimaryCenter = false,
                 activeColor = Color(0xFFFFEA00),
@@ -945,7 +970,7 @@ private fun SimplifiedWatchDashboard(
             // 3. Trunk Icon Button (matches lock/unlock icon color/line weight and yellow ring when open; original when closed)
             ControlIconButton(
                 drawableRes = trunkIconRes(vehicle.model, vehicle.rearTrunkState.isOpen),
-                contentDesc = "Trunk Open Button",
+                contentDesc = if (vehicle.rearTrunkState.isOpen) "Trunk open - Tap to close" else "Trunk closed - Tap to open",
                 isActive = vehicle.rearTrunkState.isOpen,
                 isPrimaryCenter = false,
                 activeColor = Color(0xFFFFEA00),
@@ -1077,7 +1102,7 @@ private fun DrilldownNavButton(
                 .background(Color(0xFF181818))
                 .border(if (isActive) 2.dp else 1.dp, if (isActive) activeColor else StealthBorder, CircleShape)
                 .alpha(if (enabled) 1f else 0.35f)
-                .clickable(enabled = enabled, onClick = onClick)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = contentDesc }
                 .testTag(testTag),
             contentAlignment = Alignment.Center
@@ -1198,7 +1223,7 @@ private fun ClimateTempNavButton(
                 .background(Color(0xFF181818))
                 .border(if (isActive) 2.dp else 1.dp, if (isActive) activeColor else StealthBorder, CircleShape)
                 .alpha(if (enabled) 1f else 0.35f)
-                .clickable(enabled = enabled, onClick = onClick)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = "Climate" }
                 .testTag(testTag),
             contentAlignment = Alignment.Center
@@ -1223,7 +1248,7 @@ private fun SwapVehicleButton(onClick: () -> Unit) {
             .size(22.dp)
             .clip(CircleShape)
             .border(1.dp, StealthBorder, CircleShape)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Swap vehicle" }
             .testTag("swap_vehicle_button"),
         contentAlignment = Alignment.Center
@@ -1248,10 +1273,12 @@ private fun VehicleSelectorView(
     onCancel: () -> Unit
 ) {
     val hasCurrentChoice = uiState.vehicles.any { it.vehicleId == uiState.selectedVehicleId }
+    val scrollState = rememberScrollState()
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .rotaryScroll(scrollState)
+            .verticalScroll(scrollState)
             .padding(horizontal = 22.dp, vertical = 26.dp)
             .testTag("vehicle_selector"),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -1365,7 +1392,7 @@ internal fun ControlIconButton(
                     }
                 )
                 .alpha(if (enabled) 1f else 0.35f)
-                .clickable(enabled = enabled, onClick = onClick)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = contentDesc }
                 .testTag(testTag)
                 .background(ObsidianBlack),
@@ -1420,7 +1447,7 @@ internal fun SmallChipButton(
                 color = if (active) activeColor else StealthBorder,
                 shape = RoundedCornerShape(12.dp)
             )
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 9.dp, vertical = 4.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center

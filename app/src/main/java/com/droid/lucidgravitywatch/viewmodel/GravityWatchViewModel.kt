@@ -12,6 +12,7 @@ import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.model.ClimateSeat
 import com.droid.lucidgravitywatch.model.LockState
 import com.droid.lucidgravitywatch.model.LucidRegion
+import com.droid.lucidgravitywatch.model.PowerState
 import com.droid.lucidgravitywatch.model.SeatClimateKind
 import com.droid.lucidgravitywatch.model.SeatClimateMode
 import com.droid.lucidgravitywatch.model.SeatClimateSettings
@@ -138,7 +139,11 @@ data class GravityWatchUiState(
                 awaitingVehicleStateLabel != null -> "$awaitingVehicleStateLabel…"
                 isCommandPending -> "Sending command…"
                 !hasFreshTelemetry -> "Reading car status…"
-                !isVehicleReachable -> if (isWakingVehicle) "Waking car…" else "Car asleep"
+                !isVehicleReachable -> when {
+                    isWakingVehicle -> "Waking car…"
+                    vehicle.powerState == PowerState.SLEEP_UPDATE -> "Car updating"
+                    else -> "Car asleep"
+                }
                 else -> null
             }
         }
@@ -842,6 +847,11 @@ class GravityWatchViewModel(
 
     private fun wakeIfAsleep(vehicle: GravityVehicleSnapshot) {
         if (vehicle.powerState.isAwake || _uiState.value.hasLiveReports) return
+        if (vehicle.powerState == PowerState.SLEEP_UPDATE) {
+            // The car is installing software: leave it alone. The user can still tap to wake it.
+            if (_uiState.value.isWakingVehicle) _uiState.update { it.copy(isWakingVehicle = false) }
+            return
+        }
         if (!_uiState.value.isInteractive) {
             AppLog.d(TAG) { "Car is ${vehicle.powerState.displayName}; not waking while watch is not interactive" }
             return
@@ -1015,6 +1025,8 @@ class GravityWatchViewModel(
     }
 
     fun refreshVehicles() {
+        // One list fetch at a time: Lucid allows only a few a minute, and each tap asked again.
+        if (vehicleListJob?.isActive == true) return
         vehicleListJob = viewModelScope.launch {
             val showInteractiveDot = _uiState.value.isInteractive
             _uiState.update {

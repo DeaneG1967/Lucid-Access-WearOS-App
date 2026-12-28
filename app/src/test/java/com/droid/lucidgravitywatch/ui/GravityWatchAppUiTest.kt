@@ -1207,5 +1207,83 @@ class GravityWatchAppUiTest {
             )
         )
     }
-}
 
+
+    @Test
+    fun firstLoad_saysWhyThereIsNoCar_andOffersTheWayOutAtOnce() {
+        val uiState = mutableStateOf(GravityWatchUiState(isAuthenticated = true, isLoading = true))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = uiState.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        // Still fetching: no reason to show yet, and no buttons for the first seconds.
+        composeTestRule.onNodeWithText("Contacting Cloud...").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("empty_refresh_button").assertDoesNotExist()
+
+        // The fetch failed: say so and offer Refresh and Sign Out without the wait.
+        uiState.value = GravityWatchUiState(isAuthenticated = true, errorMessage = "No internet")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("No internet").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("empty_refresh_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("empty_logout_button").assertIsDisplayed()
+
+        // The fetch worked and the account has no car.
+        uiState.value = GravityWatchUiState(isAuthenticated = true, hasFreshTelemetry = true)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("No car on this Lucid account").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("empty_logout_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun nickname_opensTheCarList_onlyWhenThereIsMoreThanOneCar() {
+        val secondCar = sampleGravity.copy(vehicleId = "veh-air-pe", nickname = "PE GT", vin = "50EA1GBA5NA005210")
+        val oneCar = dashboardState(
+            WatchPage.HOME,
+            sampleGravity.copy(chargeState = ChargeState.NOT_CONNECTED, chargeRateKw = 0.0)
+        )
+        val uiState = mutableStateOf(oneCar)
+        var opened = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = uiState.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onOpenVehicleSelector = { opened++ }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_nickname_text").assertHasNoClickAction()
+
+        uiState.value = oneCar.copy(vehicles = oneCar.vehicles + secondCar)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("vehicle_nickname_text").performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun screenReader_hearsTheStateOfFrunkAndTrunk_andSignOutIsNotASwitch() {
+        val uiState = mutableStateOf(dashboardState(WatchPage.HOME))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = uiState.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithContentDescription("Frunk closed - Tap to open").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Trunk closed - Tap to open").assertIsDisplayed()
+
+        uiState.value = dashboardState(
+            WatchPage.HOME,
+            sampleGravity.copy(frunkState = DoorState.OPEN, rearTrunkState = DoorState.AJAR)
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("Frunk open - Tap to close").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Trunk open - Tap to close").assertIsDisplayed()
+
+        uiState.value = dashboardState(WatchPage.SETTINGS)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("Sign Out").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Wake car on open on").performScrollTo().assertIsDisplayed()
+    }
+}

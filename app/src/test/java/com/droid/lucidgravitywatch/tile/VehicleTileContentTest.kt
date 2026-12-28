@@ -107,4 +107,32 @@ class VehicleTileContentTest {
         assertEquals(high, VehicleTileRenderer.ringColor(100))
         assertEquals(3, setOf(low, mid, high).size)
     }
+
+
+    @Test
+    fun readingFromAnotherDay_showsItsDate() {
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        val friday = java.util.GregorianCalendar(utc).apply {
+            clear()
+            set(2026, java.util.Calendar.OCTOBER, 15, 19, 50, 0)
+        }.timeInMillis
+        val sameDay = friday + 3 * 3_600_000L
+        val threeDaysOn = friday + 3 * 86_400_000L
+        // Newer Java versions put a narrow no-break space before AM/PM.
+        fun String.plainSpaces() = replace('\u202f', ' ')
+
+        assertEquals("7:50 PM", formatReadingTime(friday, sameDay, Locale.US, utc).plainSpaces())
+        assertEquals("Oct 15, 7:50 PM", formatReadingTime(friday, threeDaysOn, Locale.US, utc).plainSpaces())
+
+        // A sleeping car's last report can be days old; the tile must not read as today's.
+        val old = VehicleTileContent.from(
+            summary.copy(reportedAtMs = friday, updatedAtMs = threeDaysOn),
+            signedIn = true,
+            useMiles = true,
+            locale = Locale.US,
+            nowMs = threeDaysOn,
+            timeZone = utc
+        )
+        assertEquals("Locked · as of Oct 15, 7:50 PM", old.footnote.plainSpaces())
+    }
 }

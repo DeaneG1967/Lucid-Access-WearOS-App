@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -61,6 +62,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -178,7 +182,7 @@ internal fun ClimatePage(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
             ) {
-                PageStatusLine(uiState)
+                PageStatusLine(uiState, atScreenTop = true)
 
                 // Hero inside temperature, outside below it; tapping either switches °F/°C.
                 Column(
@@ -411,7 +415,7 @@ internal fun ChargingPage(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
             ) {
-                PageStatusLine(uiState)
+                PageStatusLine(uiState, atScreenTop = true)
                 Text(
                     text = "$batteryPercent%",
                     color = Color.White,
@@ -888,18 +892,30 @@ internal fun PageTitle(title: String) {
     )
 }
 
-/** Why controls are frozen, or the last error; nothing when the car is ready. */
+/**
+ * Why controls are frozen, or the last error; nothing when the car is ready.
+ *
+ * [atScreenTop] is for pages that put this line right at the top edge, where a round screen is
+ * narrow: the line is kept narrower and a little lower so its ends are not cut off.
+ */
 @Composable
-internal fun PageStatusLine(uiState: GravityWatchUiState) {
+internal fun PageStatusLine(uiState: GravityWatchUiState, atScreenTop: Boolean = false) {
     val text = uiState.errorMessage ?: uiState.controlsLockedReason ?: return
     Text(
         text = text,
         color = if (uiState.errorMessage != null && !uiState.isRateLimited) CrimsonAlert else StatusYellow,
         fontSize = 10.sp,
+        lineHeight = 12.sp,
         fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
+        // An error needs its cause, which is at the end: give it a second line.
+        maxLines = if (uiState.errorMessage != null) 2 else 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.testTag("page_status_text")
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .padding(top = if (atScreenTop) 6.dp else 0.dp)
+            .widthIn(max = if (atScreenTop) 116.dp else 150.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .testTag("page_status_text")
     )
 }
 
@@ -1139,7 +1155,9 @@ internal fun ToggleRow(
     modifier: Modifier = Modifier,
     detail: String? = null,
     onColor: Color = AuroraGreen,
-    horizontalPadding: Dp = 14.dp
+    horizontalPadding: Dp = 14.dp,
+    /** False for a row that is a plain button (Sign Out): it is not announced as on or off. */
+    showsState: Boolean = true
 ) = key(enabled, isOn) {
     Column(
         modifier = modifier
@@ -1151,9 +1169,9 @@ internal fun ToggleRow(
                 (if (isOn) onColor else StealthBorder).dimmedUnless(enabled),
                 RoundedCornerShape(20.dp)
             )
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled, role = if (showsState) Role.Switch else Role.Button, onClick = onClick)
             .padding(horizontal = horizontalPadding, vertical = 9.dp)
-            .semantics { contentDescription = "$label ${if (isOn) "on" else "off"}" }
+            .semantics { contentDescription = if (showsState) "$label ${if (isOn) "on" else "off"}" else label }
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

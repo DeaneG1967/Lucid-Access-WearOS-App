@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -131,6 +132,7 @@ internal fun SettingsPage(
             ToggleRow(
                 label = "Sign Out",
                 isOn = false,
+                showsState = false,
                 enabled = true,
                 onClick = { confirmSignOut = true },
                 testTag = "settings_sign_out",
@@ -205,6 +207,21 @@ internal fun InfoRow(label: String, value: String, testTag: String) {
     }
 }
 
+/** Lets the crown or bezel scroll [scrollState]. Takes the focus that rotary input goes to. */
+@Composable
+internal fun Modifier.rotaryScroll(scrollState: ScrollState): Modifier {
+    val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    return this
+        .onRotaryScrollEvent { event ->
+            scope.launch { scrollState.scrollBy(event.verticalScrollPixels) }
+            true
+        }
+        .focusRequester(focusRequester)
+        .focusable()
+}
+
 /**
  * A page that scrolls by touch or with the crown/bezel, with the page title and status line at
  * the top. Padded so its first and last rows clear the corners of a round screen.
@@ -217,19 +234,11 @@ internal fun ScrollablePage(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scrollState = rememberScrollState()
-    val scope = rememberCoroutineScope()
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .onRotaryScrollEvent { event ->
-                scope.launch { scrollState.scrollBy(event.verticalScrollPixels) }
-                true
-            }
-            .focusRequester(focusRequester)
-            .focusable()
+            .rotaryScroll(scrollState)
             .verticalScroll(scrollState)
             .padding(horizontal = 18.dp, vertical = 26.dp)
             .testTag(testTag),

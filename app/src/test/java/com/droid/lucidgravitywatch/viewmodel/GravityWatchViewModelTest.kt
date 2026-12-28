@@ -2181,4 +2181,55 @@ class GravityWatchViewModelTest {
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value.useMiles)
     }
+
+
+    @Test
+    fun carInstallingSoftware_isNotWokenByItself_butCanBeWokenByHand() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            wakeHasNoEffect = true
+            snapshot = snapshot.copy(powerState = PowerState.SLEEP_UPDATE)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(120_000L)
+            runCurrent()
+
+            assertEquals(0, repo.wakeCount)
+            assertEquals("Car updating", viewModel.uiState.value.controlsLockedReason)
+            assertFalse(viewModel.uiState.value.isWakingVehicle)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun refreshTappedAgainWhileTheListIsBeingFetched_doesNotAskAgain() = runTest {
+        val repo = FakeLucidVehicleRepository()
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        val before = repo.fetchVehiclesCount
+        val gate = CompletableDeferred<Unit>()
+        repo.fetchGate = gate
+
+        repeat(4) { viewModel.refreshVehicles() }
+        runCurrent()
+        assertEquals(before + 1, repo.fetchVehiclesCount)
+
+        repo.fetchGate = null
+        gate.complete(Unit)
+        runCurrent()
+        // Once it has finished, Refresh works again.
+        viewModel.refreshVehicles()
+        runCurrent()
+        assertEquals(before + 2, repo.fetchVehiclesCount)
+    }
 }
