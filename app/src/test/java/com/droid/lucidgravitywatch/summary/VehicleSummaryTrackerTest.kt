@@ -29,6 +29,8 @@ class VehicleSummaryTrackerTest {
         var cancelled = false
         var failure: Throwable? = null
         var lockCode = 2 // locked
+        var reportMs = 1792113000000L
+        var answersWithNoCars = false
 
         override suspend fun unaryCall(
             region: LucidRegion,
@@ -45,13 +47,15 @@ class VehicleSummaryTrackerTest {
                 throw err
             }
             failure?.let { throw it }
+            if (answersWithNoCars) return ByteArray(0)
             return LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
                 vehicleId = "veh-1",
                 vin = "50EA1GBA7RA000001",
                 nickname = "Gravity Dream",
                 modelCode = 2,
                 powerCode = 2,
-                lockCode = lockCode
+                lockCode = lockCode,
+                lastUpdatedMs = reportMs
             )
         }
     }
@@ -76,10 +80,12 @@ class VehicleSummaryTrackerTest {
     private val tracker = VehicleSummaryTracker(store, nowMs = { now }, requestSurfaceUpdate = { updateRequests++ })
     private val transport = FakeTransport()
     private val sessionStore = InMemorySessionStore()
+    private var elapsed = 0L
     private val repository = LucidCloudVehicleRepository(
         transport = transport,
         sessionStore = sessionStore,
-        vehicleStateObserver = tracker
+        vehicleStateObserver = tracker,
+        elapsedRealtimeMs = { elapsed }
     )
 
     private fun signIn() {
@@ -287,5 +293,52 @@ class VehicleSummaryTrackerTest {
         assertTrue(summary.differsVisiblyFrom(summary.copy(lockState = LockState.LOCKED)))
         assertTrue(summary.differsVisiblyFrom(summary.copy(isCharging = false)))
         assertTrue(summary.differsVisiblyFrom(null))
+    }
+
+
+    @Test
+    fun reportTimeThatGoesBack_isRefusedBriefly_thenTaken_soNothingFreezes() = runTest {
+        signIn()
+        transport.reportMs = 2_000_000L
+        repository.fetchVehicles()
+        assertEquals(2_000_000L, tracker.current()?.reportedAtMs)
+
+        // An older report right after a newer one: a late answer from a lagging server. Dropped.
+        transport.reportMs = 1_000_000L
+        transport.lockCode = 1 // unlocked
+        try {
+            repository.fetchVehicles()
+            org.junit.Assert.fail("expected the older report to be dropped")
+        } catch (_: com.droid.lucidgravitywatch.repository.SupersededRead) {
+        }
+        assertEquals(LockState.LOCKED, tracker.current()?.lockState)
+
+        // Half a minute later the car still reports the older time: its clock was set back.
+        // The app and the tile take it, instead of showing the old state for good.
+        elapsed += LucidCloudVehicleRepository.OLDER_REPORT_GRACE_MS
+        assertEquals(1_000_000L, repository.fetchVehicles().single().lastUpdatedMs)
+        assertEquals(1_000_000L, tracker.current()?.reportedAtMs)
+        assertEquals(LockState.UNLOCKED, tracker.current()?.lockState)
+
+        // From there on reports are taken at once again.
+        transport.reportMs = 1_000_500L
+        transport.lockCode = 2
+        repository.fetchVehicles()
+        assertEquals(1_000_500L, tracker.current()?.reportedAtMs)
+        assertEquals(LockState.LOCKED, tracker.current()?.lockState)
+    }
+
+    @Test
+    fun listWithNoCars_doesNotForgetTheChosenCarOrItsReading() = runTest {
+        signIn()
+        repository.fetchVehicles()
+        assertEquals("veh-1", sessionStore.getSelectedVehicleId())
+
+        transport.answersWithNoCars = true
+        assertTrue(repository.fetchVehicles().isEmpty())
+
+        assertEquals("veh-1", sessionStore.getSelectedVehicleId())
+        assertNotNull(tracker.current())
+        assertNotNull(store.load())
     }
 }

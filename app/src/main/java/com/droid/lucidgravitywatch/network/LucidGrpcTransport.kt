@@ -235,6 +235,17 @@ class OkHttpLucidGrpcTransport(
             )
         }
 
+        if (bodyBytes.isEmpty()) {
+            // A successful answer always carries one message, even an empty one (five bytes).
+            // Nothing at all, with no error status, is not an answer: taking it for one would
+            // report commands as accepted and read the account as having no cars.
+            AppLog.w(TAG) { "← $normalizedMethod empty response (${elapsedMs}ms)" }
+            throw LucidApiException(
+                grpcStatus = GrpcStatus.INTERNAL,
+                message = "Lucid Cloud sent an empty response"
+            )
+        }
+
         val decoded = try {
             LucidProtobufCodec.decodeGrpcFrame(bodyBytes)
         } catch (err: Exception) {

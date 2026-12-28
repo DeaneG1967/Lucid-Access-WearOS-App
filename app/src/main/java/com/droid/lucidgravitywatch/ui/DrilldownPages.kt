@@ -1275,7 +1275,7 @@ private fun ValueEditor(
     ) {
         // Behind the buttons, so taps on them still reach them.
         ValueArc(
-            fraction = ((value - arcMinValue) / (maxValue - arcMinValue)).toFloat(),
+            fraction = arcFraction(value, arcMinValue, maxValue),
             onFraction = { fraction ->
                 val steps = ((fraction * (maxValue - arcMinValue)) / fineStep).roundToInt()
                 setValue(arcMinValue + steps * fineStep)
@@ -1346,6 +1346,13 @@ private const val ARC_SWEEP_DEGREES = 270f
 
 /** Distance from the screen edge to the middle of the arc's track. */
 internal val VALUE_ARC_INSET = 9.dp
+
+/**
+ * How much of the arc [value] fills. A range with one value only (a charger that offers exactly
+ * the lowest rate) is a full arc, not a division by zero.
+ */
+internal fun arcFraction(value: Double, arcMinValue: Double, maxValue: Double): Float =
+    if (maxValue > arcMinValue) ((value - arcMinValue) / (maxValue - arcMinValue)).toFloat().coerceIn(0f, 1f) else 1f
 
 /**
  * A slider around the edge of the round screen: [fraction] of the arc is filled, with a knob at

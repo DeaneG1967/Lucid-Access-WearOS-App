@@ -318,6 +318,9 @@ class GravityWatchViewModel(
      */
     private var fastPollUntil: ((GravityVehicleSnapshot) -> Boolean)? = null
     private var fastPollUntilJob: Job? = null
+
+    /** The command [fastPollUntil] is waiting on; when that command fails there is nothing to wait for. */
+    private var fastPollUntilAction: String? = null
     /** Smooths a waking Gravity's placeholder reports; polling stays fast while it settles. */
     private val wakeSettle = WakeSettleTracker()
     private var wakeSettleCapJob: Job? = null
@@ -509,8 +512,9 @@ class GravityWatchViewModel(
      * Polls every second until a poll satisfies [done], for at most [maxMs]; independent of
      * pending commands, so the controls can be free meanwhile.
      */
-    private fun pollFastUntil(maxMs: Long, done: (GravityVehicleSnapshot) -> Boolean) {
+    private fun pollFastUntil(maxMs: Long, forAction: String, done: (GravityVehicleSnapshot) -> Boolean) {
         fastPollUntil = done
+        fastPollUntilAction = forAction
         fastPollUntilJob?.cancel()
         fastPollUntilJob = viewModelScope.launch {
             delay(maxMs)
@@ -523,6 +527,7 @@ class GravityWatchViewModel(
         if (fastPollUntil == null) return
         AppLog.d(TAG) { "Fast polling ended: $reason" }
         fastPollUntil = null
+        fastPollUntilAction = null
         fastPollUntilJob?.cancel()
         fastPollUntilJob = null
         _uiState.update { it.copy(currentPollIntervalMs = resolvePollIntervalMs()) }
@@ -581,8 +586,10 @@ class GravityWatchViewModel(
         if (!isPollingPowerStateActive() || !_uiState.value.isAuthenticated) return
         // At startup no car is known until the vehicle list arrives; polling now would fetch the
         // list a second time (GetUserVehicles allows ~5 calls per minute), so wait for it instead.
+        // Later, with a car chosen, a poll that starts after the list request and finishes before
+        // it would make the list (and the other cars in it) be dropped as out of date.
         val pendingList = vehicleListJob
-        if (_uiState.value.activeVehicle == null && pendingList?.isActive == true) {
+        if (pendingList?.isActive == true) {
             pendingList.join()
             return
         }
@@ -1165,6 +1172,7 @@ class GravityWatchViewModel(
                 if (awaitsStateChange) {
                     clearExpectedChanges()
                 }
+                if (fastPollUntilAction == actionLabel) stopFastPollUntil("command failed")
                 _uiState.update { it.copy(isCommandPending = false, statusBanner = null) }
                 showCommandError("$actionLabel failed: ${userFacingError(err)}")
                 releaseControlsIfSettled()
@@ -1201,6 +1209,7 @@ class GravityWatchViewModel(
             expectedRearTrunkOpen = null
             expectedCondition = null
             confirmationTimeoutJob = null
+            if (fastPollUntilAction == actionLabel) stopFastPollUntil("not confirmed")
             showCommandError("$actionLabel not confirmed by car")
             releaseControlsIfSettled()
         }
@@ -1661,7 +1670,7 @@ class GravityWatchViewModel(
         ) { vehicle ->
             repository.setChargingActive(vehicle, true)
         }
-        pollFastUntil(CHARGE_START_FAST_POLL_MAX_MS) {
+        pollFastUntil(CHARGE_START_FAST_POLL_MAX_MS, forAction = "Starting Charge") {
             it.chargeState.isActivelyCharging || !it.chargeState.isCablePluggedIn ||
                 it.chargeState == ChargeState.CHARGING_END_ERROR
         }

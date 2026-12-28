@@ -9,6 +9,7 @@ import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
 import com.droid.lucidgravitywatch.network.OkHttpLucidGrpcTransport
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.storage.InMemorySessionStore
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -288,5 +289,74 @@ class LucidCloudVehicleRepositorySessionTest {
         } finally {
             server.shutdown()
         }
+    }
+
+
+    @Test
+    fun refreshWhoseCallerGaveUp_isStillSaved_andNotAskedForTwice() = runTest {
+        val store = InMemorySessionStore().apply { saveSession(session(expiresInSec = -10)) }
+        val asked = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val refreshes = java.util.concurrent.atomic.AtomicInteger()
+        val transport = object : LucidGrpcTransport {
+            override suspend fun unaryCall(
+                region: LucidRegion,
+                serviceMethod: String,
+                requestProtobuf: ByteArray,
+                bearerToken: String?,
+                extraHeaders: Map<String, String>
+            ): ByteArray {
+                if (serviceMethod != LucidCloudVehicleRepository.METHOD_GET_NEW_JWT_TOKEN) return ByteArray(0)
+                refreshes.incrementAndGet()
+                asked.complete(Unit)
+                answer.await()
+                return newTokenResponse("id-token-2")
+            }
+        }
+        val repo = LucidCloudVehicleRepository(transport, store)
+
+        // The tile asks with an expired token and runs out of time just before Lucid answers.
+        val tile = backgroundScope.launch { runCatching { repo.fetchVehicles() } }
+        asked.await()
+        tile.cancel()
+        tile.join()
+        answer.complete(Unit)
+
+        // The answer is saved all the same, and the next caller does not ask for tokens again
+        // with a refresh token Lucid may have retired.
+        repo.fetchVehicles()
+        assertEquals("id-token-2", store.loadSession()?.idToken)
+        assertEquals(1, refreshes.get())
+    }
+
+    @Test
+    fun signInThatCannotReadTheCars_leavesNoSessionBehind() = runTest {
+        val store = InMemorySessionStore()
+        val sessionInfo = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "id-token-1")
+            writeIntField(2, nowSec() + 3600)
+        }.toByteArray()
+        val loginWithoutCars = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "user-01")
+            writeBytesField(2, sessionInfo)
+        }.toByteArray()
+        val transport = ScriptedTransport().apply {
+            handler = { call ->
+                when (call.method) {
+                    LucidCloudVehicleRepository.METHOD_LOGIN -> loginWithoutCars
+                    else -> throw LucidApiException(14, "unavailable")
+                }
+            }
+        }
+        val repo = LucidCloudVehicleRepository(transport, store)
+
+        try {
+            repo.login("driver@lucidmotors.com", "password", LucidRegion.US)
+            fail("expected the sign-in to fail")
+        } catch (err: LucidApiException) {
+            assertEquals(14, err.grpcStatus)
+        }
+        // The screen says the sign-in failed, so the watch must not be signed in at next start.
+        assertNull(store.loadSession())
     }
 }

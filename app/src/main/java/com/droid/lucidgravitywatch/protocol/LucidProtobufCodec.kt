@@ -961,7 +961,8 @@ object LucidProtobufCodec {
         nickname: String,
         modelCode: Int = 2,
         powerCode: Int = 9,
-        lockCode: Int = 2
+        lockCode: Int = 2,
+        lastUpdatedMs: Long = 1792113000000L
     ): ByteArray {
         val vehicleBytes = buildVehicleProtoBytes(
             vehicleId = vehicleId,
@@ -969,7 +970,8 @@ object LucidProtobufCodec {
             nickname = nickname,
             modelCode = modelCode,
             powerCode = powerCode,
-            lockCode = lockCode
+            lockCode = lockCode,
+            lastUpdatedMs = lastUpdatedMs
         )
         return ProtoWriter().apply {
             writeBytesField(1, vehicleBytes)

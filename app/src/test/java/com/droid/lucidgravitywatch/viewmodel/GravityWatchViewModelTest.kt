@@ -86,6 +86,7 @@ class GravityWatchViewModelTest {
         var frunkCommandCount: Int = 0
         var climateCommandCount: Int = 0
         var chargingCommandCount: Int = 0
+        var nextChargingError: Throwable? = null
         val steeringLevelsSent = mutableListOf<SteeringWheelHeaterLevel>()
         val rearHeatSent = mutableListOf<SeatClimateMode?>()
         val passengerVentSent = mutableListOf<SeatClimateMode?>()
@@ -377,6 +378,10 @@ class GravityWatchViewModelTest {
             active: Boolean
         ): GravityVehicleSnapshot {
             chargingCommandCount++
+            nextChargingError?.let {
+                nextChargingError = null
+                throw it
+            }
             if (deferCloudStateUpdateOnCommand) return vehicle
             snapshot = snapshot.copy(
                 chargeState = if (active) ChargeState.CHARGING else ChargeState.CHARGING_STOPPED
@@ -2231,5 +2236,98 @@ class GravityWatchViewModelTest {
         viewModel.refreshVehicles()
         runCurrent()
         assertEquals(before + 2, repo.fetchVehiclesCount)
+    }
+
+
+    @Test
+    fun startChargingThatFails_doesNotKeepPollingEverySecond() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1, chargeState = ChargeState.CABLE_CONNECTED)
+            nextChargingError = IllegalStateException("rejected")
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            viewModel.setCharging(true)
+            runCurrent()
+            assertEquals(1, repo.chargingCommandCount)
+
+            // Past the usual ten seconds of fast polling after a command; the two minutes kept
+            // for a charge that is starting are not due, because nothing is starting.
+            advanceTimeBy(GravityWatchViewModel.COMMAND_ERROR_HOLD_MS + 5_000L)
+            runCurrent()
+            assertEquals(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS, viewModel.uiState.value.currentPollIntervalMs)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun carListAskedForWhileACarIsShown_isNotDroppedBecauseOfAPoll() = runTest {
+        val repo = awakeUnlockableRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(1, viewModel.uiState.value.vehicles.size)
+
+            // The list request is slow; a second car has been added to the account.
+            val gate = CompletableDeferred<Unit>()
+            repo.fetchGate = gate
+            viewModel.openVehicleSelector()
+            runCurrent()
+            repo.fetchGate = null
+            repo.extraVehicles = listOf(repo.snapshot.copy(vehicleId = "veh-air-02", nickname = "Second car"))
+
+            // Polls would be due meanwhile. One finishing first used to make the list be dropped.
+            advanceTimeBy(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS * 2)
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(2, viewModel.uiState.value.vehicles.size)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun pollStartedBeforeACommand_cannotUndoWhatTheCommandChanged() = runTest {
+        // Battery preconditioning does not restart the polling loop, so the parked poll really
+        // does come back after the command and has to be recognised as out of date.
+        val repo = awakeUnlockableRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            val gate = CompletableDeferred<Unit>()
+            repo.fetchGate = gate
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            val polls = repo.fetchStateCount
+            assertTrue(polls > 0)
+            val before = repo.snapshot
+            repo.fetchGate = null
+
+            viewModel.toggleBatteryPreconditioning()
+            runCurrent()
+            val after = viewModel.uiState.value.activeVehicle?.batteryPreconStatus
+            assertTrue(after != before.batteryPreconStatus)
+
+            // The parked poll now answers with the state from before the command.
+            repo.snapshot = before
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(after, viewModel.uiState.value.activeVehicle?.batteryPreconStatus)
+            assertTrue(viewModel.uiState.value.hasFreshTelemetry)
+        } finally {
+            viewModel.suspendPolling()
+        }
     }
 }

@@ -23,8 +23,14 @@ import com.droid.lucidgravitywatch.network.LucidGrpcTransport
 import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.storage.SessionStore
+import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -137,7 +143,9 @@ class LucidCloudVehicleRepository(
     private val autoWakeSleepingVehicle: Boolean = true,
     /** Feeds the tile and the complication (see VehicleSummaryTracker). */
     private val vehicleStateObserver: VehicleStateObserver? = null,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** Time that keeps counting while the watch sleeps. */
+    private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() }
 ) : LucidVehicleRepository {
 
     override suspend fun restoreSession(): LucidSession? =
@@ -148,11 +156,24 @@ class LucidCloudVehicleRepository(
     /** Serializes token refreshes so concurrent calls share one GetNewJWTToken. */
     private val sessionRefreshMutex = Mutex()
 
+    /**
+     * Token refreshes run here, not in the caller: a caller can give up (the tile has six seconds,
+     * a poll ten) just as Lucid answers, and new tokens that are not saved may leave the watch
+     * with a refresh token Lucid no longer accepts.
+     */
+    private val refreshScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+
+    /** The refresh under way and the refresh token it is using; guarded by [sessionRefreshMutex]. */
+    private var refreshInFlight: Pair<String, Deferred<LucidSession>>? = null
+
     // The activity and Wear services can complete reads in a different order than they started.
     private val publicationLock = Any()
     private var nextRead = 0L
     private var publishedRead = 0L
     private var lastReport = 0L
+
+    /** When a read last carried a report at least as new as [lastReport]. */
+    private var lastReportConfirmedAt = 0L
 
     override fun invalidateReads() {
         synchronized(publicationLock) { publishedRead = ++nextRead }
@@ -172,9 +193,18 @@ class LucidCloudVehicleRepository(
             val selected = vehicles.firstOrNull { it.vehicleId == saved }
                 ?: if (list) vehicles.singleOrNull() else null
             if (selected != null && selected.vehicleId == saved &&
-                selected.lastUpdatedMs in 1L until lastReport) throw SupersededRead()
+                selected.lastUpdatedMs in 1L until lastReport
+            ) {
+                // Normally a late answer from a server that lags behind, and dropped. A car or
+                // server clock that was set back looks the same and would be dropped for ever,
+                // so an older time is taken as the truth once nothing newer has come for a while.
+                if (elapsedRealtimeMs() - lastReportConfirmedAt < OLDER_REPORT_GRACE_MS) throw SupersededRead()
+                lastReport = 0L
+            }
             publishedRead = ticket
-            if (list && selected == null) {
+            // An empty list is not proof that the car is gone: keep the choice until a list that
+            // has cars in it leaves this one out.
+            if (list && selected == null && vehicles.isNotEmpty()) {
                 sessionStore.setSelectedVehicleId(null)
                 lastReport = 0L
                 vehicleStateObserver?.onSelectionCleared()
@@ -184,6 +214,7 @@ class LucidCloudVehicleRepository(
                     lastReport = 0L
                 }
                 lastReport = maxOf(lastReport, selected.lastUpdatedMs)
+                lastReportConfirmedAt = elapsedRealtimeMs()
                 vehicleStateObserver?.onVehicleState(selected)
             }
         }
@@ -280,8 +311,15 @@ class LucidCloudVehicleRepository(
         }
         withContext(ioDispatcher) { sessionStore.saveSession(decoded.session) }
 
-        val vehicles = decoded.vehicles.ifEmpty {
-            fetchVehiclesInternal(decoded.session)
+        val vehicles = try {
+            decoded.vehicles.ifEmpty { fetchVehiclesInternal(decoded.session) }
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: Exception) {
+            // The sign-in screen reports this as a failed sign-in: do not leave a working
+            // session behind it, which would sign the watch in at the next start.
+            logout()
+            throw err
         }
         autoSelectOnlyVehicle(vehicles)
         return vehicles
@@ -322,8 +360,19 @@ class LucidCloudVehicleRepository(
         }
     }
 
-    /** GetNewJWTToken for [current]; call with [sessionRefreshMutex] held. */
+    /**
+     * New tokens for [current]; call with [sessionRefreshMutex] held. Joins the refresh already
+     * under way for the same refresh token, so one that a cancelled caller started is not repeated.
+     */
     private suspend fun refreshLocked(current: LucidSession): LucidSession {
+        val running = refreshInFlight?.takeIf { it.first == current.refreshToken && it.second.isActive }
+        val work = running?.second ?: refreshScope.async { requestNewTokens(current) }
+            .also { refreshInFlight = current.refreshToken to it }
+        return work.await()
+    }
+
+    /** GetNewJWTToken for [current], saved unless the user signed out meanwhile. */
+    private suspend fun requestNewTokens(current: LucidSession): LucidSession {
         val resp = try {
             transport.unaryCall(
                 region = current.region,
@@ -840,6 +889,12 @@ class LucidCloudVehicleRepository(
     }
 
     companion object {
+        /**
+         * How long a report time older than the newest one seen is refused. Long enough to cover
+         * a server that lags behind, short enough that a clock set back does not freeze the app.
+         */
+        const val OLDER_REPORT_GRACE_MS = 30_000L
+
         const val DEMO_REVIEWER_EMAIL = "demo@lucidcars.app"
         const val DEMO_REVIEWER_PASSWORD = "GooglePlayReview2026"
         const val DEMO_REVIEWER_TOKEN = "demo-play-reviewer-token"

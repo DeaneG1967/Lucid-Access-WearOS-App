@@ -34,7 +34,14 @@ class SharedPreferencesSessionStoreTest {
             return PREFIX + Base64.getEncoder().encodeToString(plain.reversed().toByteArray(Charsets.UTF_8))
         }
 
+        /** How many of the next decrypt calls fail the way a busy Keystore does. */
+        var passingFaults = 0
+
         override fun decrypt(encoded: String): String? {
+            if (passingFaults > 0) {
+                passingFaults--
+                throw SecretUnavailableException(IllegalStateException("Keystore busy"))
+            }
             if (!available || !encoded.startsWith(PREFIX)) return null
             return runCatching {
                 String(Base64.getDecoder().decode(encoded.removePrefix(PREFIX)), Charsets.UTF_8).reversed()
@@ -241,5 +248,19 @@ class SharedPreferencesSessionStoreTest {
             assertNull(sessionFromJson("{"))
             assertNull(sessionFromJson("{\"uid\":\"u\"}"))
         }
+    }
+
+
+    @Test
+    fun passingKeystoreFault_doesNotSignTheUserOut() {
+        sessionStore.saveSession(session)
+        val restarted = SharedPreferencesSessionStore(context, cipher)
+        cipher.passingFaults = 1
+
+        // Not readable at this moment...
+        assertNull(restarted.loadSession())
+        assertTrue(prefs.contains(SharedPreferencesSessionStore.KEY_SESSION_BLOB))
+        // ...and back at the next try, where it used to be deleted.
+        assertEquals(session, restarted.loadSession())
     }
 }

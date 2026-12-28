@@ -48,8 +48,9 @@ class VehicleSummaryTracker(
         val changed: Boolean
         synchronized(lock) {
             val previous = current()
-            if (previous?.vehicleId == summary.vehicleId &&
-                summary.reportedAtMs in 1L until previous.reportedAtMs) return
+            // The repository decides which report is the newest. A second check here against the
+            // stored one could only disagree with it, after a restart or when a car's clock was
+            // set back, and the tile would then keep its old numbers for good.
             changed = summary.differsVisiblyFrom(previous)
             val due = previous == null || summary.updatedAtMs - previous.updatedAtMs >= RESAVE_INTERVAL_MS
             if (!changed && !due) return

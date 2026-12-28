@@ -223,4 +223,16 @@ class OkHttpLucidGrpcTransportTest {
         assertEquals(15_000, client.readTimeoutMillis)
         assertEquals(25_000, client.callTimeoutMillis)
     }
+
+
+    @Test
+    fun answerWithNoMessageAndNoStatus_isAnError_notAnEmptySuccess() = runTest {
+        // Taken as a success, this would report a command as accepted, or an account as empty.
+        val err = callExpectingFailure(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("content-type", "application/grpc")
+        )
+        assertEquals(GrpcStatus.INTERNAL, err.grpcStatus)
+    }
 }

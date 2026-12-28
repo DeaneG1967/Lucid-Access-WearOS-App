@@ -3,7 +3,9 @@ package com.droid.lucidgravitywatch.storage
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -14,9 +16,18 @@ interface SecretCipher {
     /** Returns the encrypted form of [plain], or null when encryption is not available. */
     fun encrypt(plain: String): String?
 
-    /** Returns the text [encoded] was made from, or null when it can't be decrypted. */
+    /**
+     * Returns the text [encoded] was made from, or null when it can never be decrypted (not this
+     * format, the key is gone, or it is not what the key encrypted).
+     *
+     * @throws SecretUnavailableException when decrypting could not be tried now; [encoded] may
+     * still be good.
+     */
     fun decrypt(encoded: String): String?
 }
+
+/** Decrypting failed for a reason that may pass, such as the Keystore not answering. */
+class SecretUnavailableException(cause: Throwable) : Exception("Secret storage is not available", cause)
 
 /**
  * AES-256-GCM with a key that lives in the Android Keystore: the key never leaves the watch's
@@ -39,16 +50,31 @@ class KeystoreSecretCipher(private val keyAlias: String = DEFAULT_KEY_ALIAS) : S
     }.getOrNull()
 
     @Synchronized
-    override fun decrypt(encoded: String): String? = runCatching {
+    override fun decrypt(encoded: String): String? {
         if (!encoded.startsWith(FORMAT_PREFIX)) return null
-        val packed = Base64.decode(encoded.substring(FORMAT_PREFIX.length), Base64.NO_WRAP)
+        val packed = try {
+            Base64.decode(encoded.substring(FORMAT_PREFIX.length), Base64.NO_WRAP)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        if (packed.isEmpty()) return null
         val ivSize = packed[0].toInt()
         if (ivSize <= 0 || packed.size <= 1 + ivSize) return null
-        val key = existingKey() ?: return null
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, packed, 1, ivSize))
-        String(cipher.doFinal(packed, 1 + ivSize, packed.size - 1 - ivSize), Charsets.UTF_8)
-    }.getOrNull()
+        return try {
+            val key = existingKey() ?: return null
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, packed, 1, ivSize))
+            String(cipher.doFinal(packed, 1 + ivSize, packed.size - 1 - ivSize), Charsets.UTF_8)
+        } catch (_: BadPaddingException) {
+            null // Includes a failed GCM tag check: not what this key encrypted.
+        } catch (_: InvalidKeyException) {
+            null // The key can no longer be used.
+        } catch (err: Exception) {
+            // The Keystore did not answer or failed for another reason. The stored value may be
+            // fine, so the caller must not delete it.
+            throw SecretUnavailableException(err)
+        }
+    }
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 

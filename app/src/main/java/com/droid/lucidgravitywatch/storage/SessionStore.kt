@@ -72,7 +72,13 @@ class SharedPreferencesSessionStore(
     override fun loadSession(): LucidSession? {
         synchronized(lock) {
             if (!cacheLoaded) {
-                cachedSession = readStoredSession()
+                cachedSession = try {
+                    readStoredSession()
+                } catch (_: SecretUnavailableException) {
+                    // Not readable right now. Keep what is stored and try again at the next call
+                    // instead of signing the user out over a passing Keystore fault.
+                    return null
+                }
                 cacheLoaded = true
             }
             return cachedSession
