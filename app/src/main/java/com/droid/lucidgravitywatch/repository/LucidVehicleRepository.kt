@@ -17,8 +17,10 @@ import com.droid.lucidgravitywatch.model.SteeringHeaterStatus
 import com.droid.lucidgravitywatch.model.SteeringWheelHeaterLevel
 import com.droid.lucidgravitywatch.model.VehicleModel
 import com.droid.lucidgravitywatch.model.WalkawayState
+import com.droid.lucidgravitywatch.network.GRPC_UNAUTHENTICATED
 import com.droid.lucidgravitywatch.network.LucidApiException
 import com.droid.lucidgravitywatch.network.LucidGrpcTransport
+import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.storage.SessionStore
 import kotlinx.coroutines.sync.Mutex
@@ -30,6 +32,10 @@ interface LucidVehicleRepository {
     fun setFahrenheitPreferred(fahrenheit: Boolean)
     fun getSelectedVehicleId(): String?
     fun setSelectedVehicleId(vehicleId: String)
+
+    /** See [SessionStore.isScreenLockRequired]. */
+    fun isScreenLockRequired(): Boolean = true
+    fun setScreenLockRequired(required: Boolean) {}
 
     suspend fun login(
         email: String,
@@ -90,7 +96,15 @@ interface LucidVehicleRepository {
 
     suspend fun flashLights(vehicle: GravityVehicleSnapshot)
     suspend fun honkHorn(vehicle: GravityVehicleSnapshot)
+
+    /** Forgets the session on this watch. Pair with [revokeSession] to end it at Lucid as well. */
     fun logout()
+
+    /**
+     * Tells Lucid Cloud that [session] (already removed from this watch by [logout]) is signed
+     * out, so its tokens stop working. Best effort: the watch is signed out either way.
+     */
+    suspend fun revokeSession(session: LucidSession) {}
 }
 
 class LucidCloudVehicleRepository(
@@ -120,6 +134,12 @@ class LucidCloudVehicleRepository(
 
     override fun setSelectedVehicleId(vehicleId: String) {
         sessionStore.setSelectedVehicleId(vehicleId)
+    }
+
+    override fun isScreenLockRequired(): Boolean = sessionStore.isScreenLockRequired()
+
+    override fun setScreenLockRequired(required: Boolean) {
+        sessionStore.setScreenLockRequired(required)
     }
 
     override suspend fun login(
@@ -175,52 +195,131 @@ class LucidCloudVehicleRepository(
         return vehicles
     }
 
+    /**
+     * The saved session, refreshed first when its ID token has run out. Throws
+     * [LucidSessionExpiredException] when it can't be refreshed any more.
+     */
     private suspend fun ensureValidSession(): LucidSession {
         sessionRefreshMutex.withLock {
             // Re-read inside the lock: a caller that waited here usually finds a session another
             // caller has just refreshed.
             val current = sessionStore.loadSession()
-                ?: throw LucidApiException(16, "Not signed in to Lucid account.")
+                ?: throw LucidSessionExpiredException("Not signed in to Lucid account.")
             if (isDemoSession(current)) {
                 return current
             }
             if (current.isExpired() && current.refreshToken.isNotBlank()) {
-                val req = LucidProtobufCodec.encodeGetNewJwtTokenRequest(current.refreshToken)
-                val resp = transport.unaryCall(
-                    region = current.region,
-                    serviceMethod = METHOD_GET_NEW_JWT_TOKEN,
-                    requestProtobuf = req,
-                    bearerToken = current.idToken
-                )
-                val refreshed = LucidProtobufCodec.decodeGetNewJwtTokenResponse(resp, current)
-                sessionStore.saveSession(refreshed)
-                return refreshed
+                return refreshLocked(current)
             }
             return current
         }
     }
 
-    override suspend fun fetchVehicles(): List<GravityVehicleSnapshot> {
-        val session = ensureValidSession()
-        if (isDemoSession(session)) {
-            return listOf(demoVehicleSnapshot)
+    /**
+     * Gets a new ID token after Lucid Cloud rejected [rejected] as unauthenticated, e.g. when the
+     * watch's clock is off and the token ran out earlier than expected.
+     */
+    private suspend fun refreshAfterRejection(rejected: LucidSession): LucidSession {
+        sessionRefreshMutex.withLock {
+            val current = sessionStore.loadSession()
+                ?: throw LucidSessionExpiredException("Not signed in to Lucid account.")
+            // Another caller has refreshed it in the meantime.
+            if (current.idToken != rejected.idToken) return current
+            if (current.refreshToken.isBlank()) throw LucidSessionExpiredException()
+            return refreshLocked(current)
         }
-        return fetchVehiclesInternal(session)
     }
 
-    override suspend fun fetchVehicleState(vehicle: GravityVehicleSnapshot): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (isDemoSession(session)) {
-            return demoVehicleSnapshot
+    /** GetNewJWTToken for [current]; call with [sessionRefreshMutex] held. */
+    private suspend fun refreshLocked(current: LucidSession): LucidSession {
+        val resp = try {
+            transport.unaryCall(
+                region = current.region,
+                serviceMethod = METHOD_GET_NEW_JWT_TOKEN,
+                requestProtobuf = LucidProtobufCodec.encodeGetNewJwtTokenRequest(current.refreshToken),
+                bearerToken = current.idToken
+            )
+        } catch (err: LucidApiException) {
+            if (err.grpcStatus == GRPC_UNAUTHENTICATED) {
+                throw LucidSessionExpiredException(cause = err)
+            }
+            throw err
         }
-        val responseBytes = transport.unaryCall(
-            region = session.region,
-            serviceMethod = METHOD_GET_VEHICLE_STATE,
-            requestProtobuf = LucidProtobufCodec.encodeGetVehicleStateRequest(vehicle.vehicleId),
-            bearerToken = session.idToken
-        )
-        return LucidProtobufCodec.decodeGetVehicleStateResponse(responseBytes, vehicle)
+        val refreshed = LucidProtobufCodec.decodeGetNewJwtTokenResponse(resp, current)
+        // The user may have signed out (or signed in again) while the refresh was in flight:
+        // saving now would bring a signed-out session back.
+        val stored = sessionStore.loadSession()
+        if (stored == null || stored.refreshToken != current.refreshToken) {
+            throw LucidSessionExpiredException("Not signed in to Lucid account.")
+        }
+        sessionStore.saveSession(refreshed)
+        return refreshed
     }
+
+    /**
+     * Runs [block] with a valid session. When Lucid Cloud rejects the session as unauthenticated,
+     * it is refreshed and [block] runs once more; a second rejection means the sign-in is no
+     * longer usable ([LucidSessionExpiredException]).
+     */
+    private suspend fun <T> withSession(block: suspend (LucidSession) -> T): T {
+        val session = ensureValidSession()
+        if (isDemoSession(session)) return block(session)
+        return try {
+            block(session)
+        } catch (err: LucidSessionExpiredException) {
+            throw err
+        } catch (err: LucidApiException) {
+            if (err.grpcStatus != GRPC_UNAUTHENTICATED) throw err
+            val refreshed = refreshAfterRejection(session)
+            try {
+                block(refreshed)
+            } catch (again: LucidApiException) {
+                if (again.grpcStatus == GRPC_UNAUTHENTICATED) throw LucidSessionExpiredException(cause = again)
+                throw again
+            }
+        }
+    }
+
+    /**
+     * Sends one vehicle command (waking the car first when [vehicle] is asleep). Returns true for
+     * the demo session, where nothing is sent.
+     */
+    private suspend fun sendCommand(
+        vehicle: GravityVehicleSnapshot,
+        serviceMethod: String,
+        requestProtobuf: ByteArray
+    ): Boolean = withSession { session ->
+        val demo = isDemoSession(session)
+        if (!demo) {
+            ensureAwakeIfRequired(session, vehicle)
+            transport.unaryCall(
+                region = session.region,
+                serviceMethod = serviceMethod,
+                requestProtobuf = requestProtobuf,
+                bearerToken = session.idToken
+            )
+        }
+        demo
+    }
+
+    override suspend fun fetchVehicles(): List<GravityVehicleSnapshot> = withSession { session ->
+        if (isDemoSession(session)) listOf(demoVehicleSnapshot) else fetchVehiclesInternal(session)
+    }
+
+    override suspend fun fetchVehicleState(vehicle: GravityVehicleSnapshot): GravityVehicleSnapshot =
+        withSession { session ->
+            if (isDemoSession(session)) {
+                demoVehicleSnapshot
+            } else {
+                val responseBytes = transport.unaryCall(
+                    region = session.region,
+                    serviceMethod = METHOD_GET_VEHICLE_STATE,
+                    requestProtobuf = LucidProtobufCodec.encodeGetVehicleStateRequest(vehicle.vehicleId),
+                    bearerToken = session.idToken
+                )
+                LucidProtobufCodec.decodeGetVehicleStateResponse(responseBytes, vehicle)
+            }
+        }
 
     private suspend fun fetchVehiclesInternal(session: LucidSession): List<GravityVehicleSnapshot> {
         val responseBytes = transport.unaryCall(
@@ -261,20 +360,23 @@ class LucidCloudVehicleRepository(
     }
 
     override suspend fun wakeVehicle(vehicle: GravityVehicleSnapshot): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_WAKEUP_VEHICLE,
-                requestProtobuf = LucidProtobufCodec.encodeWakeupVehicleRequest(vehicle.vehicleId),
-                bearerToken = session.idToken
-            )
+        val demo = withSession { session ->
+            val isDemo = isDemoSession(session)
+            if (!isDemo) {
+                transport.unaryCall(
+                    region = session.region,
+                    serviceMethod = METHOD_WAKEUP_VEHICLE,
+                    requestProtobuf = LucidProtobufCodec.encodeWakeupVehicleRequest(vehicle.vehicleId),
+                    bearerToken = session.idToken
+                )
+            }
+            isDemo
         }
         val updated = vehicle.copy(
             powerState = PowerState.CLOUD_1,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -282,25 +384,20 @@ class LucidCloudVehicleRepository(
         vehicle: GravityVehicleSnapshot,
         lockState: LockState
     ): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_DOOR_LOCKS_CONTROL,
-                requestProtobuf = LucidProtobufCodec.encodeDoorLocksControlRequest(
-                    vehicleId = vehicle.vehicleId,
-                    lockState = lockState
-                ),
-                bearerToken = session.idToken
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_DOOR_LOCKS_CONTROL,
+            requestProtobuf = LucidProtobufCodec.encodeDoorLocksControlRequest(
+                vehicleId = vehicle.vehicleId,
+                lockState = lockState
             )
-        }
+        )
         val updated = vehicle.copy(
             lockState = lockState,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -308,25 +405,20 @@ class LucidCloudVehicleRepository(
         vehicle: GravityVehicleSnapshot,
         doorState: DoorState
     ): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_FRONT_CARGO_CONTROL,
-                requestProtobuf = LucidProtobufCodec.encodeFrontCargoControlRequest(
-                    vehicleId = vehicle.vehicleId,
-                    closureState = doorState
-                ),
-                bearerToken = session.idToken
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_FRONT_CARGO_CONTROL,
+            requestProtobuf = LucidProtobufCodec.encodeFrontCargoControlRequest(
+                vehicleId = vehicle.vehicleId,
+                closureState = doorState
             )
-        }
+        )
         val updated = vehicle.copy(
             frunkState = doorState,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -334,25 +426,20 @@ class LucidCloudVehicleRepository(
         vehicle: GravityVehicleSnapshot,
         doorState: DoorState
     ): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_REAR_CARGO_CONTROL,
-                requestProtobuf = LucidProtobufCodec.encodeRearCargoControlRequest(
-                    vehicleId = vehicle.vehicleId,
-                    closureState = doorState
-                ),
-                bearerToken = session.idToken
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_REAR_CARGO_CONTROL,
+            requestProtobuf = LucidProtobufCodec.encodeRearCargoControlRequest(
+                vehicleId = vehicle.vehicleId,
+                closureState = doorState
             )
-        }
+        )
         val updated = vehicle.copy(
             rearTrunkState = doorState,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -360,25 +447,20 @@ class LucidCloudVehicleRepository(
         vehicle: GravityVehicleSnapshot,
         doorState: DoorState
     ): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_CONTROL_CHARGE_PORT,
-                requestProtobuf = LucidProtobufCodec.encodeControlChargePortRequest(
-                    vehicleId = vehicle.vehicleId,
-                    closureState = doorState
-                ),
-                bearerToken = session.idToken
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_CONTROL_CHARGE_PORT,
+            requestProtobuf = LucidProtobufCodec.encodeControlChargePortRequest(
+                vehicleId = vehicle.vehicleId,
+                closureState = doorState
             )
-        }
+        )
         val updated = vehicle.copy(
             chargePortState = doorState,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -386,31 +468,26 @@ class LucidCloudVehicleRepository(
         vehicle: GravityVehicleSnapshot,
         temperatureCelsius: Double?
     ): GravityVehicleSnapshot {
-        val session = ensureValidSession()
         val power = if (temperatureCelsius == null) HvacPower.OFF else HvacPower.PRECONDITION
         val targetTemp = (temperatureCelsius ?: 0.0).let {
             if (temperatureCelsius == null) 0.0 else it.coerceIn(15.5, 29.5)
         }
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_SET_CABIN_TEMPERATURE,
-                requestProtobuf = LucidProtobufCodec.encodeSetCabinTemperatureRequest(
-                    vehicleId = vehicle.vehicleId,
-                    temperatureCelsius = targetTemp,
-                    power = power
-                ),
-                bearerToken = session.idToken
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_SET_CABIN_TEMPERATURE,
+            requestProtobuf = LucidProtobufCodec.encodeSetCabinTemperatureRequest(
+                vehicleId = vehicle.vehicleId,
+                temperatureCelsius = targetTemp,
+                power = power
             )
-        }
+        )
         val updated = vehicle.copy(
             hvacPower = power,
             targetTempCelsius = if (temperatureCelsius != null) targetTemp else vehicle.targetTempCelsius,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -418,25 +495,20 @@ class LucidCloudVehicleRepository(
         vehicle: GravityVehicleSnapshot,
         vent: Boolean
     ): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_ALL_WINDOW_CONTROL,
-                requestProtobuf = LucidProtobufCodec.encodeAllWindowControlRequest(
-                    vehicleId = vehicle.vehicleId,
-                    vent = vent
-                ),
-                bearerToken = session.idToken
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_ALL_WINDOW_CONTROL,
+            requestProtobuf = LucidProtobufCodec.encodeAllWindowControlRequest(
+                vehicleId = vehicle.vehicleId,
+                vent = vent
             )
-        }
+        )
         val updated = vehicle.copy(
             windowsOpen = vent,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -444,25 +516,20 @@ class LucidCloudVehicleRepository(
         vehicle: GravityVehicleSnapshot,
         enabled: Boolean
     ): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_SET_MAX_AC,
-                requestProtobuf = LucidProtobufCodec.encodeSetMaxAcRequest(
-                    vehicleId = vehicle.vehicleId,
-                    enabled = enabled
-                ),
-                bearerToken = session.idToken
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_SET_MAX_AC,
+            requestProtobuf = LucidProtobufCodec.encodeSetMaxAcRequest(
+                vehicleId = vehicle.vehicleId,
+                enabled = enabled
             )
-        }
+        )
         val updated = vehicle.copy(
             maxAcEnabled = enabled,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -470,26 +537,21 @@ class LucidCloudVehicleRepository(
         vehicle: GravityVehicleSnapshot,
         defrostState: DefrostState
     ): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_HVAC_DEFROST_CONTROL,
-                requestProtobuf = LucidProtobufCodec.encodeHvacDefrostControlRequest(
-                    vehicleId = vehicle.vehicleId,
-                    defrostState = defrostState
-                ),
-                bearerToken = session.idToken
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_HVAC_DEFROST_CONTROL,
+            requestProtobuf = LucidProtobufCodec.encodeHvacDefrostControlRequest(
+                vehicleId = vehicle.vehicleId,
+                defrostState = defrostState
             )
-        }
+        )
         val updated = vehicle.copy(
             defrostState = defrostState,
             hvacPower = if (defrostState == DefrostState.ON) HvacPower.PRECONDITION else vehicle.hvacPower,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -501,23 +563,18 @@ class LucidCloudVehicleRepository(
         rearHeat: SeatClimateMode?,
         passengerVent: SeatClimateMode?
     ): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_SEAT_CLIMATE_CONTROL,
-                requestProtobuf = LucidProtobufCodec.encodeSeatClimateControlRequest(
-                    vehicleId = vehicle.vehicleId,
-                    driverHeat = driverHeat,
-                    driverVent = driverVent,
-                    passengerHeat = passengerHeat,
-                    rearHeat = rearHeat,
-                    passengerVent = passengerVent
-                ),
-                bearerToken = session.idToken
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_SEAT_CLIMATE_CONTROL,
+            requestProtobuf = LucidProtobufCodec.encodeSeatClimateControlRequest(
+                vehicleId = vehicle.vehicleId,
+                driverHeat = driverHeat,
+                driverVent = driverVent,
+                passengerHeat = passengerHeat,
+                rearHeat = rearHeat,
+                passengerVent = passengerVent
             )
-        }
+        )
         val updated = vehicle.copy(
             driverSeatHeatMode = driverHeat,
             driverSeatVentMode = driverVent,
@@ -527,7 +584,7 @@ class LucidCloudVehicleRepository(
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -535,19 +592,14 @@ class LucidCloudVehicleRepository(
         vehicle: GravityVehicleSnapshot,
         level: SteeringWheelHeaterLevel
     ): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_STEERING_WHEEL_HEATER,
-                requestProtobuf = LucidProtobufCodec.encodeSteeringWheelHeaterRequest(
-                    vehicleId = vehicle.vehicleId,
-                    level = level
-                ),
-                bearerToken = session.idToken
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_STEERING_WHEEL_HEATER,
+            requestProtobuf = LucidProtobufCodec.encodeSteeringWheelHeaterRequest(
+                vehicleId = vehicle.vehicleId,
+                level = level
             )
-        }
+        )
         val updated = vehicle.copy(
             steeringHeaterLevel = if (vehicle.hasOnOffSteeringHeater) vehicle.steeringHeaterLevel else level,
             steeringHeaterStatus = if (level == SteeringWheelHeaterLevel.OFF) {
@@ -558,7 +610,7 @@ class LucidCloudVehicleRepository(
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -566,25 +618,20 @@ class LucidCloudVehicleRepository(
         vehicle: GravityVehicleSnapshot,
         status: BatteryPreconStatus
     ): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_SET_BATTERY_PRECON,
-                requestProtobuf = LucidProtobufCodec.encodeSetBatteryPreconRequest(
-                    vehicleId = vehicle.vehicleId,
-                    status = status
-                ),
-                bearerToken = session.idToken
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_SET_BATTERY_PRECON,
+            requestProtobuf = LucidProtobufCodec.encodeSetBatteryPreconRequest(
+                vehicleId = vehicle.vehicleId,
+                status = status
             )
-        }
+        )
         val updated = vehicle.copy(
             batteryPreconStatus = status,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -592,25 +639,20 @@ class LucidCloudVehicleRepository(
         vehicle: GravityVehicleSnapshot,
         amps: Int
     ): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_SET_AC_CURRENT_LIMIT,
-                requestProtobuf = LucidProtobufCodec.encodeSetAcCurrentLimitRequest(
-                    vehicleId = vehicle.vehicleId,
-                    amps = amps
-                ),
-                bearerToken = session.idToken
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_SET_AC_CURRENT_LIMIT,
+            requestProtobuf = LucidProtobufCodec.encodeSetAcCurrentLimitRequest(
+                vehicleId = vehicle.vehicleId,
+                amps = amps
             )
-        }
+        )
         val updated = vehicle.copy(
             sessionAcCurrentLimitAmps = amps,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -619,25 +661,20 @@ class LucidCloudVehicleRepository(
         limitPercent: Int
     ): GravityVehicleSnapshot {
         val clamped = limitPercent.coerceIn(50, 100)
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_SET_CHARGE_LIMIT,
-                requestProtobuf = LucidProtobufCodec.encodeSetChargeLimitRequest(
-                    vehicleId = vehicle.vehicleId,
-                    limitPercent = clamped
-                ),
-                bearerToken = session.idToken
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_SET_CHARGE_LIMIT,
+            requestProtobuf = LucidProtobufCodec.encodeSetChargeLimitRequest(
+                vehicleId = vehicle.vehicleId,
+                limitPercent = clamped
             )
-        }
+        )
         val updated = vehicle.copy(
             chargeLimitPercent = clamped,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
@@ -645,59 +682,56 @@ class LucidCloudVehicleRepository(
         vehicle: GravityVehicleSnapshot,
         active: Boolean
     ): GravityVehicleSnapshot {
-        val session = ensureValidSession()
-        if (!isDemoSession(session)) {
-            ensureAwakeIfRequired(session, vehicle)
-            val action = if (active) ChargeAction.START else ChargeAction.STOP
-            transport.unaryCall(
-                region = session.region,
-                serviceMethod = METHOD_CHARGE_CONTROL,
-                requestProtobuf = LucidProtobufCodec.encodeChargeControlRequest(
-                    vehicleId = vehicle.vehicleId,
-                    action = action
-                ),
-                bearerToken = session.idToken
+        val action = if (active) ChargeAction.START else ChargeAction.STOP
+        val demo = sendCommand(
+            vehicle = vehicle,
+            serviceMethod = METHOD_CHARGE_CONTROL,
+            requestProtobuf = LucidProtobufCodec.encodeChargeControlRequest(
+                vehicleId = vehicle.vehicleId,
+                action = action
             )
-        }
+        )
         val updated = vehicle.copy(
             chargeState = if (active) ChargeState.CHARGING else ChargeState.CHARGING_STOPPED,
             chargeRateKw = if (active) 19.2 else 0.0,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )
-        if (isDemoSession(session)) demoVehicleSnapshot = updated
+        if (demo) demoVehicleSnapshot = updated
         return updated
     }
 
     override suspend fun flashLights(vehicle: GravityVehicleSnapshot) {
-        val session = ensureValidSession()
-        if (isDemoSession(session)) return
-        ensureAwakeIfRequired(session, vehicle)
-        transport.unaryCall(
-            region = session.region,
+        sendCommand(
+            vehicle = vehicle,
             serviceMethod = METHOD_LIGHTS_CONTROL,
             requestProtobuf = LucidProtobufCodec.encodeLightsControlRequest(
                 vehicleId = vehicle.vehicleId,
                 action = LightAction.FLASH
-            ),
-            bearerToken = session.idToken
+            )
         )
     }
 
     override suspend fun honkHorn(vehicle: GravityVehicleSnapshot) {
-        val session = ensureValidSession()
-        if (isDemoSession(session)) return
-        ensureAwakeIfRequired(session, vehicle)
-        transport.unaryCall(
-            region = session.region,
+        sendCommand(
+            vehicle = vehicle,
             serviceMethod = METHOD_HONK_HORN,
-            requestProtobuf = LucidProtobufCodec.encodeHonkHornRequest(vehicle.vehicleId),
-            bearerToken = session.idToken
+            requestProtobuf = LucidProtobufCodec.encodeHonkHornRequest(vehicle.vehicleId)
         )
     }
 
     override fun logout() {
         sessionStore.clearSession()
+    }
+
+    override suspend fun revokeSession(session: LucidSession) {
+        if (isDemoSession(session)) return
+        transport.unaryCall(
+            region = session.region,
+            serviceMethod = METHOD_LOGOUT,
+            requestProtobuf = LucidProtobufCodec.encodeLogoutRequest(sessionStore.getDeviceId()),
+            bearerToken = session.idToken
+        )
     }
 
     companion object {
@@ -749,6 +783,7 @@ class LucidCloudVehicleRepository(
 
         const val METHOD_LOGIN = "/mobilegateway.protos.LoginSession/Login"
         const val METHOD_GET_NEW_JWT_TOKEN = "/mobilegateway.protos.LoginSession/GetNewJWTToken"
+        const val METHOD_LOGOUT = "/mobilegateway.protos.LoginSession/Logout"
         const val METHOD_GET_USER_VEHICLES = "/mobilegateway.protos.LoginSession/GetUserVehicles"
         const val METHOD_GET_VEHICLE_STATE = "/mobilegateway.protos.VehicleStateService/GetVehicleState"
         const val METHOD_WAKEUP_VEHICLE = "/mobilegateway.protos.VehicleStateService/WakeupVehicle"

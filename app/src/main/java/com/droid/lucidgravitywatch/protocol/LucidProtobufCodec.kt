@@ -316,6 +316,13 @@ object LucidProtobufCodec {
         )
     }
 
+    /** LogoutRequest: the notification token registered at sign-in (the watch's device id). */
+    fun encodeLogoutRequest(notificationDeviceToken: String): ByteArray {
+        val writer = ProtoWriter()
+        writer.writeStringField(1, notificationDeviceToken)
+        return writer.toByteArray()
+    }
+
     fun encodeGetUserVehiclesRequest(): ByteArray = ByteArray(0)
 
     fun decodeGetUserVehiclesResponse(bytes: ByteArray): List<GravityVehicleSnapshot> {

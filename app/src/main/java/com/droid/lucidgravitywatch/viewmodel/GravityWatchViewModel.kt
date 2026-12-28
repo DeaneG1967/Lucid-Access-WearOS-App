@@ -1,7 +1,6 @@
 package com.droid.lucidgravitywatch.viewmodel
 
 import android.os.SystemClock
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -18,7 +17,9 @@ import com.droid.lucidgravitywatch.model.SeatClimateMode
 import com.droid.lucidgravitywatch.model.SeatClimateSettings
 import com.droid.lucidgravitywatch.model.SteeringWheelHeaterLevel
 import com.droid.lucidgravitywatch.network.LucidApiException
+import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
 import com.droid.lucidgravitywatch.repository.LucidVehicleRepository
+import com.droid.lucidgravitywatch.util.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -44,7 +45,8 @@ enum class WatchPage(val title: String) {
     CHARGING("Charging"),
     FLONK("Flonk"),
     SEAT_HEAT("Seat Heat"),
-    SEAT_COOLING("Seat Cooling");
+    SEAT_COOLING("Seat Cooling"),
+    SETTINGS("Settings");
 
     /** Where back/swipe-back goes from this page. */
     val parent: WatchPage
@@ -64,6 +66,8 @@ data class GravityWatchUiState(
     val currentPollIntervalMs: Long = GravityWatchViewModel.IDLE_POLL_INTERVAL_MS,
     val selectedRegion: LucidRegion = LucidRegion.US,
     val useFahrenheit: Boolean = true,
+    /** Opening commands (unlock, frunk, trunk, vent windows, charge port) need a watch screen lock. */
+    val requireScreenLock: Boolean = true,
     val watchBezelFrameEnabled: Boolean = true,
     val currentPage: WatchPage = WatchPage.HOME,
     val userEmail: String = "",
@@ -152,6 +156,8 @@ private class ExpectedCondition(
 
 class GravityWatchViewModel(
     private val repository: LucidVehicleRepository,
+    /** Whether the watch has a screen lock (PIN or pattern); see [GravityWatchUiState.requireScreenLock]. */
+    private val isDeviceSecure: () -> Boolean = { true },
     /** Monotonic watch time; only ever compared with itself, never with Lucid's report times. */
     private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() }
 ) : ViewModel() {
@@ -203,6 +209,10 @@ class GravityWatchViewModel(
         /** Seat diagram taps are sent once there has been no tap for this long. */
         const val SEAT_TAP_SETTLE_MS = 1_500L
         private const val GRPC_RESOURCE_EXHAUSTED = 8
+        /** Shown when an opening command is refused because the watch has no screen lock. */
+        const val SCREEN_LOCK_NEEDED_MESSAGE = "Watch screen lock needed"
+        /** Shown on the sign-in screen after the session could not be refreshed. */
+        const val SESSION_EXPIRED_MESSAGE = "Sign-in expired. Sign in again."
         private const val TAG = "LucidVM"
     }
 
@@ -252,17 +262,19 @@ class GravityWatchViewModel(
     private fun restoreExistingSession() {
         val session = repository.getActiveSession()
         val useF = repository.isFahrenheitPreferred()
+        val requireLock = repository.isScreenLockRequired()
         if (session == null) {
-            _uiState.update { it.copy(useFahrenheit = useF) }
+            _uiState.update { it.copy(useFahrenheit = useF, requireScreenLock = requireLock) }
             return
         }
-        Log.i(TAG, "Restoring saved session for ${session.userEmail} (${session.region})")
+        AppLog.i(TAG) { "Restoring saved session (${session.region})" }
         _uiState.update {
             it.copy(
                 isAuthenticated = true,
                 isLoading = true,
                 selectedRegion = session.region,
                 useFahrenheit = useF,
+                requireScreenLock = requireLock,
                 userEmail = session.userEmail,
                 userDisplayName = listOf(session.firstName, session.lastName)
                     .filter { part -> part.isNotBlank() }
@@ -296,7 +308,7 @@ class GravityWatchViewModel(
             )
         }
         if (interactive != wasInteractive) {
-            Log.d(TAG, "Watch power state -> ${if (interactive) "interactive" else "ambient"}")
+            AppLog.d(TAG) { "Watch power state -> ${if (interactive) "interactive" else "ambient"}" }
         }
 
         if (!_uiState.value.isAuthenticated) return
@@ -312,7 +324,7 @@ class GravityWatchViewModel(
      * Explicitly suspends polling when the app is completely closed or signed out.
      */
     fun suspendPolling() {
-        Log.d(TAG, "Polling suspended")
+        AppLog.d(TAG) { "Polling suspended" }
         _uiState.update {
             it.copy(
                 isInteractive = false,
@@ -360,7 +372,7 @@ class GravityWatchViewModel(
 
     private fun stopFastPollUntil(reason: String) {
         if (fastPollUntil == null) return
-        Log.d(TAG, "Fast polling ended: $reason")
+        AppLog.d(TAG) { "Fast polling ended: $reason" }
         fastPollUntil = null
         fastPollUntilJob?.cancel()
         fastPollUntilJob = null
@@ -379,7 +391,7 @@ class GravityWatchViewModel(
 
     private fun startRateLimitBackoff() {
         if (rateLimitBackoffJob?.isActive == true) return
-        Log.w(TAG, "Rate limited by Lucid Cloud; polling every ${RATE_LIMITED_POLL_INTERVAL_MS / 1000}s for ${RATE_LIMIT_BACKOFF_MS / 1000}s")
+        AppLog.w(TAG) { "Rate limited by Lucid Cloud; polling every ${RATE_LIMITED_POLL_INTERVAL_MS / 1000}s for ${RATE_LIMIT_BACKOFF_MS / 1000}s" }
         rateLimitBackoffJob = viewModelScope.launch { delay(RATE_LIMIT_BACKOFF_MS) }
     }
 
@@ -452,10 +464,9 @@ class GravityWatchViewModel(
             val selectedId = resolveSelectedVehicleId(fetched)
             val rawPolledVehicle = fetched.firstOrNull { it.vehicleId == selectedId }
 
-            Log.i(
-                TAG,
+            AppLog.i(TAG) {
                 "$source: ${rawPolledVehicle?.describeState() ?: "no vehicle selected (${fetched.size} on account)"}"
-            )
+            }
             val polledVehicle = rawPolledVehicle?.let { settleWake(it) }
             val vehicles = fetched.replacing(polledVehicle)
             if (polledVehicle != null) {
@@ -487,8 +498,11 @@ class GravityWatchViewModel(
         } catch (err: CancellationException) {
             _uiState.update { it.copy(isPolling = false) }
             throw err
+        } catch (err: LucidSessionExpiredException) {
+            handleSessionExpired(source)
+            return false
         } catch (err: Throwable) {
-            Log.w(TAG, "$source failed: $err")
+            AppLog.w(TAG) { "$source failed: $err" }
             val rateLimited = err.isRateLimit()
             if (rateLimited) {
                 startRateLimitBackoff()
@@ -561,15 +575,14 @@ class GravityWatchViewModel(
             newReportTimesMs.last() - newReportTimesMs.first() <= LIVE_REPORT_MAX_SPACING_MS &&
             elapsedRealtimeMs() - lastNewReportElapsedMs <= LIVE_REPORT_STALE_AFTER_MS
         if (live != wasLive && !vehicle.powerState.isAwake) {
-            Log.i(
-                TAG,
+            AppLog.i(TAG) {
                 if (live) {
                     "${vehicle.nickname} is ${vehicle.powerState.name}(${vehicle.powerStateCode}) but reporting " +
                         "every ${(newReportTimesMs.last() - newReportTimesMs.first()) / 1000.0}s; treating as reachable"
                 } else {
                     "${vehicle.nickname} stopped sending new reports; no longer treated as reachable"
                 }
-            )
+            }
         }
         return live
     }
@@ -595,13 +608,13 @@ class GravityWatchViewModel(
     private fun settleWake(raw: GravityVehicleSnapshot): GravityVehicleSnapshot {
         val wasSettling = wakeSettle.isSettling
         val result = wakeSettle.apply(raw)
-        result.event?.let { Log.i(TAG, "${raw.nickname} $it") }
+        result.event?.let { AppLog.i(TAG) { "${raw.nickname} $it" } }
         if (wakeSettle.isSettling && !wasSettling) {
             wakeSettleCapJob?.cancel()
             wakeSettleCapJob = viewModelScope.launch {
                 delay(WAKE_SETTLE_MAX_MS)
                 if (wakeSettle.isSettling) {
-                    Log.i(TAG, "${raw.nickname} still settling after ${WAKE_SETTLE_MAX_MS / 1000}s; showing reports as received")
+                    AppLog.i(TAG) { "${raw.nickname} still settling after ${WAKE_SETTLE_MAX_MS / 1000}s; showing reports as received" }
                     wakeSettle.endSettling()
                     _uiState.update { it.copy(currentPollIntervalMs = resolvePollIntervalMs()) }
                 }
@@ -618,20 +631,20 @@ class GravityWatchViewModel(
 
     private fun reconcileExpectedChanges(polledVehicle: GravityVehicleSnapshot) {
         if (expectedLockState != null && polledVehicle.lockState == expectedLockState) {
-            Log.i(TAG, "Confirmed by car: doors ${polledVehicle.lockState.displayName}")
+            AppLog.i(TAG) { "Confirmed by car: doors ${polledVehicle.lockState.displayName}" }
             expectedLockState = null
         }
         if (expectedFrunkOpen != null && polledVehicle.frunkState.isOpen == expectedFrunkOpen) {
-            Log.i(TAG, "Confirmed by car: frunk ${polledVehicle.frunkState.displayName}")
+            AppLog.i(TAG) { "Confirmed by car: frunk ${polledVehicle.frunkState.displayName}" }
             expectedFrunkOpen = null
         }
         if (expectedRearTrunkOpen != null && polledVehicle.rearTrunkState.isOpen == expectedRearTrunkOpen) {
-            Log.i(TAG, "Confirmed by car: trunk ${polledVehicle.rearTrunkState.displayName}")
+            AppLog.i(TAG) { "Confirmed by car: trunk ${polledVehicle.rearTrunkState.displayName}" }
             expectedRearTrunkOpen = null
         }
         val condition = expectedCondition
         if (condition != null && condition.isMet(polledVehicle)) {
-            Log.i(TAG, "Confirmed by car: ${condition.description}")
+            AppLog.i(TAG) { "Confirmed by car: ${condition.description}" }
             expectedCondition = null
         }
         if (!hasPendingExpectedChanges()) {
@@ -650,7 +663,7 @@ class GravityWatchViewModel(
         val state = _uiState.value
         if (state.awaitingVehicleStateLabel == null) return
         if (state.isCommandPending || awaitingPostCommandPoll || hasPendingExpectedChanges()) return
-        Log.i(TAG, "\"${state.awaitingVehicleStateLabel}\" settled; controls released")
+        AppLog.i(TAG) { "\"${state.awaitingVehicleStateLabel}\" settled; controls released" }
         _uiState.update { it.copy(awaitingVehicleStateLabel = null) }
         if (seatDraftSent) discardSeatDraft()
     }
@@ -658,7 +671,7 @@ class GravityWatchViewModel(
     private fun wakeIfAsleep(vehicle: GravityVehicleSnapshot) {
         if (vehicle.powerState.isAwake || _uiState.value.hasLiveReports) return
         if (!_uiState.value.isInteractive) {
-            Log.d(TAG, "Car is ${vehicle.powerState.displayName}; not waking while watch is not interactive")
+            AppLog.d(TAG) { "Car is ${vehicle.powerState.displayName}; not waking while watch is not interactive" }
             return
         }
         if (wakeJob?.isActive == true) return
@@ -672,13 +685,16 @@ class GravityWatchViewModel(
     private fun requestWake(vehicle: GravityVehicleSnapshot) {
         _uiState.update { it.copy(isWakingVehicle = true) }
         wakeJob = viewModelScope.launch {
-            Log.i(TAG, "Car is ${vehicle.powerState.displayName}; sending WakeupVehicle")
+            AppLog.i(TAG) { "Car is ${vehicle.powerState.displayName}; sending WakeupVehicle" }
             try {
                 repository.wakeVehicle(vehicle)
             } catch (err: CancellationException) {
                 throw err
+            } catch (err: LucidSessionExpiredException) {
+                handleSessionExpired("wake")
+                return@launch
             } catch (err: Throwable) {
-                Log.w(TAG, "WakeupVehicle failed: $err")
+                AppLog.w(TAG) { "WakeupVehicle failed: $err" }
                 _uiState.update { it.copy(errorMessage = "Wake failed: ${userFacingError(err)}") }
             }
             delay(WAKE_RETRY_INTERVAL_MS)
@@ -700,6 +716,25 @@ class GravityWatchViewModel(
         _uiState.update { it.copy(useFahrenheit = next) }
     }
 
+    /** Turns the watch screen lock requirement for opening commands on or off. */
+    fun toggleScreenLockRequired() {
+        val next = !_uiState.value.requireScreenLock
+        repository.setScreenLockRequired(next)
+        _uiState.update { it.copy(requireScreenLock = next) }
+    }
+
+    /**
+     * Whether a command that opens the car up may be sent: with [GravityWatchUiState.requireScreenLock]
+     * on, only from a watch that has a screen lock, so a watch someone else picks up (it locks
+     * when taken off the wrist) can't open the car. Shows why when it may not.
+     */
+    private fun mayOpenCar(action: String): Boolean {
+        if (!_uiState.value.requireScreenLock || isDeviceSecure()) return true
+        AppLog.i(TAG) { "Ignoring \"$action\": the watch has no screen lock" }
+        _uiState.update { it.copy(errorMessage = SCREEN_LOCK_NEEDED_MESSAGE) }
+        return false
+    }
+
     fun toggleWatchBezelFrame() {
         _uiState.update { it.copy(watchBezelFrameEnabled = !it.watchBezelFrameEnabled) }
     }
@@ -716,7 +751,7 @@ class GravityWatchViewModel(
             return
         }
         viewModelScope.launch {
-            Log.i(TAG, "Signing in to Lucid Cloud ($region)")
+            AppLog.i(TAG) { "Signing in to Lucid Cloud ($region)" }
             _uiState.update {
                 it.copy(
                     isLoading = true,
@@ -731,7 +766,7 @@ class GravityWatchViewModel(
                 val session = repository.getActiveSession()
                 val preferredId = resolveSelectedVehicleId(signedInVehicles)
                 val rawPreferred = signedInVehicles.firstOrNull { v -> v.vehicleId == preferredId }
-                Log.i(TAG, "Signed in; ${signedInVehicles.size} vehicle(s): ${rawPreferred?.describeState()}")
+                AppLog.i(TAG) { "Signed in; ${signedInVehicles.size} vehicle(s): ${rawPreferred?.describeState()}" }
                 val preferredVehicle = rawPreferred?.let { settleWake(it) }
                 val vehicles = signedInVehicles.replacing(preferredVehicle)
                 _uiState.update {
@@ -763,7 +798,7 @@ class GravityWatchViewModel(
                     startPollingLoop(pollImmediately = false)
                 }
             }.onFailure { err ->
-                Log.w(TAG, "Sign-in failed: $err")
+                AppLog.w(TAG) { "Sign-in failed: $err" }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -792,7 +827,7 @@ class GravityWatchViewModel(
     }
 
     fun openVehicleSelector() {
-        Log.i(TAG, "Vehicle selector opened")
+        AppLog.i(TAG) { "Vehicle selector opened" }
         _uiState.update { it.copy(isSelectingVehicle = true) }
         refreshVehicles()
     }
@@ -807,7 +842,7 @@ class GravityWatchViewModel(
      */
     fun selectVehicle(vehicleId: String) {
         val vehicle = _uiState.value.vehicles.firstOrNull { it.vehicleId == vehicleId }
-        Log.i(TAG, "Selected vehicle ${vehicle?.describeState() ?: vehicleId}")
+        AppLog.i(TAG) { "Selected vehicle ${vehicle?.describeState() ?: vehicleId}" }
         repository.setSelectedVehicleId(vehicleId)
         if (vehicleId != _uiState.value.selectedVehicleId) {
             wakeJob?.cancel()
@@ -841,7 +876,7 @@ class GravityWatchViewModel(
         val state = _uiState.value
         val reason = state.controlsLockedReason
         if (reason != null) {
-            Log.i(TAG, "Ignoring \"$action\": controls frozen ($reason)")
+            AppLog.i(TAG) { "Ignoring \"$action\": controls frozen ($reason)" }
             return null
         }
         return state.activeVehicle
@@ -861,7 +896,7 @@ class GravityWatchViewModel(
         refreshAfter: Boolean = true,
         block: suspend (GravityVehicleSnapshot) -> Unit
     ) {
-        Log.i(TAG, "Command \"$actionLabel\" -> ${vehicle.describeState()}")
+        AppLog.i(TAG) { "Command \"$actionLabel\" -> ${vehicle.describeState()}" }
         _uiState.update {
             it.copy(
                 isCommandPending = true,
@@ -877,7 +912,7 @@ class GravityWatchViewModel(
             runCatching {
                 block(vehicle)
             }.onSuccess {
-                Log.i(TAG, "Command \"$actionLabel\" accepted by Lucid Cloud")
+                AppLog.i(TAG) { "Command \"$actionLabel\" accepted by Lucid Cloud" }
                 awaitingPostCommandPoll = refreshAfter
                 _uiState.update {
                     it.copy(
@@ -896,7 +931,11 @@ class GravityWatchViewModel(
                 releaseControlsIfSettled()
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                Log.w(TAG, "Command \"$actionLabel\" failed: $err")
+                if (err is LucidSessionExpiredException) {
+                    handleSessionExpired("command \"$actionLabel\"")
+                    return@launch
+                }
+                AppLog.w(TAG) { "Command \"$actionLabel\" failed: $err" }
                 if (awaitsStateChange) {
                     clearExpectedChanges()
                 }
@@ -928,11 +967,8 @@ class GravityWatchViewModel(
                 if (isPollingPowerStateActive()) remainingMs -= stepMs
             }
             if (!hasPendingExpectedChanges()) return@launch
-            Log.w(
-                TAG,
-                "\"$actionLabel\" not confirmed by car within ${STATE_CONFIRMATION_TIMEOUT_MS / 1000}s; " +
-                    "last state: ${_uiState.value.activeVehicle?.describeState()}"
-            )
+            AppLog.w(TAG) { "\"$actionLabel\" not confirmed by car within ${STATE_CONFIRMATION_TIMEOUT_MS / 1000}s" }
+            AppLog.i(TAG) { "last state: ${_uiState.value.activeVehicle?.describeState()}" }
             expectedLockState = null
             expectedFrunkOpen = null
             expectedRearTrunkOpen = null
@@ -947,7 +983,7 @@ class GravityWatchViewModel(
     fun wakeVehicle() {
         val current = _uiState.value.activeVehicle ?: return
         if (wakeJob?.isActive == true) {
-            Log.i(TAG, "Ignoring wake request: wake already in progress")
+            AppLog.i(TAG) { "Ignoring wake request: wake already in progress" }
             return
         }
         requestWake(current)
@@ -961,6 +997,7 @@ class GravityWatchViewModel(
         } else {
             LockState.LOCKED
         }
+        if (nextLock == LockState.UNLOCKED && !mayOpenCar("unlock doors")) return
         expectedLockState = nextLock
         val label = if (nextLock == LockState.LOCKED) "Locking doors" else "Unlocking doors"
         executeVehicleCommand(current, label, awaitsStateChange = true) { vehicle ->
@@ -971,6 +1008,7 @@ class GravityWatchViewModel(
     fun toggleFrunk() {
         val current = controllableVehicle("toggle frunk") ?: return
         val nextState = if (current.frunkState.isOpen) DoorState.CLOSED else DoorState.OPEN
+        if (nextState.isOpen && !mayOpenCar("open frunk")) return
         expectedFrunkOpen = nextState.isOpen
         val label = if (nextState == DoorState.OPEN) "Opening Frunk" else "Closing Frunk"
         executeVehicleCommand(current, label, awaitsStateChange = true) { vehicle ->
@@ -981,6 +1019,7 @@ class GravityWatchViewModel(
     fun toggleRearTrunk() {
         val current = controllableVehicle("toggle trunk") ?: return
         val nextState = if (current.rearTrunkState.isOpen) DoorState.CLOSED else DoorState.OPEN
+        if (nextState.isOpen && !mayOpenCar("open trunk")) return
         expectedRearTrunkOpen = nextState.isOpen
         val label = if (nextState == DoorState.OPEN) "Opening Rear Trunk" else "Closing Rear Trunk"
         executeVehicleCommand(current, label, awaitsStateChange = true) { vehicle ->
@@ -1007,15 +1046,16 @@ class GravityWatchViewModel(
         val current = controllableVehicle("toggle charge port") ?: return
         if (!current.hasPoweredChargePortDoor) {
             // The Gravity's port door is manual: the car would never confirm a command.
-            Log.i(TAG, "Ignoring \"toggle charge port\": ${current.model.displayName} has no powered port door")
+            AppLog.i(TAG) { "Ignoring \"toggle charge port\": ${current.model.displayName} has no powered port door" }
             return
         }
         if (current.chargeState.isCablePluggedIn) {
             // The car won't move the port door with a cable connected.
-            Log.i(TAG, "Ignoring \"toggle charge port\": charge cable connected")
+            AppLog.i(TAG) { "Ignoring \"toggle charge port\": charge cable connected" }
             return
         }
         val open = !current.chargePortState.isOpen
+        if (open && !mayOpenCar("open charge port")) return
         val nextState = if (open) DoorState.OPEN else DoorState.CLOSED
         executeConfirmedCommand(
             current,
@@ -1067,6 +1107,7 @@ class GravityWatchViewModel(
     /** Vents all windows, or closes them all ([vent] false). */
     fun setAllWindows(vent: Boolean) {
         val current = controllableVehicle(if (vent) "crack windows" else "close windows") ?: return
+        if (vent && !mayOpenCar("crack windows")) return
         executeConfirmedCommand(
             current,
             actionLabel = if (vent) "Cracking Windows" else "Closing Windows",
@@ -1194,7 +1235,7 @@ class GravityWatchViewModel(
 
     private fun seatDiagramVehicle(action: String): GravityVehicleSnapshot? {
         if (seatDraftSent) {
-            Log.i(TAG, "Ignoring \"$action\": seat changes already sent")
+            AppLog.i(TAG) { "Ignoring \"$action\": seat changes already sent" }
             return null
         }
         return controllableVehicle(action)
@@ -1320,7 +1361,7 @@ class GravityWatchViewModel(
         val current = controllableVehicle("toggle charging") ?: return
         val startCharging = !current.chargeState.isActivelyCharging
         if (startCharging && !current.chargeState.isCablePluggedIn) {
-            Log.i(TAG, "Ignoring \"start charging\": no charge cable connected")
+            AppLog.i(TAG) { "Ignoring \"start charging\": no charge cable connected" }
             return
         }
         if (!startCharging) {
@@ -1370,11 +1411,45 @@ class GravityWatchViewModel(
         }
     }
 
+    /**
+     * Signs out: forgets the session on the watch right away, then tells Lucid Cloud to end it
+     * (best effort) so its tokens stop working.
+     */
     fun logout() {
-        Log.i(TAG, "Signing out")
+        AppLog.i(TAG) { "Signing out" }
+        val session = repository.getActiveSession()
+        clearSignedInState()
+        if (session != null) {
+            viewModelScope.launch {
+                try {
+                    repository.revokeSession(session)
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (err: Throwable) {
+                    AppLog.w(TAG) { "Remote sign-out failed: ${err.javaClass.simpleName}" }
+                }
+            }
+        }
+    }
+
+    /**
+     * The session was rejected and could not be refreshed: back to the sign-in screen, saying why,
+     * instead of polling forever with a session that no longer works.
+     */
+    private fun handleSessionExpired(source: String) {
+        if (!_uiState.value.isAuthenticated) return
+        AppLog.w(TAG) { "Sign-in expired ($source); returning to sign-in" }
+        clearSignedInState()
+        _uiState.update { it.copy(errorMessage = SESSION_EXPIRED_MESSAGE) }
+    }
+
+    /** Stops everything tied to the signed-in account and shows the sign-in screen. */
+    private fun clearSignedInState() {
         stopPollingLoop()
         wakeJob?.cancel()
         wakeJob = null
+        vehicleListJob?.cancel()
+        vehicleListJob = null
         fastPollWindowJob?.cancel()
         rateLimitBackoffJob?.cancel()
         clearExpectedChanges()
@@ -1388,7 +1463,10 @@ class GravityWatchViewModel(
         repository.logout()
         _uiState.value = GravityWatchUiState(
             isInteractive = _uiState.value.isInteractive,
-            useFahrenheit = repository.isFahrenheitPreferred()
+            isAmbient = _uiState.value.isAmbient,
+            selectedRegion = _uiState.value.selectedRegion,
+            useFahrenheit = repository.isFahrenheitPreferred(),
+            requireScreenLock = repository.isScreenLockRequired()
         )
     }
 
@@ -1403,11 +1481,12 @@ class GravityWatchViewModel(
 
     class Factory(
         private val repository: LucidVehicleRepository,
+        private val isDeviceSecure: () -> Boolean = { true },
         private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() }
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return GravityWatchViewModel(repository, elapsedRealtimeMs) as T
+            return GravityWatchViewModel(repository, isDeviceSecure, elapsedRealtimeMs) as T
         }
     }
 }

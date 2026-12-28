@@ -914,7 +914,7 @@ private fun SectionLabel(text: String) {
 
 /** Full-width row showing a label and its current value; tapping it changes the value. */
 @Composable
-private fun ValueRow(
+internal fun ValueRow(
     label: String,
     value: String,
     enabled: Boolean,
@@ -1127,7 +1127,7 @@ private fun ClimateTargetPill(
 
 /** Full-width on/off row: filled when on. */
 @Composable
-private fun ToggleRow(
+internal fun ToggleRow(
     label: String,
     isOn: Boolean,
     enabled: Boolean,

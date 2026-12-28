@@ -746,6 +746,64 @@ class GravityWatchAppUiTest {
     }
 
     @Test
+    fun batteryLevel_opensSettings_evenWhileControlsAreFrozen() {
+        val openedPages = mutableListOf<WatchPage>()
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    // No fresh telemetry: every car control is frozen.
+                    uiState = dashboardState(WatchPage.HOME).copy(hasFreshTelemetry = false),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onOpenPage = { openedPages += it }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("settings_entry").performClick()
+        assertEquals(listOf(WatchPage.SETTINGS), openedPages)
+        // The level readout inside it is still there to read.
+        composeTestRule.onNodeWithTag("charge_level_text").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsPage_changesUnitsAndScreenLock_andSignsOutOnlyAfterConfirming() {
+        var unitToggles = 0
+        var screenLockToggles = 0
+        var signOuts = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.SETTINGS).copy(userEmail = "owner@lucidmotors.com"),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onToggleTemperatureUnit = { unitToggles++ },
+                    onToggleScreenLockRequired = { screenLockToggles++ },
+                    onLogout = { signOuts++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("settings_page").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_temperature_unit").performScrollTo().performClick()
+        assertEquals(1, unitToggles)
+        composeTestRule.onNodeWithTag("settings_screen_lock").performScrollTo().performClick()
+        assertEquals(1, screenLockToggles)
+        composeTestRule.onNodeWithTag("settings_account").performScrollTo().assertIsDisplayed()
+
+        // Sign out asks first; cancelling keeps the user signed in.
+        composeTestRule.onNodeWithTag("settings_sign_out").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Sign Out?").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        assertEquals(0, signOuts)
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+
+        composeTestRule.onNodeWithTag("settings_sign_out").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(1, signOuts)
+    }
+
+    @Test
     fun drilldownPage_backReturnsHome() {
         val page = mutableStateOf(WatchPage.CHARGING)
         composeTestRule.setContent {

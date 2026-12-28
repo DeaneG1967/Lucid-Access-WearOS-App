@@ -1,5 +1,6 @@
 package com.droid.lucidgravitywatch
 
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -32,7 +33,12 @@ class MainActivity : ComponentActivity() {
             sessionStore = sessionStore,
             autoWakeSleepingVehicle = true
         )
-        GravityWatchViewModel.Factory(repository)
+        GravityWatchViewModel.Factory(
+            repository = repository,
+            isDeviceSecure = {
+                (getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isDeviceSecure == true
+            }
+        )
     }
 
     private val powerStateReceiver = object : BroadcastReceiver() {

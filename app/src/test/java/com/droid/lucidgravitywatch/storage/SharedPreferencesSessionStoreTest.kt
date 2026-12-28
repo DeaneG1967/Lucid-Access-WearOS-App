@@ -2,6 +2,7 @@ package com.droid.lucidgravitywatch.storage
 
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.droid.lucidgravitywatch.model.LucidRegion
@@ -15,19 +16,77 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.util.Base64
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], application = Application::class)
 class SharedPreferencesSessionStoreTest {
 
+    /**
+     * Stands in for the Android Keystore cipher, which Robolectric doesn't provide. Reversible and
+     * recognisable, and its output never contains the text it was given.
+     */
+    private class FakeCipher : SecretCipher {
+        var available = true
+
+        override fun encrypt(plain: String): String? {
+            if (!available) return null
+            return PREFIX + Base64.getEncoder().encodeToString(plain.reversed().toByteArray(Charsets.UTF_8))
+        }
+
+        override fun decrypt(encoded: String): String? {
+            if (!available || !encoded.startsWith(PREFIX)) return null
+            return runCatching {
+                String(Base64.getDecoder().decode(encoded.removePrefix(PREFIX)), Charsets.UTF_8).reversed()
+            }.getOrNull()
+        }
+
+        companion object {
+            const val PREFIX = "fake:"
+        }
+    }
+
     private lateinit var context: Context
+    private lateinit var prefs: SharedPreferences
+    private lateinit var cipher: FakeCipher
     private lateinit var sessionStore: SharedPreferencesSessionStore
+
+    private val session = LucidSession(
+        uid = "uid-gravity-900",
+        idToken = "id-token-abc",
+        refreshToken = "refresh-token-xyz",
+        gigyaJwt = "gigya-token-123",
+        expiryTimeSec = 1990000000,
+        userEmail = "gravity.owner@lucidmotors.com",
+        firstName = "Morgan",
+        lastName = "Blake",
+        region = LucidRegion.SA
+    )
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        sessionStore = SharedPreferencesSessionStore(context)
-        sessionStore.clearSession()
+        prefs = context.getSharedPreferences(SharedPreferencesSessionStore.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        cipher = FakeCipher()
+        sessionStore = SharedPreferencesSessionStore(context, cipher)
+    }
+
+    /** Everything the preferences file holds, as one string. */
+    private fun storedText(): String = prefs.all.entries.joinToString("\n") { "${it.key}=${it.value}" }
+
+    private fun writeLegacyPlainTextSession() {
+        prefs.edit()
+            .putString(SharedPreferencesSessionStore.LEGACY_KEY_UID, session.uid)
+            .putString(SharedPreferencesSessionStore.LEGACY_KEY_ID_TOKEN, session.idToken)
+            .putString(SharedPreferencesSessionStore.LEGACY_KEY_REFRESH_TOKEN, session.refreshToken)
+            .putString(SharedPreferencesSessionStore.LEGACY_KEY_GIGYA_JWT, session.gigyaJwt)
+            .putInt(SharedPreferencesSessionStore.LEGACY_KEY_EXPIRY_SEC, session.expiryTimeSec)
+            .putString(SharedPreferencesSessionStore.LEGACY_KEY_EMAIL, session.userEmail)
+            .putString(SharedPreferencesSessionStore.LEGACY_KEY_FIRST_NAME, session.firstName)
+            .putString(SharedPreferencesSessionStore.LEGACY_KEY_LAST_NAME, session.lastName)
+            .putString(SharedPreferencesSessionStore.LEGACY_KEY_REGION, session.region.code)
+            .commit()
     }
 
     @Test
@@ -38,17 +97,6 @@ class SharedPreferencesSessionStoreTest {
         assertTrue(deviceId.isNotBlank())
         assertEquals(deviceId, sessionStore.getDeviceId())
 
-        val session = LucidSession(
-            uid = "uid-gravity-900",
-            idToken = "id-token-abc",
-            refreshToken = "refresh-token-xyz",
-            gigyaJwt = "gigya-token-123",
-            expiryTimeSec = 1990000000,
-            userEmail = "gravity.owner@lucidmotors.com",
-            firstName = "Morgan",
-            lastName = "Blake",
-            region = LucidRegion.SA
-        )
         sessionStore.saveSession(session)
         sessionStore.setSelectedVehicleId("veh-gravity-sa-1")
         sessionStore.setFahrenheitPreferred(false)
@@ -64,5 +112,102 @@ class SharedPreferencesSessionStoreTest {
         // Device ID and temperature unit preference remain intact across sign-out
         assertEquals(deviceId, sessionStore.getDeviceId())
         assertFalse(sessionStore.isFahrenheitPreferred())
+    }
+
+    @Test
+    fun savedSession_isReadBackByANewStore_afterAnAppRestart() {
+        sessionStore.saveSession(session)
+
+        val afterRestart = SharedPreferencesSessionStore(context, cipher)
+        assertEquals(session, afterRestart.loadSession())
+    }
+
+    @Test
+    fun savedSession_isNotStoredInPlainText() {
+        sessionStore.saveSession(session)
+
+        val stored = storedText()
+        assertTrue(stored.contains(SharedPreferencesSessionStore.KEY_SESSION_BLOB))
+        listOf(session.idToken, session.refreshToken, session.gigyaJwt, session.userEmail, session.uid).forEach {
+            assertFalse("\"$it\" is readable in the preferences file", stored.contains(it))
+        }
+    }
+
+    @Test
+    fun plainTextSessionFromAnOlderVersion_isKeptAndReStoredEncrypted() {
+        writeLegacyPlainTextSession()
+
+        // The user stays signed in after the update...
+        assertEquals(session, sessionStore.loadSession())
+
+        // ...and the plain text copy is gone.
+        val stored = storedText()
+        assertFalse(prefs.contains(SharedPreferencesSessionStore.LEGACY_KEY_ID_TOKEN))
+        assertFalse(prefs.contains(SharedPreferencesSessionStore.LEGACY_KEY_REFRESH_TOKEN))
+        assertFalse(stored.contains(session.idToken))
+        assertFalse(stored.contains(session.refreshToken))
+        assertEquals(session, SharedPreferencesSessionStore(context, cipher).loadSession())
+    }
+
+    @Test
+    fun plainTextSessionFromAnOlderVersion_isRemovedEvenWhenItCannotBeEncrypted() {
+        writeLegacyPlainTextSession()
+        cipher.available = false
+
+        // Still signed in for this run, from memory only.
+        assertEquals(session, sessionStore.loadSession())
+        assertFalse(storedText().contains(session.idToken))
+        assertNull(SharedPreferencesSessionStore(context, cipher).loadSession())
+    }
+
+    @Test
+    fun sessionThatCannotBeDecrypted_meansSignedOut_andIsRemoved() {
+        prefs.edit().putString(SharedPreferencesSessionStore.KEY_SESSION_BLOB, "not-a-session").commit()
+
+        assertNull(sessionStore.loadSession())
+        assertFalse(prefs.contains(SharedPreferencesSessionStore.KEY_SESSION_BLOB))
+    }
+
+    @Test
+    fun whenEncryptionIsUnavailable_sessionIsKeptInMemoryOnly() {
+        cipher.available = false
+        sessionStore.saveSession(session)
+
+        assertEquals(session, sessionStore.loadSession())
+        assertFalse(prefs.contains(SharedPreferencesSessionStore.KEY_SESSION_BLOB))
+        assertFalse(storedText().contains(session.idToken))
+        assertNull(SharedPreferencesSessionStore(context, cipher).loadSession())
+    }
+
+    @Test
+    fun clearSession_removesEncryptedAndPlainTextCopies() {
+        writeLegacyPlainTextSession()
+        sessionStore.saveSession(session)
+        sessionStore.clearSession()
+
+        assertNull(sessionStore.loadSession())
+        assertNull(SharedPreferencesSessionStore(context, cipher).loadSession())
+        assertFalse(prefs.contains(SharedPreferencesSessionStore.KEY_SESSION_BLOB))
+        assertFalse(prefs.contains(SharedPreferencesSessionStore.LEGACY_KEY_ID_TOKEN))
+    }
+
+    @Test
+    fun screenLockRequirement_isOnByDefault_andSurvivesSignOut() {
+        assertTrue(sessionStore.isScreenLockRequired())
+
+        sessionStore.setScreenLockRequired(false)
+        sessionStore.clearSession()
+
+        assertFalse(sessionStore.isScreenLockRequired())
+        assertFalse(SharedPreferencesSessionStore(context, cipher).isScreenLockRequired())
+    }
+
+    @Test
+    fun sessionJson_roundTrips_andRejectsGarbage() {
+        with(SharedPreferencesSessionStore) {
+            assertEquals(session, sessionFromJson(session.toJson()))
+            assertNull(sessionFromJson("{"))
+            assertNull(sessionFromJson("{\"uid\":\"u\"}"))
+        }
     }
 }

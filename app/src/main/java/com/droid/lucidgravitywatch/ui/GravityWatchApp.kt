@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.Button
@@ -53,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,10 +64,14 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -106,6 +113,7 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         onLogin = viewModel::login,
         onOpenPage = viewModel::openPage,
         onToggleTemperatureUnit = viewModel::toggleTemperatureUnit,
+        onToggleScreenLockRequired = viewModel::toggleScreenLockRequired,
         onToggleWatchBezelFrame = viewModel::toggleWatchBezelFrame,
         onRefresh = viewModel::refreshVehicles,
         onWakeVehicle = viewModel::wakeVehicle,
@@ -140,6 +148,7 @@ fun GravityWatchScreen(
     onLogin: (String, String, LucidRegion) -> Unit,
     onOpenPage: (WatchPage) -> Unit = {},
     onToggleTemperatureUnit: () -> Unit = {},
+    onToggleScreenLockRequired: () -> Unit = {},
     onToggleWatchBezelFrame: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onWakeVehicle: () -> Unit = {},
@@ -286,6 +295,12 @@ fun GravityWatchScreen(
                                     onHonkHorn = onHonkHorn,
                                     onFlashLights = onFlashLights
                                 )
+                                WatchPage.SETTINGS -> SettingsPage(
+                                    uiState = uiState,
+                                    onToggleTemperatureUnit = onToggleTemperatureUnit,
+                                    onToggleScreenLockRequired = onToggleScreenLockRequired,
+                                    onLogout = onLogout
+                                )
                                 WatchPage.HOME -> Unit
                             }
                         }
@@ -375,7 +390,8 @@ private fun LucidWatchLoginView(
     onLogin: (String, String, LucidRegion) -> Unit
 ) {
     var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
+    // Not saveable: saved instance state is kept by the system and may be written to disk.
+    var password by remember { mutableStateOf("") }
     var isPasswordStep by rememberSaveable { mutableStateOf(false) }
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -715,9 +731,23 @@ private fun SimplifiedWatchDashboard(
                 .padding(top = topHeaderPadding)
                 .testTag("charge_level_header")
         ) {
+            // Tapping the battery level opens Settings (units, sign-out). It is a plain tap target
+            // rather than Modifier.clickable so the readouts inside stay separate nodes, and it
+            // works whatever state the car or the controls are in.
+            val openSettings by rememberUpdatedState { onOpenPage(WatchPage.SETTINGS) }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .pointerInput(Unit) { detectTapGestures(onTap = { openSettings() }) }
+                    .semantics {
+                        role = Role.Button
+                        onClick(label = "Settings") {
+                            openSettings()
+                            true
+                        }
+                    }
+                    .testTag("settings_entry")
             ) {
                 Icon(
                     imageVector = if (isCharging) Icons.Default.BatteryChargingFull else Icons.Default.BatteryFull,
@@ -735,6 +765,13 @@ private fun SimplifiedWatchDashboard(
                     lineHeight = 28.8.sp,
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.testTag("charge_level_text")
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = null,
+                    tint = LucidSilver,
+                    modifier = Modifier.size(14.dp)
                 )
             }
             val showChargingPower = vehicle.chargeState.isCablePluggedIn ||
