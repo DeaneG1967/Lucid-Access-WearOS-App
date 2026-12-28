@@ -532,7 +532,6 @@ class GravityWatchViewModel(
             delay(maxMs)
             stopFastPollUntil("time cap")
         }
-        activateFastPolling()
     }
 
     private fun stopFastPollUntil(reason: String) {
@@ -556,7 +555,7 @@ class GravityWatchViewModel(
     }
 
     private fun startRateLimitBackoff() {
-        if (rateLimitBackoffJob?.isActive == true) return
+        rateLimitBackoffJob?.cancel()
         AppLog.w(TAG) { "Rate limited by Lucid Cloud; polling every ${RATE_LIMITED_POLL_INTERVAL_MS / 1000}s for ${RATE_LIMIT_BACKOFF_MS / 1000}s" }
         rateLimitBackoffJob = viewModelScope.launch { delay(RATE_LIMIT_BACKOFF_MS) }
     }
@@ -1201,6 +1200,12 @@ class GravityWatchViewModel(
                     clearExpectedChanges()
                 }
                 if (fastPollUntilAction == actionLabel) stopFastPollUntil("command failed")
+                if (awaitsStateChange) fastPollWindowJob?.cancel()
+                val limited = err.isRateLimit()
+                if (limited) startRateLimitBackoff()
+                if ((limited || awaitsStateChange) && waitingForPoll && pollingJob?.isActive == true) {
+                    startPollingLoop(pollImmediately = false)
+                }
                 _uiState.update { it.copy(isCommandPending = false, statusBanner = null) }
                 showCommandError("$actionLabel failed: ${userFacingError(err)}")
                 releaseControlsIfSettled()
@@ -1691,6 +1696,11 @@ class GravityWatchViewModel(
         // The car has taken the command once it reports a starting stage (Connecting ... Preparing),
         // which can last a while before Charging: release the controls then, but keep polling fast
         // until it is actually charging.
+        // Register before dispatch because Main.immediate can report failure inline.
+        pollFastUntil(CHARGE_START_FAST_POLL_MAX_MS, forAction = "Starting Charge") {
+            it.chargeState.isActivelyCharging || !it.chargeState.isCablePluggedIn ||
+                it.chargeState == ChargeState.CHARGING_END_ERROR
+        }
         executeConfirmedCommand(
             current,
             actionLabel = "Starting Charge",
@@ -1698,10 +1708,6 @@ class GravityWatchViewModel(
             isMet = { it.chargeState.isActivelyCharging || it.chargeState.isStartingCharge }
         ) { vehicle ->
             repository.setChargingActive(vehicle, true)
-        }
-        pollFastUntil(CHARGE_START_FAST_POLL_MAX_MS, forAction = "Starting Charge") {
-            it.chargeState.isActivelyCharging || !it.chargeState.isCablePluggedIn ||
-                it.chargeState == ChargeState.CHARGING_END_ERROR
         }
     }
 

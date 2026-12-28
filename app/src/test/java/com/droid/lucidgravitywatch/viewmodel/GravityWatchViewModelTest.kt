@@ -2304,6 +2304,30 @@ class GravityWatchViewModelTest {
 
 
     @Test
+    fun rateLimitedCommand_delaysTheNextScheduledRead() = runTest {
+        val repo = awakeUnlockableRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            val before = repo.fetchStateCount
+            repo.nextHornError = LucidApiException(8, "rate limited")
+            viewModel.honkHorn()
+            runCurrent()
+            advanceTimeBy(GravityWatchViewModel.RATE_LIMITED_POLL_INTERVAL_MS - 1)
+            runCurrent()
+            assertEquals(before, repo.fetchStateCount)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(before + 1, repo.fetchStateCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
     fun startChargingThatFails_doesNotKeepPollingEverySecond() = runTest {
         val repo = FakeLucidVehicleRepository().apply {
             snapshot = snapshot.copy(powerState = PowerState.CLOUD_1, chargeState = ChargeState.CABLE_CONNECTED)
@@ -2318,6 +2342,11 @@ class GravityWatchViewModelTest {
             viewModel.setCharging(true)
             runCurrent()
             assertEquals(1, repo.chargingCommandCount)
+            assertEquals(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS, viewModel.uiState.value.currentPollIntervalMs)
+            val before = repo.fetchStateCount
+            advanceTimeBy(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS - 1)
+            runCurrent()
+            assertEquals(before, repo.fetchStateCount)
 
             // Past the usual ten seconds of fast polling after a command; the two minutes kept
             // for a charge that is starting are not due, because nothing is starting.
