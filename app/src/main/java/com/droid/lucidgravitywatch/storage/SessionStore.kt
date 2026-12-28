@@ -24,6 +24,10 @@ interface SessionStore {
      */
     fun isScreenLockRequired(): Boolean
     fun setScreenLockRequired(required: Boolean)
+
+    /** Whether opening the app wakes a sleeping car by itself. On by default. */
+    fun isWakeOnOpenEnabled(): Boolean
+    fun setWakeOnOpenEnabled(enabled: Boolean)
 }
 
 /**
@@ -145,6 +149,12 @@ class SharedPreferencesSessionStore(
         prefs.edit { putBoolean(KEY_REQUIRE_SCREEN_LOCK, required) }
     }
 
+    override fun isWakeOnOpenEnabled(): Boolean = prefs.getBoolean(KEY_WAKE_ON_OPEN, true)
+
+    override fun setWakeOnOpenEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_WAKE_ON_OPEN, enabled) }
+    }
+
     companion object {
         const val PREFS_NAME = "lucid_gravity_watch_session"
         internal const val KEY_SESSION_BLOB = "session_v2"
@@ -172,6 +182,7 @@ class SharedPreferencesSessionStore(
         private const val KEY_SELECTED_VEHICLE_ID = "selected_vehicle_id"
         private const val KEY_USE_FAHRENHEIT = "use_fahrenheit"
         private const val KEY_REQUIRE_SCREEN_LOCK = "require_screen_lock"
+        private const val KEY_WAKE_ON_OPEN = "wake_on_open"
 
         internal fun LucidSession.toJson(): String = JSONObject()
             .put("uid", uid)
@@ -210,6 +221,7 @@ class InMemorySessionStore : SessionStore {
     private var selectedVehicleId: String? = null
     private var useFahrenheit: Boolean = true
     private var requireScreenLock: Boolean = true
+    private var wakeOnOpen: Boolean = true
 
     override fun saveSession(session: LucidSession) {
         this.session = session
@@ -240,5 +252,11 @@ class InMemorySessionStore : SessionStore {
 
     override fun setScreenLockRequired(required: Boolean) {
         requireScreenLock = required
+    }
+
+    override fun isWakeOnOpenEnabled(): Boolean = wakeOnOpen
+
+    override fun setWakeOnOpenEnabled(enabled: Boolean) {
+        wakeOnOpen = enabled
     }
 }

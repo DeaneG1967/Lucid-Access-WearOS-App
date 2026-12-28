@@ -49,6 +49,7 @@ class GravityWatchViewModelTest {
         var currentSession: LucidSession? = null
         var useFahrenheit: Boolean = true
         var requireLock: Boolean = true
+        var wakeOnOpenPref: Boolean = true
         /** Sessions passed to revokeSession (the remote sign-out). */
         val revokedSessions = mutableListOf<LucidSession>()
         /** Thrown by the next fetchVehicles call, then cleared. */
@@ -136,6 +137,11 @@ class GravityWatchViewModelTest {
         override fun isScreenLockRequired(): Boolean = requireLock
         override fun setScreenLockRequired(required: Boolean) {
             requireLock = required
+        }
+
+        override fun isWakeOnOpenEnabled(): Boolean = wakeOnOpenPref
+        override fun setWakeOnOpenEnabled(enabled: Boolean) {
+            wakeOnOpenPref = enabled
         }
 
         override fun getSelectedVehicleId(): String? = currentSelectedVehicleId
@@ -1901,5 +1907,167 @@ class GravityWatchViewModelTest {
         viewModel.refreshVehicles()
         advanceUntilIdle()
         assertEquals("Bad reply from cloud", viewModel.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun hungPoll_isAbandoned_andPollingCarriesOn() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+
+            // The next request gets no answer at all.
+            repo.fetchGate = CompletableDeferred()
+            advanceTimeBy(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS)
+            runCurrent()
+            val fetchesWhileHung = repo.fetchStateCount
+            advanceTimeBy(GravityWatchViewModel.POLL_TIMEOUT_MS - 1)
+            runCurrent()
+            assertNull(viewModel.uiState.value.errorMessage)
+
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals("Network timed out", viewModel.uiState.value.errorMessage)
+            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+
+            // The loop was not stuck behind it: the next poll goes out and succeeds.
+            repo.fetchGate = null
+            advanceTimeBy(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS)
+            runCurrent()
+            assertTrue(repo.fetchStateCount > fetchesWhileHung)
+            assertNull(viewModel.uiState.value.errorMessage)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun pollsThatKeepFailing_areSpacedOut_andGoBackToNormalOnSuccess() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+
+            // Lucid Cloud is down for two minutes. Unthrottled that is 40 polls.
+            repo.shouldFailRequests = true
+            val before = repo.fetchStateCount
+            advanceTimeBy(120_000L)
+            runCurrent()
+            val failedPolls = repo.fetchStateCount - before
+            assertTrue("polled $failedPolls times while failing", failedPolls in 5..9)
+            assertEquals(
+                GravityWatchViewModel.MAX_FAILURE_BACKOFF_MS,
+                viewModel.uiState.value.currentPollIntervalMs
+            )
+
+            // Back up: the next poll succeeds and the normal pace returns.
+            repo.shouldFailRequests = false
+            advanceTimeBy(GravityWatchViewModel.MAX_FAILURE_BACKOFF_MS)
+            runCurrent()
+            assertNull(viewModel.uiState.value.errorMessage)
+            val recovered = repo.fetchStateCount
+            advanceTimeBy(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS * 3)
+            runCurrent()
+            assertEquals(recovered + 3, repo.fetchStateCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun carThatDoesNotWake_isNotSentWakeUpsForever() = runTest {
+        val repo = FakeLucidVehicleRepository().apply { wakeHasNoEffect = true }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
+
+            // The app stays on screen for ten minutes next to a car that is out of coverage.
+            advanceTimeBy(600_000L)
+            runCurrent()
+            assertEquals(GravityWatchViewModel.MAX_AUTO_WAKE_ATTEMPTS, repo.wakeCount)
+            assertEquals("Car asleep", viewModel.uiState.value.controlsLockedReason)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+            // ...and it is no longer polled every second.
+            assertEquals(
+                GravityWatchViewModel.IDLE_POLL_INTERVAL_MS,
+                viewModel.uiState.value.currentPollIntervalMs
+            )
+
+            // Asking by hand always sends a wake-up.
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(GravityWatchViewModel.MAX_AUTO_WAKE_ATTEMPTS + 1, repo.wakeCount)
+            assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
+            assertFalse(viewModel.uiState.value.canWakeManually)
+
+            // Looking at the watch again allows a new round.
+            advanceTimeBy(600_000L)
+            runCurrent()
+            val afterManual = repo.wakeCount
+            viewModel.setInteractivePowerState(false)
+            runCurrent()
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(afterManual + 1, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun wakeOnOpenOff_leavesTheCarAsleepUntilTheUserAsks() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            wakeOnOpenPref = false
+            wakeHasNoEffect = true
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            advanceTimeBy(120_000L)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.wakeOnOpen)
+            assertEquals(0, repo.wakeCount)
+            assertEquals("Car asleep", viewModel.uiState.value.controlsLockedReason)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+
+            // One tap, one wake-up; when it does not help the status goes back to "Car asleep".
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
+            advanceTimeBy(120_000L)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertEquals("Car asleep", viewModel.uiState.value.controlsLockedReason)
+
+            // The setting can be switched back on, and is stored.
+            viewModel.toggleWakeOnOpen()
+            assertTrue(viewModel.uiState.value.wakeOnOpen)
+            assertTrue(repo.wakeOnOpenPref)
+            advanceTimeBy(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS)
+            runCurrent()
+            assertEquals(2, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
     }
 }

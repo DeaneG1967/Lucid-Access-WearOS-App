@@ -37,6 +37,10 @@ interface LucidVehicleRepository {
     fun isScreenLockRequired(): Boolean = true
     fun setScreenLockRequired(required: Boolean) {}
 
+    /** See [SessionStore.isWakeOnOpenEnabled]. */
+    fun isWakeOnOpenEnabled(): Boolean = true
+    fun setWakeOnOpenEnabled(enabled: Boolean) {}
+
     suspend fun login(
         email: String,
         password: String,
@@ -140,6 +144,12 @@ class LucidCloudVehicleRepository(
 
     override fun setScreenLockRequired(required: Boolean) {
         sessionStore.setScreenLockRequired(required)
+    }
+
+    override fun isWakeOnOpenEnabled(): Boolean = sessionStore.isWakeOnOpenEnabled()
+
+    override fun setWakeOnOpenEnabled(enabled: Boolean) {
+        sessionStore.setWakeOnOpenEnabled(enabled)
     }
 
     override suspend fun login(

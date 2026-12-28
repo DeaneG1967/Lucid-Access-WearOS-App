@@ -3,8 +3,9 @@ package com.droid.lucidgravitywatch.network
 import com.droid.lucidgravitywatch.model.LucidRegion
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.util.AppLog
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Interceptor
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
@@ -12,6 +13,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.Response
 import okio.BufferedSink
 import java.io.IOException
 import java.net.URLDecoder
@@ -108,7 +110,7 @@ class OkHttpLucidGrpcTransport(
         requestProtobuf: ByteArray,
         bearerToken: String?,
         extraHeaders: Map<String, String>
-    ): ByteArray = withContext(Dispatchers.IO) {
+    ): ByteArray {
         val normalizedMethod = if (serviceMethod.startsWith("/")) serviceMethod else "/$serviceMethod"
         val url = if (baseUrlOverride != null) {
             "${baseUrlOverride.trimEnd('/')}$normalizedMethod"
@@ -148,76 +150,106 @@ class OkHttpLucidGrpcTransport(
         }
         val startedAtMs = System.currentTimeMillis()
 
-        try {
-            client.newCall(requestBuilder.build()).execute().use { response ->
-                val elapsedMs = System.currentTimeMillis() - startedAtMs
-                if (!response.isSuccessful) {
-                    AppLog.w(TAG) { "← $normalizedMethod HTTP ${response.code} (${elapsedMs}ms)" }
-                    // An HTTP status is not a gRPC status (HTTP 401 is not gRPC 401): use the
-                    // service's own status when it sent one, else the one the HTTP code stands for.
-                    val status = response.header("grpc-status")?.toIntOrNull()?.takeIf { it != 0 }
-                        ?: GrpcStatus.fromHttpStatus(response.code)
-                    throw LucidApiException(
-                        grpcStatus = status,
-                        message = "Lucid Cloud HTTP ${response.code}",
-                        httpStatus = response.code
-                    )
-                }
-                val contentType = response.header("content-type").orEmpty()
-                if (!contentType.startsWith("application/grpc", ignoreCase = true)) {
-                    // Something other than Lucid's service answered, e.g. a Wi-Fi sign-in page.
-                    AppLog.w(TAG) { "← $normalizedMethod not a gRPC response (${elapsedMs}ms)" }
-                    throw LucidApiException(
-                        grpcStatus = GrpcStatus.UNAVAILABLE,
-                        message = "Lucid Cloud did not answer (unexpected response type)",
-                        httpStatus = response.code
-                    )
+        // Asynchronous and cancellable: when the caller is cancelled (the app is left, a poll
+        // times out) the request is aborted instead of holding a thread and the radio until the
+        // network gives up.
+        val call = client.newCall(requestBuilder.build())
+        return suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    val elapsedMs = System.currentTimeMillis() - startedAtMs
+                    AppLog.w(TAG) {
+                        "✕ $normalizedMethod network failure after ${elapsedMs}ms: ${e.javaClass.simpleName}"
+                    }
+                    continuation.resumeWith(Result.failure(e))
                 }
 
-                val bodyBytes = readBody(response)
-
-                val trailerStatus = runCatching { response.trailers()["grpc-status"] }.getOrNull()
-                val headerStatus = response.header("grpc-status")
-                val grpcStatus = (trailerStatus ?: headerStatus)?.toIntOrNull() ?: 0
-
-                if (grpcStatus != 0) {
-                    val rawMessage = runCatching { response.trailers()["grpc-message"] }.getOrNull()
-                        ?: response.header("grpc-message")
-                        ?: "gRPC status code $grpcStatus"
-                    val decodedMessage = runCatching {
-                        URLDecoder.decode(rawMessage, "UTF-8")
-                    }.getOrDefault(rawMessage)
-                    AppLog.w(TAG) { "← $normalizedMethod grpc-status=$grpcStatus (${elapsedMs}ms)" }
-                    AppLog.i(TAG) { "← $normalizedMethod grpc-message=\"$decodedMessage\"" }
-                    throw LucidApiException(
-                        grpcStatus = grpcStatus,
-                        message = "Lucid Cloud API Error ($grpcStatus): $decodedMessage"
-                    )
+                override fun onResponse(call: Call, response: Response) {
+                    val result = runCatching {
+                        response.use { readResponse(it, normalizedMethod, startedAtMs, redactPayloads) }
+                    }
+                    result.exceptionOrNull()?.let { err ->
+                        if (err is IOException && err !is LucidApiException) {
+                            val elapsedMs = System.currentTimeMillis() - startedAtMs
+                            AppLog.w(TAG) {
+                                "✕ $normalizedMethod network failure after ${elapsedMs}ms: ${err.javaClass.simpleName}"
+                            }
+                        }
+                    }
+                    continuation.resumeWith(result)
                 }
-
-                val decoded = try {
-                    LucidProtobufCodec.decodeGrpcFrame(bodyBytes)
-                } catch (err: Exception) {
-                    // Cut short or not what it claims to be: an error, never a partial result.
-                    AppLog.w(TAG) { "← $normalizedMethod unreadable response (${elapsedMs}ms)" }
-                    throw LucidApiException(
-                        grpcStatus = GrpcStatus.INTERNAL,
-                        message = "Lucid Cloud sent an unreadable response",
-                        cause = err
-                    )
-                }
-                AppLog.i(TAG) {
-                    "← $normalizedMethod OK (${elapsedMs}ms) response=${describePayload(decoded, redactPayloads)}"
-                }
-                decoded
-            }
-        } catch (err: LucidApiException) {
-            throw err
-        } catch (err: IOException) {
-            val elapsedMs = System.currentTimeMillis() - startedAtMs
-            AppLog.w(TAG) { "✕ $normalizedMethod network failure after ${elapsedMs}ms: ${err.javaClass.simpleName}" }
-            throw err
+            })
         }
+    }
+
+    /** The message in [response], or a [LucidApiException] describing why there is none. */
+    private fun readResponse(
+        response: Response,
+        normalizedMethod: String,
+        startedAtMs: Long,
+        redactPayloads: Boolean
+    ): ByteArray {
+        val elapsedMs = System.currentTimeMillis() - startedAtMs
+        if (!response.isSuccessful) {
+            AppLog.w(TAG) { "← $normalizedMethod HTTP ${response.code} (${elapsedMs}ms)" }
+            // An HTTP status is not a gRPC status (HTTP 401 is not gRPC 401): use the
+            // service's own status when it sent one, else the one the HTTP code stands for.
+            val status = response.header("grpc-status")?.toIntOrNull()?.takeIf { it != 0 }
+                ?: GrpcStatus.fromHttpStatus(response.code)
+            throw LucidApiException(
+                grpcStatus = status,
+                message = "Lucid Cloud HTTP ${response.code}",
+                httpStatus = response.code
+            )
+        }
+        val contentType = response.header("content-type").orEmpty()
+        if (!contentType.startsWith("application/grpc", ignoreCase = true)) {
+            // Something other than Lucid's service answered, e.g. a Wi-Fi sign-in page.
+            AppLog.w(TAG) { "← $normalizedMethod not a gRPC response (${elapsedMs}ms)" }
+            throw LucidApiException(
+                grpcStatus = GrpcStatus.UNAVAILABLE,
+                message = "Lucid Cloud did not answer (unexpected response type)",
+                httpStatus = response.code
+            )
+        }
+
+        val bodyBytes = readBody(response)
+
+        val trailerStatus = runCatching { response.trailers()["grpc-status"] }.getOrNull()
+        val headerStatus = response.header("grpc-status")
+        val grpcStatus = (trailerStatus ?: headerStatus)?.toIntOrNull() ?: 0
+
+        if (grpcStatus != 0) {
+            val rawMessage = runCatching { response.trailers()["grpc-message"] }.getOrNull()
+                ?: response.header("grpc-message")
+                ?: "gRPC status code $grpcStatus"
+            val decodedMessage = runCatching {
+                URLDecoder.decode(rawMessage, "UTF-8")
+            }.getOrDefault(rawMessage)
+            AppLog.w(TAG) { "← $normalizedMethod grpc-status=$grpcStatus (${elapsedMs}ms)" }
+            AppLog.i(TAG) { "← $normalizedMethod grpc-message=\"$decodedMessage\"" }
+            throw LucidApiException(
+                grpcStatus = grpcStatus,
+                message = "Lucid Cloud API Error ($grpcStatus): $decodedMessage"
+            )
+        }
+
+        val decoded = try {
+            LucidProtobufCodec.decodeGrpcFrame(bodyBytes)
+        } catch (err: Exception) {
+            // Cut short or not what it claims to be: an error, never a partial result.
+            AppLog.w(TAG) { "← $normalizedMethod unreadable response (${elapsedMs}ms)" }
+            throw LucidApiException(
+                grpcStatus = GrpcStatus.INTERNAL,
+                message = "Lucid Cloud sent an unreadable response",
+                cause = err
+            )
+        }
+        AppLog.i(TAG) {
+            "← $normalizedMethod OK (${elapsedMs}ms) response=${describePayload(decoded, redactPayloads)}"
+        }
+        return decoded
     }
 
     companion object {
@@ -225,10 +257,14 @@ class OkHttpLucidGrpcTransport(
         private const val MAX_LOGGED_PAYLOAD_BYTES = 1024
         private const val HEX_DIGITS = "0123456789abcdef"
 
+        const val CONNECT_TIMEOUT_SECONDS = 10L
+        const val READ_TIMEOUT_SECONDS = 15L
+        const val CALL_TIMEOUT_SECONDS = 25L
+
         /** Largest response body accepted. Real responses are a few kilobytes. */
         const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024
 
-        private fun readBody(response: okhttp3.Response): ByteArray {
+        private fun readBody(response: Response): ByteArray {
             val source = response.body?.source() ?: return ByteArray(0)
             if (source.request(MAX_RESPONSE_BYTES + 1)) {
                 throw LucidApiException(
@@ -272,9 +308,13 @@ class OkHttpLucidGrpcTransport(
         fun defaultOkHttpClient(): OkHttpClient {
             return OkHttpClient.Builder()
                 .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-                .connectTimeout(20, TimeUnit.SECONDS)
-                .readTimeout(25, TimeUnit.SECONDS)
-                .writeTimeout(20, TimeUnit.SECONDS)
+                // Calls normally answer in well under a second. Long waits freeze the watch's
+                // controls and keep its radio up, so give up early; callTimeout bounds the whole
+                // exchange, whatever stage it hangs in.
+                .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .writeTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .addNetworkInterceptor(GRPC_HEADER_SANITIZER)
                 .build()
         }

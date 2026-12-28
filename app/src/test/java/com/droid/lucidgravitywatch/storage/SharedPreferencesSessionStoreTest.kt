@@ -203,6 +203,16 @@ class SharedPreferencesSessionStoreTest {
     }
 
     @Test
+    fun wakeOnOpen_isOnByDefault_andSurvivesSignOut() {
+        assertTrue(sessionStore.isWakeOnOpenEnabled())
+
+        sessionStore.setWakeOnOpenEnabled(false)
+        sessionStore.clearSession()
+
+        assertFalse(SharedPreferencesSessionStore(context, cipher).isWakeOnOpenEnabled())
+    }
+
+    @Test
     fun sessionJson_roundTrips_andRejectsGarbage() {
         with(SharedPreferencesSessionStore) {
             assertEquals(session, sessionFromJson(session.toJson()))

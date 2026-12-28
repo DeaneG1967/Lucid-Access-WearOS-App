@@ -31,10 +31,13 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -73,6 +76,8 @@ data class GravityWatchUiState(
     val useFahrenheit: Boolean = true,
     /** Opening commands (unlock, frunk, trunk, vent windows, charge port) need a watch screen lock. */
     val requireScreenLock: Boolean = true,
+    /** Opening the app wakes a sleeping car by itself; when off the user taps "Car asleep". */
+    val wakeOnOpen: Boolean = true,
     val watchBezelFrameEnabled: Boolean = true,
     val currentPage: WatchPage = WatchPage.HOME,
     val userEmail: String = "",
@@ -137,6 +142,11 @@ data class GravityWatchUiState(
 
     val areControlsLocked: Boolean
         get() = controlsLockedReason != null
+
+    /** The car is asleep and nothing is trying to wake it: the user can ask for a wake-up. */
+    val canWakeManually: Boolean
+        get() = activeVehicle != null && awaitingVehicleStateLabel == null && !isCommandPending &&
+            hasFreshTelemetry && !isVehicleReachable && !isWakingVehicle
 }
 
 /**
@@ -204,6 +214,17 @@ class GravityWatchViewModel(
         private const val CONFIRMATION_TIMEOUT_TICK_MS = 1_000L
         const val WAKE_RETRY_INTERVAL_MS = 30_000L
         /**
+         * Automatic wake-ups sent in a row while the car stays unreachable. After these the app
+         * stops trying (and drops back to idle polling) until the user asks, or looks at the watch
+         * again: a car out of coverage would otherwise be sent a wake-up every 30 s, and polled
+         * every second, for as long as the app is on screen.
+         */
+        const val MAX_AUTO_WAKE_ATTEMPTS = 3
+        /** A poll that takes longer than this is abandoned and counted as failed. */
+        const val POLL_TIMEOUT_MS = 10_000L
+        /** Longest wait between polls while they keep failing. */
+        const val MAX_FAILURE_BACKOFF_MS = 30_000L
+        /**
          * A car counts as online when two consecutive new reports are at most this far apart in
          * Lucid's server clock. Awake and charging cars report every 1-3 s; a sleeping car's report
          * time stayed frozen for 78 s of polling, so one check-in alone never qualifies.
@@ -267,6 +288,10 @@ class GravityWatchViewModel(
     private var settlingCommandFailed: Boolean = false
     /** When the car's state was last fetched successfully ([elapsedRealtimeMs]). */
     private var lastFetchSuccessAtMs: Long? = null
+    /** Polls that failed in a row; spaces the next ones out (see [failureBackoffMs]). */
+    private var consecutivePollFailures: Int = 0
+    /** Automatic wake-ups sent since the car was last reachable (see [MAX_AUTO_WAKE_ATTEMPTS]). */
+    private var autoWakeAttempts: Int = 0
     private var vehicleListJob: Job? = null
     /**
      * Keeps polling at [FAST_POLL_INTERVAL_MS] until a poll satisfies this (or its time cap runs
@@ -300,8 +325,11 @@ class GravityWatchViewModel(
         val session = repository.getActiveSession()
         val useF = repository.isFahrenheitPreferred()
         val requireLock = repository.isScreenLockRequired()
+        val wakeOnOpen = repository.isWakeOnOpenEnabled()
         if (session == null) {
-            _uiState.update { it.copy(useFahrenheit = useF, requireScreenLock = requireLock) }
+            _uiState.update {
+                it.copy(useFahrenheit = useF, requireScreenLock = requireLock, wakeOnOpen = wakeOnOpen)
+            }
             return
         }
         AppLog.i(TAG) { "Restoring saved session (${session.region})" }
@@ -312,6 +340,7 @@ class GravityWatchViewModel(
                 selectedRegion = session.region,
                 useFahrenheit = useF,
                 requireScreenLock = requireLock,
+                wakeOnOpen = wakeOnOpen,
                 userEmail = session.userEmail,
                 userDisplayName = listOf(session.firstName, session.lastName)
                     .filter { part -> part.isNotBlank() }
@@ -352,6 +381,9 @@ class GravityWatchViewModel(
 
         if (interactive && !wasInteractive) {
             markTelemetryStaleIfOld()
+            // The user is looking again: try at once, and allow a new round of wake-ups.
+            consecutivePollFailures = 0
+            autoWakeAttempts = 0
             startPollingLoop(pollImmediately = true)
         } else if (pollingJob?.isActive != true) {
             startPollingLoop(pollImmediately = interactive)
@@ -408,12 +440,26 @@ class GravityWatchViewModel(
         confirmationTimeoutJob = null
     }
 
-    private fun resolvePollIntervalMs(): Long = when {
-        rateLimitBackoffJob?.isActive == true -> RATE_LIMITED_POLL_INTERVAL_MS
-        !_uiState.value.isInteractive -> AMBIENT_POLL_INTERVAL_MS
-        fastPollWindowJob?.isActive == true || fastPollUntil != null || _uiState.value.isWakingVehicle ||
-            wakeSettle.isSettling -> FAST_POLL_INTERVAL_MS
-        else -> IDLE_POLL_INTERVAL_MS
+    private fun resolvePollIntervalMs(): Long {
+        val normal = when {
+            rateLimitBackoffJob?.isActive == true -> RATE_LIMITED_POLL_INTERVAL_MS
+            !_uiState.value.isInteractive -> AMBIENT_POLL_INTERVAL_MS
+            fastPollWindowJob?.isActive == true || fastPollUntil != null || _uiState.value.isWakingVehicle ||
+                wakeSettle.isSettling -> FAST_POLL_INTERVAL_MS
+            else -> IDLE_POLL_INTERVAL_MS
+        }
+        return maxOf(normal, failureBackoffMs())
+    }
+
+    /**
+     * Extra spacing while polls keep failing (no network, Lucid Cloud down): 3 s after the second
+     * failure in a row, then 6, 12, 24 and at most [MAX_FAILURE_BACKOFF_MS]. One failure alone
+     * changes nothing, and the first success ends it.
+     */
+    private fun failureBackoffMs(): Long {
+        if (consecutivePollFailures < 2) return 0L
+        val doublings = (consecutivePollFailures - 2).coerceAtMost(4)
+        return (IDLE_POLL_INTERVAL_MS shl doublings).coerceAtMost(MAX_FAILURE_BACKOFF_MS)
     }
 
     /**
@@ -512,15 +558,19 @@ class GravityWatchViewModel(
     private suspend fun fetchAndApplyVehicleState(source: String, refreshVehicleList: Boolean = false): Boolean {
         try {
             val activeVehicle = _uiState.value.activeVehicle
-            val fetched = if (activeVehicle != null && !refreshVehicleList) {
-                // Fields a response leaves out are filled from the car's last report as received,
-                // not from what is displayed (which may be a held port state).
-                val base = wakeSettle.lastRawReport(activeVehicle.vehicleId) ?: activeVehicle
-                val updated = repository.fetchVehicleState(base)
-                _uiState.value.vehicles.map { if (it.vehicleId == updated.vehicleId) updated else it }
-            } else {
-                repository.fetchVehicles()
-            }
+            // Abandoned after POLL_TIMEOUT_MS: one hung request must not stall the polling loop
+            // (and the frozen controls) for as long as the network layer is willing to wait.
+            val fetched = withTimeoutOrNull(POLL_TIMEOUT_MS) {
+                if (activeVehicle != null && !refreshVehicleList) {
+                    // Fields a response leaves out are filled from the car's last report as received,
+                    // not from what is displayed (which may be a held port state).
+                    val base = wakeSettle.lastRawReport(activeVehicle.vehicleId) ?: activeVehicle
+                    val updated = repository.fetchVehicleState(base)
+                    _uiState.value.vehicles.map { if (it.vehicleId == updated.vehicleId) updated else it }
+                } else {
+                    repository.fetchVehicles()
+                }
+            } ?: throw SocketTimeoutException("No answer from Lucid Cloud within ${POLL_TIMEOUT_MS / 1000}s")
             val selectedId = resolveSelectedVehicleId(fetched)
             val rawPolledVehicle = fetched.firstOrNull { it.vehicleId == selectedId }
 
@@ -537,6 +587,8 @@ class GravityWatchViewModel(
             val reachable = polledVehicle?.powerState?.isAwake == true || liveReports
             val now = elapsedRealtimeMs()
             lastFetchSuccessAtMs = now
+            consecutivePollFailures = 0
+            if (reachable) autoWakeAttempts = 0
             // A command's error outlives the polls that follow it (see showCommandError).
             val keepError = now < errorHeldUntilMs
 
@@ -567,6 +619,7 @@ class GravityWatchViewModel(
             return false
         } catch (err: Throwable) {
             AppLog.w(TAG) { "$source failed: $err" }
+            consecutivePollFailures++
             val rateLimited = err.isRateLimit()
             if (rateLimited) {
                 startRateLimitBackoff()
@@ -601,7 +654,7 @@ class GravityWatchViewModel(
             else -> err.httpStatus?.let { "Cloud error HTTP $it" } ?: "Cloud error ${err.grpcStatus}"
         }
         is UnknownHostException, is ConnectException -> "No internet"
-        is SocketTimeoutException -> "Network timed out"
+        is InterruptedIOException -> "Network timed out" // includes SocketTimeoutException
         is IOException -> "Network error"
         else -> "Error: ${err.javaClass.simpleName}"
     }
@@ -742,8 +795,17 @@ class GravityWatchViewModel(
             return
         }
         if (wakeJob?.isActive == true) return
+        if (!mayAutoWake()) {
+            // Not waking (any more): show "Car asleep", which the user can tap to wake.
+            if (_uiState.value.isWakingVehicle) _uiState.update { it.copy(isWakingVehicle = false) }
+            return
+        }
+        autoWakeAttempts++
         requestWake(vehicle)
     }
+
+    private fun mayAutoWake(): Boolean =
+        _uiState.value.wakeOnOpen && autoWakeAttempts < MAX_AUTO_WAKE_ATTEMPTS
 
     /**
      * Sends WakeupVehicle and holds [wakeJob] open for [WAKE_RETRY_INTERVAL_MS] so polls don't
@@ -765,6 +827,12 @@ class GravityWatchViewModel(
                 showCommandError("Wake failed: ${userFacingError(err)}", feedback = false)
             }
             delay(WAKE_RETRY_INTERVAL_MS)
+            // Still asleep and no further automatic attempt will follow: stop saying "Waking car…"
+            // (and polling every second for it).
+            if (!_uiState.value.isVehicleReachable && !mayAutoWake()) {
+                AppLog.i(TAG) { "Car did not wake; waiting for the user to ask again" }
+                _uiState.update { it.copy(isWakingVehicle = false) }
+            }
         }
     }
 
@@ -781,6 +849,13 @@ class GravityWatchViewModel(
         val next = !_uiState.value.useFahrenheit
         repository.setFahrenheitPreferred(next)
         _uiState.update { it.copy(useFahrenheit = next) }
+    }
+
+    /** Turns waking a sleeping car when the app is opened on or off. */
+    fun toggleWakeOnOpen() {
+        val next = !_uiState.value.wakeOnOpen
+        repository.setWakeOnOpenEnabled(next)
+        _uiState.update { it.copy(wakeOnOpen = next) }
     }
 
     /** Turns the watch screen lock requirement for opening commands on or off. */
@@ -921,6 +996,7 @@ class GravityWatchViewModel(
             defrostRestore = null
             stopFastPollUntil("vehicle changed")
             awaitingPostCommandPoll = false
+            autoWakeAttempts = 0
             resetReportTracking()
             resetWakeSettle()
             _uiState.update {
@@ -1027,6 +1103,12 @@ class GravityWatchViewModel(
         confirmationTimeoutJob = viewModelScope.launch {
             var remainingMs = STATE_CONFIRMATION_TIMEOUT_MS
             while (remainingMs > 0) {
+                if (!isPollingPowerStateActive()) {
+                    // Screen off or app stopped: sleep until polling resumes instead of waking
+                    // up every second to find that out.
+                    _uiState.first { it.isInteractive || it.isAmbient }
+                    continue
+                }
                 val stepMs = minOf(CONFIRMATION_TIMEOUT_TICK_MS, remainingMs)
                 delay(stepMs)
                 if (isPollingPowerStateActive()) remainingMs -= stepMs
@@ -1051,6 +1133,8 @@ class GravityWatchViewModel(
             AppLog.i(TAG) { "Ignoring wake request: wake already in progress" }
             return
         }
+        // The user asked: this attempt does not count, and automatic retries may follow it again.
+        autoWakeAttempts = 0
         requestWake(current)
         activateFastPolling()
     }
@@ -1582,6 +1666,8 @@ class GravityWatchViewModel(
         awaitingPostCommandPoll = false
         errorHeldUntilMs = Long.MIN_VALUE
         lastFetchSuccessAtMs = null
+        consecutivePollFailures = 0
+        autoWakeAttempts = 0
         resetReportTracking()
         resetWakeSettle()
         repository.logout()
@@ -1590,7 +1676,8 @@ class GravityWatchViewModel(
             isAmbient = _uiState.value.isAmbient,
             selectedRegion = _uiState.value.selectedRegion,
             useFahrenheit = repository.isFahrenheitPreferred(),
-            requireScreenLock = repository.isScreenLockRequired()
+            requireScreenLock = repository.isScreenLockRequired(),
+            wakeOnOpen = repository.isWakeOnOpenEnabled()
         )
     }
 

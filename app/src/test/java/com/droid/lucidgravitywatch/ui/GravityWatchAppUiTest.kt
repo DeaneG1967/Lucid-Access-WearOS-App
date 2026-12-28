@@ -810,6 +810,7 @@ class GravityWatchAppUiTest {
     fun settingsPage_changesUnitsAndScreenLock_andSignsOutOnlyAfterConfirming() {
         var unitToggles = 0
         var screenLockToggles = 0
+        var wakeOnOpenToggles = 0
         var signOuts = 0
         composeTestRule.setContent {
             LucidGravityWatchTheme {
@@ -819,6 +820,7 @@ class GravityWatchAppUiTest {
                     onLogin = { _, _, _ -> },
                     onToggleTemperatureUnit = { unitToggles++ },
                     onToggleScreenLockRequired = { screenLockToggles++ },
+                    onToggleWakeOnOpen = { wakeOnOpenToggles++ },
                     onLogout = { signOuts++ }
                 )
             }
@@ -829,6 +831,8 @@ class GravityWatchAppUiTest {
         assertEquals(1, unitToggles)
         composeTestRule.onNodeWithTag("settings_screen_lock").performScrollTo().performClick()
         assertEquals(1, screenLockToggles)
+        composeTestRule.onNodeWithTag("settings_wake_on_open").performScrollTo().performClick()
+        assertEquals(1, wakeOnOpenToggles)
         composeTestRule.onNodeWithTag("settings_account").performScrollTo().assertIsDisplayed()
 
         // Sign out asks first; cancelling keeps the user signed in.
@@ -861,6 +865,31 @@ class GravityWatchAppUiTest {
             android.view.HapticFeedbackConstants.LONG_PRESS,
             hapticConstantFor(com.droid.lucidgravitywatch.viewmodel.CommandFeedback.FAILED, sdkInt = 28)
         )
+    }
+
+    @Test
+    fun carAsleepStatus_isAButtonThatWakesTheCar_whileWakingItIsNot() {
+        val asleep = sampleGravity.copy(powerState = PowerState.SLEEP)
+        val state = mutableStateOf(dashboardState(WatchPage.HOME, asleep))
+        var wakeRequests = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onWakeVehicle = { wakeRequests++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Car asleep · tap to wake").performClick()
+        assertEquals(1, wakeRequests)
+
+        // While a wake-up is under way there is nothing to tap.
+        state.value = state.value.copy(isWakingVehicle = true)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Waking car…").assertIsDisplayed().assertHasNoClickAction()
     }
 
     @Test

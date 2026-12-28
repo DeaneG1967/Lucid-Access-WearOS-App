@@ -3,9 +3,16 @@ package com.droid.lucidgravitywatch.network
 import com.droid.lucidgravitywatch.model.LockState
 import com.droid.lucidgravitywatch.model.LucidRegion
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -14,6 +21,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class OkHttpLucidGrpcTransportTest {
 
@@ -175,5 +184,43 @@ class OkHttpLucidGrpcTransportTest {
                 .setBody("<html>Sign in to Wi-Fi</html>")
         )
         assertEquals(GrpcStatus.UNAVAILABLE, err.grpcStatus)
+    }
+
+    @Test
+    fun cancellingTheCaller_abortsTheRequest() {
+        // The server takes the request and never answers.
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val canceled = CountDownLatch(1)
+        val client = OkHttpLucidGrpcTransport.defaultOkHttpClient().newBuilder()
+            .eventListener(object : EventListener() {
+                override fun canceled(call: Call) {
+                    canceled.countDown()
+                }
+            })
+            .build()
+        val transport = OkHttpLucidGrpcTransport(client, baseUrlOverride = server.url("/").toString())
+
+        runBlocking {
+            val pending = async(Dispatchers.Default) {
+                transport.unaryCall(
+                    region = LucidRegion.US,
+                    serviceMethod = "/mobilegateway.protos.VehicleStateService/GetVehicleState",
+                    requestProtobuf = ByteArray(0),
+                    bearerToken = "token"
+                )
+            }
+            assertTrue("request never reached the server", server.takeRequest(10, TimeUnit.SECONDS) != null)
+            pending.cancelAndJoin()
+        }
+
+        assertTrue("the HTTP call was left running", canceled.await(10, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun defaultClient_givesUpWithinHalfAMinute() {
+        val client = OkHttpLucidGrpcTransport.defaultOkHttpClient()
+        assertEquals(10_000, client.connectTimeoutMillis)
+        assertEquals(15_000, client.readTimeoutMillis)
+        assertEquals(25_000, client.callTimeoutMillis)
     }
 }

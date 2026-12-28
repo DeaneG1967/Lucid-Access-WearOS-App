@@ -135,6 +135,7 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         onOpenPage = viewModel::openPage,
         onToggleTemperatureUnit = viewModel::toggleTemperatureUnit,
         onToggleScreenLockRequired = viewModel::toggleScreenLockRequired,
+        onToggleWakeOnOpen = viewModel::toggleWakeOnOpen,
         onToggleWatchBezelFrame = viewModel::toggleWatchBezelFrame,
         onRefresh = viewModel::refreshVehicles,
         onWakeVehicle = viewModel::wakeVehicle,
@@ -170,6 +171,7 @@ fun GravityWatchScreen(
     onOpenPage: (WatchPage) -> Unit = {},
     onToggleTemperatureUnit: () -> Unit = {},
     onToggleScreenLockRequired: () -> Unit = {},
+    onToggleWakeOnOpen: () -> Unit = {},
     onToggleWatchBezelFrame: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onWakeVehicle: () -> Unit = {},
@@ -262,6 +264,7 @@ fun GravityWatchScreen(
                             uiState = uiState,
                             vehicle = activeVehicle,
                             onRefresh = onRefresh,
+                            onWakeVehicle = onWakeVehicle,
                             onOpenVehicleSelector = onOpenVehicleSelector,
                             onSetFrunkOpen = onSetFrunkOpen,
                             onSetLock = onSetLock,
@@ -320,6 +323,7 @@ fun GravityWatchScreen(
                                     uiState = uiState,
                                     onToggleTemperatureUnit = onToggleTemperatureUnit,
                                     onToggleScreenLockRequired = onToggleScreenLockRequired,
+                                    onToggleWakeOnOpen = onToggleWakeOnOpen,
                                     onLogout = onLogout
                                 )
                                 WatchPage.HOME -> Unit
@@ -675,6 +679,7 @@ private fun SimplifiedWatchDashboard(
     uiState: GravityWatchUiState,
     vehicle: GravityVehicleSnapshot?,
     onRefresh: () -> Unit,
+    onWakeVehicle: () -> Unit,
     onOpenVehicleSelector: () -> Unit,
     onSetFrunkOpen: (Boolean) -> Unit,
     onSetLock: (LockState) -> Unit,
@@ -818,8 +823,10 @@ private fun SimplifiedWatchDashboard(
                     Spacer(modifier = Modifier.width(4.dp))
                 }
                 if (statusLine != null) {
+                    // "Car asleep" with nothing waking the car is a button: tap to wake it.
+                    val offerWake = uiState.errorMessage == null && uiState.canWakeManually
                     Text(
-                        text = statusLine,
+                        text = if (offerWake) "$statusLine · tap to wake" else statusLine,
                         color = if (uiState.errorMessage != null && !uiState.isRateLimited) {
                             CrimsonAlert
                         } else {
@@ -833,6 +840,13 @@ private fun SimplifiedWatchDashboard(
                         modifier = Modifier
                             .offset(y = 2.dp)
                             .widthIn(max = 150.dp)
+                            .then(
+                                if (offerWake) {
+                                    Modifier.clickable(onClickLabel = "Wake car", onClick = onWakeVehicle)
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .testTag("vehicle_status_text")
                     )
                 } else if (showChargingPower) {

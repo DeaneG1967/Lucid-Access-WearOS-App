@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Settings, opened by tapping the battery level on the home screen: units, the screen lock
- * requirement for opening commands, and sign-out. Always reachable while signed in, including
+ * requirement for opening commands, waking the car on open, and sign-out. Always reachable while signed in, including
  * when the car is asleep or the controls are frozen.
  */
 @Composable
@@ -44,6 +44,7 @@ internal fun SettingsPage(
     uiState: GravityWatchUiState,
     onToggleTemperatureUnit: () -> Unit,
     onToggleScreenLockRequired: () -> Unit,
+    onToggleWakeOnOpen: () -> Unit,
     onLogout: () -> Unit
 ) {
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
@@ -64,6 +65,14 @@ internal fun SettingsPage(
                 onClick = onToggleScreenLockRequired,
                 testTag = "settings_screen_lock",
                 detail = "to unlock or open the car"
+            )
+            ToggleRow(
+                label = "Wake car on open",
+                isOn = uiState.wakeOnOpen,
+                enabled = true,
+                onClick = onToggleWakeOnOpen,
+                testTag = "settings_wake_on_open",
+                detail = "off: tap Car asleep to wake"
             )
             if (uiState.userEmail.isNotBlank()) {
                 Text(

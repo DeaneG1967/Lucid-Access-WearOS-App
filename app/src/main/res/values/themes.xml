@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.LucidGravityWatch" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Dark from the first frame: the app draws on black, and a light window flashed white at launch. -->
+    <style name="Theme.LucidGravityWatch" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
 </resources>
