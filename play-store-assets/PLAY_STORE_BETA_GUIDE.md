@@ -35,6 +35,23 @@
   • Intentional-press confirmation prompts for Frunk, Door Lock/Unlock, and Trunk commands to prevent accidental activation
   • Standalone Wear OS operation over HTTPS/gRPC with support for US, EU, SA, and ME regions
   ```
+- **Disclaimer (paste at the end of the Full Description)**:
+  ```
+  IMPORTANT - PLEASE READ BEFORE INSTALLING
+
+  This is an independent, unofficial app. It is not affiliated with, authorized, endorsed, sponsored or supported by Lucid Group, Inc. or Lucid Motors. "Lucid", "Lucid Air" and "Lucid Gravity" are trademarks of their owners and are used only to say which cars the app works with.
+
+  The app talks to Lucid's cloud through an interface that Lucid has not published or approved for use by others. Lucid can change or block it at any time, and using it may be against the terms of your Lucid account. Checking that is your responsibility.
+
+  The app is provided "as is", without warranty of any kind. To the fullest extent the law allows, the developers and contributors are not liable for any loss or damage connected with the app or its use. That includes a car that is unlocked, opened or left that way, theft, damage or injury, battery drain, charging that did not start or stopped, lost or exposed account data, and a restricted Lucid account.
+
+  You use the app at your own risk and are responsible for every command sent from your watch. Commands can fail or arrive late, and the state shown can be out of date: check the car yourself. Do not rely on the app as your only key or for anything that affects safety. Keep a screen lock on your watch; anyone who can use your unlocked watch can control your car.
+
+  By installing or using the app you accept these terms. Full text: https://github.com/DeaneG1967/Lucid-Access-WearOS-App#disclaimer
+  ```
+  - It is 1,478 characters; Google Play allows 4,000 for the full description. The listing shows plain text, so it has no formatting.
+  - It is a shorter form of the Disclaimer section of the README. Keep the two in step, and keep the link: the README has the full text.
+  - A short form also fits the short description when there is room, for example `Unofficial. Not affiliated with Lucid.`
 
 ---
 
