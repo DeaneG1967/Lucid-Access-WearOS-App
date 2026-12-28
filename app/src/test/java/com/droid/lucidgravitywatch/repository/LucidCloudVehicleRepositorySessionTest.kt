@@ -344,7 +344,10 @@ class LucidCloudVehicleRepositorySessionTest {
             handler = { call ->
                 when (call.method) {
                     LucidCloudVehicleRepository.METHOD_LOGIN -> loginWithoutCars
-                    else -> throw LucidApiException(14, "unavailable")
+                    else -> {
+                        assertNull(store.loadSession())
+                        throw LucidApiException(14, "unavailable")
+                    }
                 }
             }
         }
@@ -357,6 +360,17 @@ class LucidCloudVehicleRepositorySessionTest {
             assertEquals(14, err.grpcStatus)
         }
         // The screen says the sign-in failed, so the watch must not be signed in at next start.
+        assertNull(store.loadSession())
+        // A successful but late list reply must not undo a sign-out.
+        transport.handler = { call ->
+            if (call.method == LucidCloudVehicleRepository.METHOD_LOGIN) loginWithoutCars
+            else {
+                repo.logout()
+                ByteArray(0)
+            }
+        }
+        val late = runCatching { repo.login("test@example.com", "fake", LucidRegion.US) }
+        assertTrue(late.exceptionOrNull() is kotlinx.coroutines.CancellationException)
         assertNull(store.loadSession())
     }
 }

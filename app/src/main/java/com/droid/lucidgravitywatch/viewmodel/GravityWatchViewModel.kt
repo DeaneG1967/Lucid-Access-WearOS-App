@@ -278,6 +278,7 @@ class GravityWatchViewModel(
         _uiState.update { it.copy(isPolling = false, isLoading = false) }
     }
 
+    private var loginJob: Job? = null
     private var pollingJob: Job? = null
     private var wakeJob: Job? = null
     private class Confirmation(val label: String) {
@@ -975,13 +976,14 @@ class GravityWatchViewModel(
     }
 
     fun login(email: String, password: String, region: LucidRegion = _uiState.value.selectedRegion) {
+        if (loginJob?.isActive == true || _uiState.value.isRestoringSession || _uiState.value.isAuthenticated) return
         if (email.isBlank() || password.isBlank()) {
             _uiState.update {
                 it.copy(errorMessage = "Enter your Lucid account email and password.")
             }
             return
         }
-        viewModelScope.launch {
+        loginJob = viewModelScope.launch {
             AppLog.i(TAG) { "Signing in to Lucid Cloud ($region)" }
             _uiState.update {
                 it.copy(
@@ -1029,6 +1031,7 @@ class GravityWatchViewModel(
                     startPollingLoop(pollImmediately = false)
                 }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 AppLog.w(TAG) { "Sign-in failed: ${err.javaClass.simpleName}" }
                 _uiState.update {
                     it.copy(
@@ -1754,6 +1757,8 @@ class GravityWatchViewModel(
 
     /** Stops everything tied to the signed-in account and shows the sign-in screen. */
     private fun clearSignedInState() {
+        loginJob?.cancel()
+        loginJob = null
         selectionGeneration++
         invalidateReads()
         stopPollingLoop()

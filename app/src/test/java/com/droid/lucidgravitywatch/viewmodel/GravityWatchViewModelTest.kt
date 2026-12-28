@@ -164,11 +164,15 @@ class GravityWatchViewModelTest {
             currentSelectedVehicleId = vehicleId
         }
 
+        var loginGate: CompletableDeferred<Unit>? = null
+        var loginCalls = 0
         override suspend fun login(
             email: String,
             password: String,
             region: LucidRegion
         ): List<GravityVehicleSnapshot> {
+            loginCalls++
+            loginGate?.await()
             if (shouldFailRequests) throw IllegalStateException("Login failed")
             currentSession = LucidSession(
                 uid = "u-1",
@@ -421,6 +425,27 @@ class GravityWatchViewModelTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun rapidSignInIsCoalescedAndLogoutCancelsPendingAttempt() = runTest {
+        val repo = FakeLucidVehicleRepository()
+        val gate = CompletableDeferred<Unit>()
+        repo.loginGate = gate
+        val vm = GravityWatchViewModel(repo)
+        repeat(2) { vm.login("test@example.com", "example") }
+        runCurrent()
+        assertEquals(1, repo.loginCalls)
+        vm.logout()
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(vm.uiState.value.isAuthenticated)
+        assertNull(vm.uiState.value.errorMessage)
+        assertNull(repo.getActiveSession())
+        vm.login("test@example.com", "example")
+        runCurrent()
+        assertTrue(vm.uiState.value.isAuthenticated)
+        assertEquals(2, repo.loginCalls)
     }
 
     @Test

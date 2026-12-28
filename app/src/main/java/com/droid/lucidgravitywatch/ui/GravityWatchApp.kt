@@ -422,8 +422,6 @@ private fun LucidWatchLoginView(
     onLogin: (String, String, LucidRegion) -> Unit
 ) {
     var email by rememberSaveable { mutableStateOf("") }
-    // Not saveable: saved instance state is kept by the system and may be written to disk.
-    var password by remember { mutableStateOf("") }
     var isPasswordStep by rememberSaveable { mutableStateOf(false) }
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -437,19 +435,18 @@ private fun LucidWatchLoginView(
             pageKey = "login_password",
             onBack = backToEmail,
             background = {
-                LoginForm(uiState, false, email, password, localError, onSelectRegion, {}, {}, {})
+                LoginForm(uiState, false, email, localError, onSelectRegion, {}, {}, {})
             }
         ) {
             LoginForm(
                 uiState = uiState,
                 showPassword = true,
                 email = email,
-                password = password,
                 localError = localError,
                 onSelectRegion = onSelectRegion,
                 onEmailEntered = {},
                 onPasswordEntered = { entered ->
-                    password = entered.replace("\n", "")
+                    val password = entered.replace("\n", "")
                     if (!uiState.isLoading) {
                         if (password.isEmpty()) {
                             localError = "Enter your Lucid account password"
@@ -467,7 +464,6 @@ private fun LucidWatchLoginView(
             uiState = uiState,
             showPassword = false,
             email = email,
-            password = password,
             localError = localError,
             onSelectRegion = onSelectRegion,
             onEmailEntered = { entered ->
@@ -491,7 +487,6 @@ private fun LoginForm(
     uiState: GravityWatchUiState,
     showPassword: Boolean,
     email: String,
-    password: String,
     localError: String?,
     onSelectRegion: (LucidRegion) -> Unit,
     onEmailEntered: (String) -> Unit,
@@ -539,7 +534,6 @@ private fun LoginForm(
                 label = "Lucid account email",
                 value = email,
                 inputKey = LOGIN_EMAIL_INPUT_KEY,
-                masked = false,
                 testTag = "login_email_input",
                 onValueEntered = onEmailEntered
             )
@@ -569,9 +563,9 @@ private fun LoginForm(
             )
             WatchTextEntryField(
                 label = "Lucid account password",
-                value = password,
+                value = if (uiState.isLoading) "Signing in…" else "",
                 inputKey = LOGIN_PASSWORD_INPUT_KEY,
-                masked = true,
+                enabled = !uiState.isLoading,
                 testTag = "login_password_input",
                 onValueEntered = onPasswordEntered
             )
@@ -631,7 +625,7 @@ private fun WatchTextEntryField(
     label: String,
     value: String,
     inputKey: String,
-    masked: Boolean,
+    enabled: Boolean = true,
     testTag: String,
     onValueEntered: (String) -> Unit
 ) {
@@ -652,7 +646,7 @@ private fun WatchTextEntryField(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .border(1.dp, StealthBorder, RoundedCornerShape(12.dp))
-            .clickable {
+            .clickable(enabled = enabled) {
                 val remoteInput = RemoteInput.Builder(inputKey)
                     .setLabel(label)
                     .wearableExtender {
@@ -669,11 +663,7 @@ private fun WatchTextEntryField(
     ) {
         Text(text = label, color = LucidSilver, fontSize = 10.sp)
         Text(
-            text = when {
-                value.isEmpty() -> "Tap to enter"
-                masked -> "•".repeat(value.length)
-                else -> value
-            },
+            text = value.ifEmpty { "Tap to enter" },
             color = if (value.isEmpty()) LucidSilver else LucidPlatinum,
             fontSize = 13.sp,
             maxLines = 1,

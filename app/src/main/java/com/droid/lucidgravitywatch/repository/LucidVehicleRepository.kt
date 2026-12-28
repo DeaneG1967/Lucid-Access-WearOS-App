@@ -168,6 +168,7 @@ class LucidCloudVehicleRepository(
 
     // The activity and Wear services can complete reads in a different order than they started.
     private val publicationLock = Any()
+    private var loginGeneration = 0L
     private var nextRead = 0L
     private var publishedRead = 0L
     private var lastReport = 0L
@@ -270,6 +271,7 @@ class LucidCloudVehicleRepository(
         password: String,
         region: LucidRegion
     ): List<GravityVehicleSnapshot> {
+        val attempt = synchronized(publicationLock) { ++loginGeneration }
         val trimmedEmail = email.trim()
         if (trimmedEmail.equals(DEMO_REVIEWER_EMAIL, ignoreCase = true) &&
             password == DEMO_REVIEWER_PASSWORD
@@ -286,8 +288,7 @@ class LucidCloudVehicleRepository(
                 region = region
             )
             demoVehicleSnapshot = createDefaultDemoVehicle()
-            withContext(ioDispatcher) { sessionStore.saveSession(demoSession) }
-            sessionStore.setSelectedVehicleId(demoVehicleSnapshot.vehicleId)
+            finishLogin(attempt, demoSession, listOf(demoVehicleSnapshot))
             return listOf(demoVehicleSnapshot)
         }
 
@@ -309,20 +310,25 @@ class LucidCloudVehicleRepository(
                 message = "Authentication failed: Lucid Cloud did not return an ID token."
             )
         }
-        withContext(ioDispatcher) { sessionStore.saveSession(decoded.session) }
-
-        val vehicles = try {
-            decoded.vehicles.ifEmpty { fetchVehiclesInternal(decoded.session) }
-        } catch (err: CancellationException) {
-            throw err
-        } catch (err: Exception) {
-            // The sign-in screen reports this as a failed sign-in: do not leave a working
-            // session behind it, which would sign the watch in at the next start.
-            logout()
-            throw err
-        }
-        autoSelectOnlyVehicle(vehicles)
+        // A fallback list read only needs the in-memory reply. Do not publish a partial
+        // sign-in to other surfaces while that read can still fail or be cancelled.
+        val vehicles = decoded.vehicles.ifEmpty { fetchVehiclesInternal(decoded.session) }
+        finishLogin(attempt, decoded.session, vehicles)
         return vehicles
+    }
+
+    private suspend fun finishLogin(
+        attempt: Long,
+        session: LucidSession,
+        vehicles: List<GravityVehicleSnapshot>
+    ) {
+        withContext(ioDispatcher) {
+            synchronized(publicationLock) {
+                if (attempt != loginGeneration) throw CancellationException("Sign-in superseded")
+                sessionStore.saveSession(session)
+                autoSelectOnlyVehicle(vehicles)
+            }
+        }
     }
 
     /**
@@ -871,6 +877,7 @@ class LucidCloudVehicleRepository(
 
     override fun logout() {
         synchronized(publicationLock) {
+            loginGeneration++
             publishedRead = ++nextRead
             lastReport = 0L
             sessionStore.clearSession()
