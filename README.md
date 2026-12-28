@@ -116,6 +116,8 @@ Both draw from the last car state the app has seen. When that is more than ten m
 2. Tap the email field and type your Lucid account email with the watch's keyboard.
 3. Type your password the same way.
 
+The sign-in screen says that the app is unofficial, comes with no warranty and is used at your own risk. The same notice stays at the bottom of the Details page. The full text is in the [Disclaimer](#disclaimer).
+
 The app keeps you signed in and renews the sign-in by itself. If Lucid ends the session, the app returns to this screen with the message "Sign-in expired. Sign in again."
 
 An account with more than one car shows the list on the right after signing in. To change cars later, tap the car's nickname on the home screen.

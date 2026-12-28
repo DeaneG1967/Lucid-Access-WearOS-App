@@ -143,6 +143,8 @@ class GravityWatchAppUiTest {
         // Step 1: "Lucid account email" entry box is displayed without password box underneath
         composeTestRule.onNodeWithTag("login_email_input").assertIsDisplayed()
         composeTestRule.onNodeWithTag("login_password_input").assertDoesNotExist()
+        // Nobody signs in without having been told what the app is.
+        composeTestRule.onNodeWithText(SIGN_IN_NOTICE).performScrollTo().assertIsDisplayed()
 
         enterRemoteInput("login_email_input", LOGIN_EMAIL_INPUT_KEY, "pilot@lucidmotors.com")
 
@@ -151,6 +153,7 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("login_password_input").assertIsDisplayed()
 
         composeTestRule.onNodeWithText("pilot@lucidmotors.com").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("login_notice").performScrollTo().assertIsDisplayed()
         enterRemoteInput("login_password_input", LOGIN_PASSWORD_INPUT_KEY, "Gravity2026!")
         composeTestRule.onNodeWithText("Gravity2026!").assertDoesNotExist()
 
@@ -1285,5 +1288,19 @@ class GravityWatchAppUiTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithContentDescription("Sign Out").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("Wake car on open on").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun detailsPage_keepsTheUnofficialAppNoticeReadableAfterSignIn() {
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.SETTINGS),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> }
+                )
+            }
+        }
+        composeTestRule.onNodeWithText(ABOUT_NOTICE).performScrollTo().assertIsDisplayed()
     }
 }

@@ -597,8 +597,31 @@ private fun LoginForm(
                 )
             }
         }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = SIGN_IN_NOTICE,
+            color = LucidSilver,
+            fontSize = 8.5.sp,
+            lineHeight = 10.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                // Room below, so the last line can be scrolled clear of the round corner when an
+                // error message has pushed the notice down.
+                .testTag("login_notice")
+                .padding(bottom = 16.dp)
+                .widthIn(max = 150.dp)
+        )
     }
 }
+
+/** Shown before sign-in, so nobody signs in without having been told. See the README Disclaimer. */
+internal const val SIGN_IN_NOTICE =
+    "Unofficial app, not affiliated with Lucid. No warranty. By signing in you accept that you use it at your own risk."
+
+/** The same notice for the Details page, where it stays readable after sign-in. */
+internal const val ABOUT_NOTICE =
+    "Unofficial app, not affiliated with Lucid. Provided as is, with no warranty. You use it at your own risk."
 
 internal const val LOGIN_EMAIL_INPUT_KEY = "lucid_login_email"
 internal const val LOGIN_PASSWORD_INPUT_KEY = "lucid_login_password"

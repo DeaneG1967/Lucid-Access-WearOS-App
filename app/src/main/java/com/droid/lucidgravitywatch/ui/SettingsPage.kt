@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +31,7 @@ import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -144,6 +146,18 @@ internal fun SettingsPage(
                 fontSize = 9.sp,
                 maxLines = 1,
                 modifier = Modifier.padding(top = 4.dp)
+            )
+            Text(
+                text = ABOUT_NOTICE,
+                color = LucidSilver,
+                fontSize = 8.5.sp,
+                lineHeight = 10.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    // The last thing on the page: kept clear of the round corner.
+                    .testTag("settings_notice")
+                    .padding(bottom = 16.dp)
+                    .widthIn(max = 130.dp)
             )
         }
         if (confirmSignOut) {
