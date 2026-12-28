@@ -39,6 +39,8 @@ class VehicleSummaryTracker(
         val changed: Boolean
         synchronized(lock) {
             val previous = current()
+            if (previous?.vehicleId == summary.vehicleId &&
+                summary.reportedAtMs in 1L until previous.reportedAtMs) return
             changed = summary.differsVisiblyFrom(previous)
             val due = previous == null || summary.updatedAtMs - previous.updatedAtMs >= RESAVE_INTERVAL_MS
             if (!changed && !due) return
@@ -48,7 +50,7 @@ class VehicleSummaryTracker(
         if (changed) requestSurfaceUpdate()
     }
 
-    override fun onSignedOut() {
+    override fun onSelectionCleared() {
         val hadSummary: Boolean
         synchronized(lock) {
             hadSummary = current() != null
@@ -73,7 +75,10 @@ class VehicleSummaryTracker(
         repository: LucidVehicleRepository,
         maxAgeMs: Long = REFRESH_AFTER_MS
     ): VehicleSummary? {
-        val stored = current()
+        fun selected() = current()?.takeIf {
+            repository.getActiveSession() != null && it.vehicleId == repository.getSelectedVehicleId()
+        }
+        val stored = selected()
         if (repository.getActiveSession() == null) return null
         val ageMs = stored?.let { nowMs() - it.updatedAtMs }
         if (ageMs != null && ageMs in 0 until maxAgeMs) return stored
@@ -85,7 +90,7 @@ class VehicleSummaryTracker(
         } catch (err: Exception) {
             AppLog.w(TAG) { "Background refresh failed: ${err.javaClass.simpleName}" }
         }
-        return current()
+        return selected()
     }
 
     companion object {

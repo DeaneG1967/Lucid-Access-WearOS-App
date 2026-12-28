@@ -103,6 +103,7 @@ class BatteryComplicationTest {
     private fun installServices(signedIn: Boolean, stored: VehicleSummary?): UnreachableTransport {
         val sessionStore = InMemorySessionStore()
         if (signedIn) {
+            sessionStore.setSelectedVehicleId(stored?.vehicleId)
             sessionStore.saveSession(
                 LucidSession(
                     uid = "user-01",

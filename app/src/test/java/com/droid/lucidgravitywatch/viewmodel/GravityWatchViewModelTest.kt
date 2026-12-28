@@ -620,6 +620,33 @@ class GravityWatchViewModelTest {
     }
 
     @Test
+    fun oldPollCannotUndoPostCommandStateOrFreshness() = runTest {
+        for (failure in listOf(false, true)) {
+            val repo = awakeUnlockableRepo()
+            val vm = GravityWatchViewModel(repo)
+            vm.login("test@example.com", "fake")
+            runCurrent()
+            val gate = CompletableDeferred<Unit>()
+            repo.fetchGate = gate
+            vm.setInteractivePowerState(true)
+            runCurrent()
+            val before = repo.snapshot
+            repo.fetchGate = null
+            vm.toggleLock()
+            runCurrent()
+            assertEquals(LockState.UNLOCKED, vm.uiState.value.activeVehicle?.lockState)
+            repo.snapshot = before
+            repo.shouldFailRequests = failure
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(LockState.UNLOCKED, vm.uiState.value.activeVehicle?.lockState)
+            assertTrue(vm.uiState.value.hasFreshTelemetry)
+            assertFalse(vm.uiState.value.areControlsLocked)
+            vm.suspendPolling()
+        }
+    }
+
+    @Test
     fun multipleVehicles_requireOneTimeSelection_andSwapResetsPendingState() = runTest {
         val repo = FakeLucidVehicleRepository().apply {
             currentSelectedVehicleId = null

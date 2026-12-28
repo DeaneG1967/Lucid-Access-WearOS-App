@@ -390,6 +390,11 @@ class LucidProtobufCodecTest {
             )
         ).single()
 
+        for (missing in listOf(byteArrayOf(), byteArrayOf(0x12, 0))) {
+            org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+                LucidProtobufCodec.decodeGetVehicleStateResponse(missing, known)
+            }
+        }
         val decoded = LucidProtobufCodec.decodeGetVehicleStateResponse(
             LucidProtobufCodec.buildGetVehicleStateResponseBytesForTest(
                 vehicleId = "v-1",

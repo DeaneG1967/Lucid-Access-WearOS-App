@@ -20,8 +20,16 @@ class VehicleTileContentTest {
         lockState = LockState.LOCKED,
         isCharging = false,
         isPluggedIn = false,
-        updatedAtMs = 1_792_113_000_000L
+        updatedAtMs = 1_792_113_000_000L,
+        reportedAtMs = 1_792_113_000_000L
     )
+
+    @Test
+    fun reportTimeIsIndependentOfCacheWrites() {
+        fun label(value: VehicleSummary) = VehicleTileContent.from(value, true, true, Locale.US).footnote
+        assertEquals(label(summary), label(summary.copy(updatedAtMs = summary.updatedAtMs + 60_000)))
+        assertTrue(label(summary.copy(reportedAtMs = 0)).contains("Checked "))
+    }
 
     @Test
     fun showsBatteryRangeAndLockState_inTheChosenDistanceUnit() {

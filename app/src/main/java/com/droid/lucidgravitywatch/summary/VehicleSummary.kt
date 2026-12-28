@@ -20,7 +20,9 @@ data class VehicleSummary(
     val lockState: LockState,
     val isCharging: Boolean,
     val isPluggedIn: Boolean,
-    val updatedAtMs: Long
+    val updatedAtMs: Long,
+    /** Vehicle clock, separate from the local cache write. Zero for legacy or undated readings. */
+    val reportedAtMs: Long = 0L
 ) {
     /** Whether [other] would look different on the tile or complication (time aside). */
     fun differsVisiblyFrom(other: VehicleSummary?): Boolean =
@@ -42,6 +44,7 @@ data class VehicleSummary(
         .put("isCharging", isCharging)
         .put("isPluggedIn", isPluggedIn)
         .put("updatedAtMs", updatedAtMs)
+        .put("reportedAtMs", reportedAtMs)
         .toString()
 
     companion object {
@@ -53,7 +56,8 @@ data class VehicleSummary(
             lockState = snapshot.lockState,
             isCharging = snapshot.chargeState.isActivelyCharging,
             isPluggedIn = snapshot.chargeState.isCablePluggedIn,
-            updatedAtMs = nowMs
+            updatedAtMs = nowMs,
+            reportedAtMs = snapshot.lastUpdatedMs
         )
 
         fun fromJson(json: String): VehicleSummary? = runCatching {
@@ -69,7 +73,8 @@ data class VehicleSummary(
                     .getOrDefault(LockState.UNKNOWN),
                 isCharging = obj.optBoolean("isCharging", false),
                 isPluggedIn = obj.optBoolean("isPluggedIn", false),
-                updatedAtMs = obj.optLong("updatedAtMs", 0L)
+                updatedAtMs = obj.optLong("updatedAtMs", 0L),
+                reportedAtMs = obj.optLong("reportedAtMs", 0L)
             )
         }.getOrNull()
     }

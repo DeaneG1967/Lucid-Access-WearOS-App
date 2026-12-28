@@ -109,12 +109,15 @@ data class VehicleTileContent(
                 summary.isPluggedIn -> "Plugged in"
                 else -> null
             }
-            val time = DateFormat.getTimeInstance(DateFormat.SHORT, locale).format(Date(summary.updatedAtMs))
+            val reported = summary.reportedAtMs.takeIf { it > 0L }
+            val timestamp = reported ?: summary.updatedAtMs
+            val time = DateFormat.getTimeInstance(DateFormat.SHORT, locale).format(Date(timestamp))
+            val label = if (reported != null) "as of" else "Checked"
             return VehicleTileContent(
                 title = summary.nickname.ifBlank { "Lucid" },
                 headline = "${summary.batteryPercent}%",
                 detail = listOfNotNull(range, charge).joinToString(" · "),
-                footnote = listOfNotNull(lock, "as of $time").joinToString(" · "),
+                footnote = listOfNotNull(lock, "$label $time").joinToString(" · "),
                 batteryPercent = summary.batteryPercent,
                 isCharging = summary.isCharging
             )

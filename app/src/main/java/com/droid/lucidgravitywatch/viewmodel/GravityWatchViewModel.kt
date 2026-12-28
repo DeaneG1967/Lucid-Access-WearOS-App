@@ -265,6 +265,17 @@ class GravityWatchViewModel(
     private val _uiState = MutableStateFlow(GravityWatchUiState())
     val uiState: StateFlow<GravityWatchUiState> = _uiState.asStateFlow()
 
+    // Monotonic on Main. A failed late read must not undo a newer success either.
+    private var readNumber = 0L
+    private var appliedRead = 0L
+    private var selectionGeneration = 0L
+
+    private fun invalidateReads() {
+        appliedRead = ++readNumber
+        repository.invalidateReads()
+        _uiState.update { it.copy(isPolling = false, isLoading = false) }
+    }
+
     private var pollingJob: Job? = null
     private var wakeJob: Job? = null
     private var confirmationTimeoutJob: Job? = null
@@ -565,6 +576,7 @@ class GravityWatchViewModel(
      * watch. A failed fetch marks the telemetry stale, which keeps the controls frozen.
      */
     private suspend fun fetchAndApplyVehicleState(source: String, refreshVehicleList: Boolean = false): Boolean {
+        val ticket = ++readNumber
         try {
             val activeVehicle = _uiState.value.activeVehicle
             // Abandoned after POLL_TIMEOUT_MS: one hung request must not stall the polling loop
@@ -580,6 +592,8 @@ class GravityWatchViewModel(
                     repository.fetchVehicles()
                 }
             } ?: throw SocketTimeoutException("No answer from Lucid Cloud within ${POLL_TIMEOUT_MS / 1000}s")
+            if (ticket < appliedRead) return false
+            appliedRead = ticket
             val selectedId = resolveSelectedVehicleId(fetched)
             val rawPolledVehicle = fetched.firstOrNull { it.vehicleId == selectedId }
 
@@ -589,7 +603,7 @@ class GravityWatchViewModel(
             val polledVehicle = rawPolledVehicle?.let { settleWake(it) }
             val vehicles = fetched.replacing(polledVehicle)
             if (polledVehicle != null) {
-                reconcileExpectedChanges(polledVehicle)
+                if (!_uiState.value.isCommandPending) reconcileExpectedChanges(polledVehicle)
                 if (fastPollUntil?.invoke(polledVehicle) == true) stopFastPollUntil("reached")
             }
             val liveReports = polledVehicle?.let { observeReport(it) } ?: false
@@ -621,13 +635,19 @@ class GravityWatchViewModel(
             }
             return true
         } catch (err: CancellationException) {
-            _uiState.update { it.copy(isPolling = false) }
+            if (ticket == readNumber) _uiState.update { it.copy(isPolling = false) }
             throw err
+        } catch (_: com.droid.lucidgravitywatch.repository.SupersededRead) {
+            if (ticket == readNumber) _uiState.update { it.copy(isPolling = false, isLoading = false) }
+            return false
         } catch (err: LucidSessionExpiredException) {
+            if (ticket < appliedRead) return false
             handleSessionExpired(source)
             return false
         } catch (err: Throwable) {
-            AppLog.w(TAG) { "$source failed: $err" }
+            if (ticket < appliedRead) return false
+            appliedRead = ticket
+            AppLog.w(TAG) { "$source failed: ${err.javaClass.simpleName}" }
             consecutivePollFailures++
             val rateLimited = err.isRateLimit()
             if (rateLimited) {
@@ -1002,8 +1022,11 @@ class GravityWatchViewModel(
     fun selectVehicle(vehicleId: String) {
         val vehicle = _uiState.value.vehicles.firstOrNull { it.vehicleId == vehicleId }
         AppLog.i(TAG) { "Selected vehicle ${vehicle?.describeState() ?: vehicleId}" }
+        if (vehicle == null) return
         repository.setSelectedVehicleId(vehicleId)
         if (vehicleId != _uiState.value.selectedVehicleId) {
+            selectionGeneration++
+            invalidateReads()
             wakeJob?.cancel()
             wakeJob = null
             clearExpectedChanges()
@@ -1016,13 +1039,13 @@ class GravityWatchViewModel(
             resetReportTracking()
             resetWakeSettle()
             _uiState.update {
-                it.copy(isWakingVehicle = false, awaitingVehicleStateLabel = null, hasLiveReports = false)
+                it.copy(isWakingVehicle = false, isCommandPending = false, awaitingVehicleStateLabel = null, hasLiveReports = false)
             }
         }
         _uiState.update {
             it.copy(selectedVehicleId = vehicleId, isSelectingVehicle = false, errorMessage = null)
         }
-        if (vehicle != null && _uiState.value.hasFreshTelemetry) {
+        if (_uiState.value.hasFreshTelemetry) {
             wakeIfAsleep(vehicle)
         }
     }
@@ -1057,6 +1080,8 @@ class GravityWatchViewModel(
         block: suspend (GravityVehicleSnapshot) -> Unit
     ) {
         AppLog.i(TAG) { "Command \"$actionLabel\" -> ${vehicle.describeState()}" }
+        val generation = selectionGeneration
+        invalidateReads()
         settlingCommandFailed = false
         errorHeldUntilMs = Long.MIN_VALUE
         _uiState.update {
@@ -1074,6 +1099,8 @@ class GravityWatchViewModel(
             runCatching {
                 block(vehicle)
             }.onSuccess {
+                if (generation != selectionGeneration) return@launch
+                invalidateReads()
                 AppLog.i(TAG) { "Command \"$actionLabel\" accepted by Lucid Cloud" }
                 awaitingPostCommandPoll = refreshAfter
                 _uiState.update {
@@ -1088,11 +1115,13 @@ class GravityWatchViewModel(
                 }
                 if (refreshAfter) {
                     fetchAndApplyVehicleState("post-command fetch")
+                    if (generation != selectionGeneration) return@launch
                     awaitingPostCommandPoll = false
                 }
                 releaseControlsIfSettled()
             }.onFailure { err ->
                 if (err is CancellationException) throw err
+                if (generation != selectionGeneration) return@launch
                 if (err is LucidSessionExpiredException) {
                     handleSessionExpired("command \"$actionLabel\"")
                     return@launch
@@ -1667,6 +1696,8 @@ class GravityWatchViewModel(
 
     /** Stops everything tied to the signed-in account and shows the sign-in screen. */
     private fun clearSignedInState() {
+        selectionGeneration++
+        invalidateReads()
         stopPollingLoop()
         wakeJob?.cancel()
         wakeJob = null

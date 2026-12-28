@@ -382,7 +382,9 @@ object LucidProtobufCodec {
      * decode as 0%), so any section missing from the response keeps its value from [vehicle].
      */
     fun decodeGetVehicleStateResponse(bytes: ByteArray, vehicle: GravityVehicleSnapshot): GravityVehicleSnapshot {
-        val state = parseRawFields(bytes).getSubMessage(2) ?: return vehicle
+        val state = parseRawFields(bytes).getSubMessage(2)
+            ?.takeIf { it.varints.isNotEmpty() || it.bytesList.isNotEmpty() }
+            ?: throw java.io.IOException("Missing vehicle state")
         val decoded = decodeVehicleState(
             hasHeatedRearSeats = vehicle.hasHeatedRearSeats,
             hasVentilatedFrontSeats = vehicle.hasVentilatedFrontSeats,

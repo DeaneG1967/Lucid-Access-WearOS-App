@@ -26,12 +26,15 @@ import com.droid.lucidgravitywatch.storage.SessionStore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+internal class SupersededRead : java.io.IOException("Vehicle read superseded")
+
 interface LucidVehicleRepository {
     fun getActiveSession(): LucidSession?
     fun isFahrenheitPreferred(): Boolean
     fun setFahrenheitPreferred(fahrenheit: Boolean)
     fun getSelectedVehicleId(): String?
     fun setSelectedVehicleId(vehicleId: String)
+    fun invalidateReads() {}
 
     /** See [SessionStore.isMilesPreferred]. */
     fun isMilesPreferred(): Boolean = true
@@ -118,7 +121,7 @@ interface LucidVehicleRepository {
 /** Told about the selected car's state whenever it is fetched, and about sign-out. */
 interface VehicleStateObserver {
     fun onVehicleState(vehicle: GravityVehicleSnapshot)
-    fun onSignedOut()
+    fun onSelectionCleared()
 
     /** A setting that changes how the car's state is shown (units) was changed. */
     fun onDisplayPreferenceChanged() {}
@@ -137,6 +140,48 @@ class LucidCloudVehicleRepository(
     /** Serializes token refreshes so concurrent calls share one GetNewJWTToken. */
     private val sessionRefreshMutex = Mutex()
 
+    // The activity and Wear services can complete reads in a different order than they started.
+    private val publicationLock = Any()
+    private var nextRead = 0L
+    private var publishedRead = 0L
+    private var lastReport = 0L
+
+    override fun invalidateReads() {
+        synchronized(publicationLock) { publishedRead = ++nextRead }
+    }
+
+    private suspend fun <T> readVehicles(
+        list: Boolean,
+        snapshots: (T) -> List<GravityVehicleSnapshot>,
+        request: suspend () -> T
+    ): T {
+        val ticket = synchronized(publicationLock) { ++nextRead }
+        val result = request()
+        synchronized(publicationLock) {
+            if (ticket < publishedRead) throw SupersededRead()
+            val vehicles = snapshots(result)
+            val saved = sessionStore.getSelectedVehicleId()
+            val selected = vehicles.firstOrNull { it.vehicleId == saved }
+                ?: if (list) vehicles.singleOrNull() else null
+            if (selected != null && selected.vehicleId == saved &&
+                selected.lastUpdatedMs in 1L until lastReport) throw SupersededRead()
+            publishedRead = ticket
+            if (list && selected == null) {
+                sessionStore.setSelectedVehicleId(null)
+                lastReport = 0L
+                vehicleStateObserver?.onSelectionCleared()
+            } else if (selected != null) {
+                if (selected.vehicleId != saved) {
+                    sessionStore.setSelectedVehicleId(selected.vehicleId)
+                    lastReport = 0L
+                }
+                lastReport = maxOf(lastReport, selected.lastUpdatedMs)
+                vehicleStateObserver?.onVehicleState(selected)
+            }
+        }
+        return result
+    }
+
     private fun isDemoSession(session: LucidSession?): Boolean =
         session?.idToken == DEMO_REVIEWER_TOKEN ||
             session?.userEmail.equals(DEMO_REVIEWER_EMAIL, ignoreCase = true)
@@ -152,7 +197,13 @@ class LucidCloudVehicleRepository(
     override fun getSelectedVehicleId(): String? = sessionStore.getSelectedVehicleId()
 
     override fun setSelectedVehicleId(vehicleId: String) {
-        sessionStore.setSelectedVehicleId(vehicleId)
+        synchronized(publicationLock) {
+            if (vehicleId == sessionStore.getSelectedVehicleId()) return
+            publishedRead = ++nextRead
+            lastReport = 0L
+            sessionStore.setSelectedVehicleId(vehicleId)
+            vehicleStateObserver?.onSelectionCleared()
+        }
     }
 
     override fun isMilesPreferred(): Boolean = sessionStore.isMilesPreferred()
@@ -335,26 +386,26 @@ class LucidCloudVehicleRepository(
         demo
     }
 
-    override suspend fun fetchVehicles(): List<GravityVehicleSnapshot> = withSession { session ->
-        if (isDemoSession(session)) listOf(demoVehicleSnapshot) else fetchVehiclesInternal(session)
-    }
+    override suspend fun fetchVehicles(): List<GravityVehicleSnapshot> =
+        readVehicles(list = true, snapshots = { it }) {
+            withSession { session ->
+                if (isDemoSession(session)) listOf(demoVehicleSnapshot) else fetchVehiclesInternal(session)
+            }
+        }
 
     override suspend fun fetchVehicleState(vehicle: GravityVehicleSnapshot): GravityVehicleSnapshot =
-        withSession { session ->
-            if (isDemoSession(session)) {
-                demoVehicleSnapshot
-            } else {
-                val responseBytes = transport.unaryCall(
-                    region = session.region,
-                    serviceMethod = METHOD_GET_VEHICLE_STATE,
-                    requestProtobuf = LucidProtobufCodec.encodeGetVehicleStateRequest(vehicle.vehicleId),
-                    bearerToken = session.idToken
-                )
-                LucidProtobufCodec.decodeGetVehicleStateResponse(responseBytes, vehicle).also { updated ->
-                    val selectedId = sessionStore.getSelectedVehicleId()
-                    if (selectedId == null || selectedId == updated.vehicleId) {
-                        vehicleStateObserver?.onVehicleState(updated)
-                    }
+        readVehicles(list = false, snapshots = { listOf(it) }) {
+            withSession { session ->
+                if (isDemoSession(session)) {
+                    demoVehicleSnapshot
+                } else {
+                    val responseBytes = transport.unaryCall(
+                        region = session.region,
+                        serviceMethod = METHOD_GET_VEHICLE_STATE,
+                        requestProtobuf = LucidProtobufCodec.encodeGetVehicleStateRequest(vehicle.vehicleId),
+                        bearerToken = session.idToken
+                    )
+                    LucidProtobufCodec.decodeGetVehicleStateResponse(responseBytes, vehicle)
                 }
             }
         }
@@ -366,11 +417,7 @@ class LucidCloudVehicleRepository(
             requestProtobuf = LucidProtobufCodec.encodeGetUserVehiclesRequest(),
             bearerToken = session.idToken
         )
-        val vehicles = LucidProtobufCodec.decodeGetUserVehiclesResponse(responseBytes)
-        autoSelectOnlyVehicle(vehicles)
-        val selectedId = sessionStore.getSelectedVehicleId()
-        vehicles.firstOrNull { it.vehicleId == selectedId }?.let { vehicleStateObserver?.onVehicleState(it) }
-        return vehicles
+        return LucidProtobufCodec.decodeGetUserVehiclesResponse(responseBytes)
     }
 
     /**
@@ -761,8 +808,12 @@ class LucidCloudVehicleRepository(
     }
 
     override fun logout() {
-        sessionStore.clearSession()
-        vehicleStateObserver?.onSignedOut()
+        synchronized(publicationLock) {
+            publishedRead = ++nextRead
+            lastReport = 0L
+            sessionStore.clearSession()
+            vehicleStateObserver?.onSelectionCleared()
+        }
     }
 
     override suspend fun revokeSession(session: LucidSession) {

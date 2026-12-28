@@ -87,6 +87,23 @@ class VehicleSummaryTrackerTest {
     }
 
     @Test
+    fun changingSelectionClearsOldReadingEvenOfflineAndAfterRestart() = runTest {
+        signIn()
+        repository.fetchVehicles()
+        val old = tracker.current()!!
+        repository.setSelectedVehicleId("veh-2")
+        assertNull(tracker.current())
+        assertNull(store.load())
+        assertEquals(2, updateRequests)
+        transport.failure = LucidApiException(14, "offline")
+        store.save(old) // Simulate interrupted persistence across the two preference files.
+        val restarted = VehicleSummaryTracker(store, nowMs = { now })
+        assertNull(restarted.currentOrRefreshed(repository))
+        sessionStore.setSelectedVehicleId(null)
+        assertNull(restarted.currentOrRefreshed(repository))
+    }
+
+    @Test
     fun fetchedCarState_isSummarisedAndStored_andSurfacesAreAskedToRedraw() = runTest {
         signIn()
 
@@ -116,11 +133,13 @@ class VehicleSummaryTrackerTest {
         assertEquals(1, updateRequests)
 
         // Once a minute the stored time is brought up to date, without a redraw.
+        val originalReport = tracker.current()!!.reportedAtMs
         now += VehicleSummaryTracker.RESAVE_INTERVAL_MS
         repository.fetchVehicles()
         assertEquals(2, store.saves)
         assertEquals(1, updateRequests)
         assertEquals(now, tracker.current()?.updatedAtMs)
+        assertEquals(originalReport, tracker.current()?.reportedAtMs)
 
         // A visible change is stored and redrawn at once.
         now += 3_000L
