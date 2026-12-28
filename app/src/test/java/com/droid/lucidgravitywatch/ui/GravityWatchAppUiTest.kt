@@ -486,6 +486,26 @@ class GravityWatchAppUiTest {
         )
 
     @Test
+    fun changingCarClosesConfirmationButNewTelemetryForSameCarKeepsIt() {
+        val car = mutableStateOf(sampleGravity)
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.HOME, car.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        car.value = car.value.copy(batteryPercent = 44.0)
+        composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        car.value = car.value.copy(vehicleId = "another-car")
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").assertDoesNotExist()
+    }
+
+    @Test
     fun climatePage_showsTemperatures_togglesClimate_andSetsTargetOnlyOnConfirm() {
         var climateToggled = 0
         val targets = mutableListOf<Double>()

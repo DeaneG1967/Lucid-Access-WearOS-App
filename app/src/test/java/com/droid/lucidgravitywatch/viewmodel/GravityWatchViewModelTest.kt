@@ -222,10 +222,13 @@ class GravityWatchViewModelTest {
             return snapshot
         }
 
+        var lockGate: CompletableDeferred<Unit>? = null
+
         override suspend fun setDoorLocks(
             vehicle: GravityVehicleSnapshot,
             lockState: LockState
         ): GravityVehicleSnapshot {
+            lockGate?.await()
             lockStatesSent += lockState
             if (!deferCloudStateUpdateOnCommand) {
                 snapshot = snapshot.copy(lockState = lockState)
@@ -680,6 +683,39 @@ class GravityWatchViewModelTest {
             assertTrue(vm.uiState.value.hasFreshTelemetry)
             assertFalse(vm.uiState.value.areControlsLocked)
             vm.suspendPolling()
+        }
+    }
+
+    @Test
+    fun changingCarsOrSigningOutCancelsWorkWaitingToSend() = runTest {
+        for (transition in listOf("select", "refresh", "logout")) {
+            val repo = awakeUnlockableRepo()
+            val second = repo.snapshot.copy(vehicleId = "second")
+            repo.extraVehicles = listOf(second)
+            val vm = GravityWatchViewModel(repo)
+            vm.login("test@example.com", "fake")
+            runCurrent()
+            val gate = CompletableDeferred<Unit>()
+            repo.lockGate = gate
+            vm.toggleLock()
+            runCurrent()
+            assertTrue(vm.uiState.value.isCommandPending)
+            when (transition) {
+                "select" -> vm.selectVehicle(second.vehicleId)
+                "refresh" -> {
+                    repo.snapshot = second
+                    repo.extraVehicles = emptyList()
+                    vm.refreshVehicles()
+                }
+                else -> vm.logout()
+            }
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+            assertTrue(transition, repo.lockStatesSent.isEmpty())
+            assertFalse(vm.uiState.value.isCommandPending)
+            assertNull(vm.uiState.value.awaitingVehicleStateLabel)
+            if (transition != "logout") assertEquals(second.vehicleId, vm.uiState.value.activeVehicle?.vehicleId)
         }
     }
 

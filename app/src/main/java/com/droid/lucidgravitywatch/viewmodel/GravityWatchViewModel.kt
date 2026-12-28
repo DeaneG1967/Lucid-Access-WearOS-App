@@ -278,6 +278,7 @@ class GravityWatchViewModel(
         _uiState.update { it.copy(isPolling = false, isLoading = false) }
     }
 
+    private var commandJob: Job? = null
     private var loginJob: Job? = null
     private var pollingJob: Job? = null
     private var wakeJob: Job? = null
@@ -641,6 +642,10 @@ class GravityWatchViewModel(
             if (ticket < appliedRead) return false
             appliedRead = ticket
             val selectedId = resolveSelectedVehicleId(fetched)
+            // A list refresh can change the active car without opening the selector.
+            if (activeVehicle != null && activeVehicle.vehicleId != selectedId) {
+                leaveVehicle()
+            }
             val rawPolledVehicle = fetched.firstOrNull { it.vehicleId == selectedId }
 
             AppLog.i(TAG) { "$source completed" }
@@ -1072,6 +1077,31 @@ class GravityWatchViewModel(
         _uiState.update { it.copy(isSelectingVehicle = false) }
     }
 
+    private fun leaveVehicle() {
+        selectionGeneration++
+        // Stop local work. A command already accepted by the cloud cannot be recalled.
+        commandJob?.cancel()
+        commandJob = null
+        invalidateReads()
+        wakeJob?.cancel()
+        wakeJob = null
+        fastPollWindowJob?.cancel()
+        clearExpectedChanges()
+        discardSeatDraft()
+        maxAcRestore = null
+        defrostRestore = null
+        stopFastPollUntil("vehicle changed")
+        awaitingPostCommandPoll = false
+        autoWakeAttempts = 0
+        errorHeldUntilMs = Long.MIN_VALUE
+        resetReportTracking()
+        resetWakeSettle()
+        _uiState.update {
+            it.copy(isWakingVehicle = false, isCommandPending = false, awaitingVehicleStateLabel = null,
+                hasLiveReports = false, errorMessage = null, statusBanner = null)
+        }
+    }
+
     /**
      * Saves [vehicleId] as the vehicle to control. Swapping cars drops any wake-up or command
      * confirmation still pending for the previous car, then wakes the new car if it is asleep.
@@ -1081,24 +1111,7 @@ class GravityWatchViewModel(
         AppLog.i(TAG) { "Vehicle selected" }
         if (vehicle == null) return
         repository.setSelectedVehicleId(vehicleId)
-        if (vehicleId != _uiState.value.selectedVehicleId) {
-            selectionGeneration++
-            invalidateReads()
-            wakeJob?.cancel()
-            wakeJob = null
-            clearExpectedChanges()
-            discardSeatDraft()
-            maxAcRestore = null
-            defrostRestore = null
-            stopFastPollUntil("vehicle changed")
-            awaitingPostCommandPoll = false
-            autoWakeAttempts = 0
-            resetReportTracking()
-            resetWakeSettle()
-            _uiState.update {
-                it.copy(isWakingVehicle = false, isCommandPending = false, awaitingVehicleStateLabel = null, hasLiveReports = false)
-            }
-        }
+        if (vehicleId != _uiState.value.selectedVehicleId) leaveVehicle()
         _uiState.update {
             it.copy(selectedVehicleId = vehicleId, isSelectingVehicle = false, errorMessage = null)
         }
@@ -1152,7 +1165,7 @@ class GravityWatchViewModel(
         if (awaitsStateChange) {
             activateFastPolling()
         }
-        viewModelScope.launch {
+        commandJob = viewModelScope.launch {
             runCatching {
                 block(vehicle)
             }.onSuccess {
@@ -1759,6 +1772,8 @@ class GravityWatchViewModel(
     private fun clearSignedInState() {
         loginJob?.cancel()
         loginJob = null
+        commandJob?.cancel()
+        commandJob = null
         selectionGeneration++
         invalidateReads()
         stopPollingLoop()

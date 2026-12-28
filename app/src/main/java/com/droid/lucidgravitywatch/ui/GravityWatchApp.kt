@@ -263,7 +263,8 @@ fun GravityWatchScreen(
                         onSelectVehicle = onSelectVehicle,
                         onCancel = onCancelVehicleSelection
                     )
-                } else {
+                } else key(activeVehicle?.vehicleId) {
+                    // A confirmation or edit belongs to the car that opened it.
                     val dashboard: @Composable () -> Unit = {
                         SimplifiedWatchDashboard(
                             uiState = uiState,
