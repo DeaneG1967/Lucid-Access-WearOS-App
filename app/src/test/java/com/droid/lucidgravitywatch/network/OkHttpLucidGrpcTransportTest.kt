@@ -325,4 +325,17 @@ class OkHttpLucidGrpcTransportTest {
             transport.unaryCall(LucidRegion.US, "/mobilegateway.protos.LoginSession/GetUserVehicles", ByteArray(0), "token")
         }
     }
+
+    @Test
+    fun framedMessageRequiresAnExplicitValidStatus() = runTest {
+        for (status in listOf(null, "invalid", "-0", "17")) {
+            val response = MockResponse()
+                .addHeader("content-type", "application/grpc")
+                .setBody(Buffer().write(LucidProtobufCodec.encodeGrpcFrame(byteArrayOf())))
+            if (status != null) response.addHeader("grpc-status", status)
+            assertEquals(GrpcStatus.INTERNAL, callExpectingFailure(response).grpcStatus)
+        }
+        assertEquals(4, server.requestCount)
+    }
+
 }

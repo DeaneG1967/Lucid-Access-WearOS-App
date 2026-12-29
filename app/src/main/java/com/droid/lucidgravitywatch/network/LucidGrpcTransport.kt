@@ -234,7 +234,14 @@ class OkHttpLucidGrpcTransport(
 
         val trailerStatus = runCatching { response.trailers()["grpc-status"] }.getOrNull()
         val headerStatus = response.header("grpc-status")
-        val grpcStatus = (trailerStatus ?: headerStatus)?.toIntOrNull() ?: 0
+        // A message alone does not establish that the RPC completed successfully.
+        val statusText = trailerStatus ?: headerStatus
+        val grpcStatus = statusText?.takeIf { it.all { digit -> digit in '0'..'9' } }
+            ?.toIntOrNull()?.takeIf { it in 0..16 }
+            ?: throw LucidApiException(
+                grpcStatus = GrpcStatus.INTERNAL,
+                message = "Missing or invalid gRPC status"
+            )
 
         if (grpcStatus != 0) {
             val rawMessage = runCatching { response.trailers()["grpc-message"] }.getOrNull()

@@ -1370,8 +1370,13 @@ class GravityWatchViewModel(
                     startPollingLoop(pollImmediately = false)
                 }
                 _uiState.update { it.copy(isCommandPending = false, statusBanner = null) }
-                commandResult = CommandResult.FAILED
-                showCommandError("$actionLabel failed: ${userFacingError(err)}")
+                if (!awaitsStateChange && err.mayHaveBeenSent()) {
+                    commandResult = CommandResult.UNCONFIRMED
+                    showCommandError("$actionLabel not confirmed by car")
+                } else {
+                    commandResult = CommandResult.FAILED
+                    showCommandError("$actionLabel failed: ${userFacingError(err)}")
+                }
                 releaseControlsIfSettled()
             }
         }

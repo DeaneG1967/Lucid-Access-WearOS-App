@@ -25,9 +25,9 @@ class TransportLoggingTest {
         try {
             val transport = OkHttpLucidGrpcTransport(baseUrlOverride = server.url("/").toString())
             val reply = LucidProtobufCodec.encodeGrpcFrame("reply-data".toByteArray())
-            server.enqueue(MockResponse().setHeader("content-type", "application/grpc")
+            server.enqueue(MockResponse().addHeader("grpc-status", "0").setHeader("content-type", "application/grpc")
                 .setBody(Buffer().write(reply)))
-            server.enqueue(MockResponse().setHeader("content-type", "application/grpc")
+            server.enqueue(MockResponse().addHeader("grpc-status", "0").setHeader("content-type", "application/grpc")
                 .setHeader("grpc-status", "14").setHeader("grpc-message", "private-detail"))
             suspend fun call() = transport.unaryCall(
                 LucidRegion.US, "/test/Read", "query-data".toByteArray(), "sample-bearer"

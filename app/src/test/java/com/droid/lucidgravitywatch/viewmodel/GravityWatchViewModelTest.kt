@@ -1953,14 +1953,14 @@ class GravityWatchViewModelTest {
             repo.nextHornError = LucidApiException(14, "unavailable")
             viewModel.honkHorn()
             runCurrent()
-            assertEquals("Honking horn failed: Lucid cloud unavailable", viewModel.uiState.value.errorMessage)
+            assertEquals("Honking horn not confirmed by car", viewModel.uiState.value.errorMessage)
 
             // Polls keep succeeding; the error is still there to be read.
             val fetchesBefore = repo.fetchStateCount
             advanceTimeBy(GravityWatchViewModel.COMMAND_ERROR_HOLD_MS - 1_000L)
             runCurrent()
             assertTrue(repo.fetchStateCount > fetchesBefore)
-            assertEquals("Honking horn failed: Lucid cloud unavailable", viewModel.uiState.value.errorMessage)
+            assertEquals("Honking horn not confirmed by car", viewModel.uiState.value.errorMessage)
 
             // After the hold the next successful poll clears it.
             advanceTimeBy(1_000L + GravityWatchViewModel.IDLE_POLL_INTERVAL_MS)
