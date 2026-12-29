@@ -827,11 +827,10 @@ private fun SimplifiedWatchDashboard(
         val shortScreen = maxHeight < 210.dp
         val dialTextScale = if (shortScreen) 1f else 1.1f
 
-        val batteryIconTint = when {
-            !vehicle.hasBatteryReading -> LucidSilver
-            chargePercent <= 20 -> Color(0xFFFFEA00)
-            chargePercent >= 80 -> AuroraGreen
-            else -> Color.White
+        val batteryIconTint = if (!vehicle.hasBatteryReading) {
+            LucidSilver
+        } else {
+            batteryLevelColor(chargePercent)
         }
         val powerColor = mainScreenChargingPowerColor(vehicle)
         val boltTint = if (vehicle.chargeState == ChargeState.EVSE_NOT_READY) {

@@ -536,9 +536,16 @@ internal fun ChargingPage(
     }
 }
 
+/** Varying battery-level color shared by the main screen battery icon and Charging screen ring. */
+internal fun batteryLevelColor(percent: Int): Color = when {
+    percent <= 20 -> Color(0xFFFFEA00)
+    percent >= 80 -> AuroraGreen
+    else -> Color.White
+}
+
 /**
- * Battery level as a 270° ring around the edge of the round screen (matching [ValueArc]), green
- * up to [percent] and [StealthBorder] after that. A gold tick marks [limitPercent].
+ * Battery level as a 270° ring around the edge of the round screen (matching [ValueArc]), colored
+ * by [batteryLevelColor] up to [percent] and [StealthBorder] after that. A gold tick marks [limitPercent].
  */
 @Composable
 private fun BatteryRing(percent: Int, limitPercent: Int?) {
@@ -559,7 +566,7 @@ private fun BatteryRing(percent: Int, limitPercent: Int?) {
         )
         val chargeFraction = (percent.coerceIn(0, 100) / 100f)
         drawArc(
-            color = AuroraGreen,
+            color = batteryLevelColor(percent),
             startAngle = ARC_START_DEGREES,
             sweepAngle = ARC_SWEEP_DEGREES * chargeFraction,
             useCenter = false,

@@ -183,10 +183,15 @@ object VehicleTileRenderer {
     private const val SILVER = 0xFFB8BCC4.toInt()
     private const val GOLD = 0xFFD4AF37.toInt()
     private const val GREEN = 0xFF32D74B.toInt()
+    private const val YELLOW = 0xFFFFEA00.toInt()
     private const val TRACK = 0xFF2A2D33.toInt()
 
-    /** Matches AuroraGreen used by the battery level arc on the Charging screen. */
-    fun ringColor(percent: Int): Int = GREEN
+    /** Same thresholds and colors as the main screen's battery indicator and Charging screen ring. */
+    fun ringColor(percent: Int): Int = when {
+        percent <= 20 -> YELLOW
+        percent >= 80 -> GREEN
+        else -> WHITE
+    }
 
     fun tile(content: VehicleTileContent, packageName: String, activityClassName: String): TileBuilders.Tile =
         TileBuilders.Tile.Builder()
