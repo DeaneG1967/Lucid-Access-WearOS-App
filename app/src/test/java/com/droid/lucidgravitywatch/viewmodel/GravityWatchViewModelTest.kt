@@ -464,7 +464,11 @@ class GravityWatchViewModelTest {
             flashedLightsCount++
         }
 
+        /** Holds honkHorn open until completed. */
+        var hornGate: CompletableDeferred<Unit>? = null
+
         override suspend fun honkHorn(vehicle: GravityVehicleSnapshot) {
+            hornGate?.await()
             nextHornError?.let {
                 nextHornError = null
                 throw it
@@ -3318,6 +3322,7 @@ class GravityWatchViewModelTest {
         repeat(6) {
             vm.honkHorn()
             runCurrent()
+            advanceTimeBy(GravityWatchViewModel.SIGNAL_COOLDOWN_MS + 1)
         }
         assertEquals(5, vm.uiState.value.recentCommands.size)
         assertEquals(CommandResult.ACCEPTED, vm.uiState.value.recentCommands.first().result)
@@ -4037,6 +4042,7 @@ class GravityWatchViewModelTest {
             viewModel.honkHorn()
             runCurrent()
             assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+            advanceTimeBy(GravityWatchViewModel.SIGNAL_COOLDOWN_MS + 1)
             viewModel.flashLights()
             runCurrent()
             assertEquals(listOf(CommandFeedback.CONFIRMED, CommandFeedback.CONFIRMED), feedback)
@@ -4620,5 +4626,126 @@ class GravityWatchViewModelTest {
         advanceUntilIdle()
         assertTrue(restarted.uiState.value.isAuthenticated)
         assertFalse(restarted.uiState.value.isDemoSession)
+    }
+
+    @Test
+    fun hornAndLights_areHeldBackForFiveSeconds_afterEitherWasSent() = runTest {
+        val repo = awakeUnlockableRepo()
+        val viewModel = signedIn(repo)
+        runCurrent()
+        assertFalse(viewModel.uiState.value.isSignalCoolingDown)
+
+        viewModel.honkHorn()
+        runCurrent()
+        assertEquals(1, repo.honkedHornCount)
+        // The command is over and the controls are free: only the pause holds the next one back.
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+        assertTrue(viewModel.uiState.value.isSignalCoolingDown)
+
+        // A sleeve brushing the page: nothing more is sent, and nothing is called an error.
+        repeat(4) {
+            viewModel.honkHorn()
+            viewModel.flashLights()
+            runCurrent()
+            advanceTimeBy(1_000)
+        }
+        advanceTimeBy(GravityWatchViewModel.SIGNAL_COOLDOWN_MS - 4_000 - 100)
+        viewModel.honkHorn()
+        viewModel.flashLights()
+        runCurrent()
+        assertEquals(1, repo.honkedHornCount)
+        assertEquals(0, repo.flashedLightsCount)
+        assertNull(viewModel.uiState.value.errorMessage)
+        assertTrue(viewModel.uiState.value.isSignalCoolingDown)
+
+        // Five seconds after the honk: the lights flash, and that holds the horn back in turn.
+        advanceTimeBy(200)
+        runCurrent()
+        assertFalse(viewModel.uiState.value.isSignalCoolingDown)
+        viewModel.flashLights()
+        runCurrent()
+        assertEquals(1, repo.flashedLightsCount)
+        viewModel.honkHorn()
+        runCurrent()
+        assertEquals(1, repo.honkedHornCount)
+
+        advanceTimeBy(GravityWatchViewModel.SIGNAL_COOLDOWN_MS + 100)
+        runCurrent()
+        viewModel.honkHorn()
+        runCurrent()
+        assertEquals(2, repo.honkedHornCount)
+    }
+
+    @Test
+    fun hornThatFailed_holdsTheNextOneBackToo_fromWhenItWasAnswered() = runTest {
+        val repo = awakeUnlockableRepo()
+        val viewModel = signedIn(repo)
+        runCurrent()
+
+        // Lucid Cloud takes eight seconds to answer, and then with an error: the horn may have
+        // sounded all the same.
+        val gate = CompletableDeferred<Unit>()
+        repo.hornGate = gate
+        repo.nextHornError = LucidApiException(14, "unavailable")
+        viewModel.honkHorn()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isSignalCoolingDown)
+        advanceTimeBy(8_000)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("Honking horn not confirmed by car", viewModel.uiState.value.errorMessage)
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+
+        // The five seconds count from the answer, not from the tap.
+        repo.hornGate = null
+        advanceTimeBy(GravityWatchViewModel.SIGNAL_COOLDOWN_MS - 100)
+        viewModel.honkHorn()
+        viewModel.flashLights()
+        runCurrent()
+        assertEquals(0, repo.honkedHornCount)
+        assertEquals(0, repo.flashedLightsCount)
+
+        advanceTimeBy(200)
+        runCurrent()
+        viewModel.honkHorn()
+        runCurrent()
+        assertEquals(1, repo.honkedHornCount)
+    }
+
+    @Test
+    fun hornPause_endsWithTheCarOrTheSignIn_itWasFor() = runTest {
+        val other = FakeLucidVehicleRepository().snapshot.copy(
+            vehicleId = "veh-air-02", nickname = "Air", powerState = PowerState.CLOUD_1
+        )
+        val repo = awakeUnlockableRepo().apply { extraVehicles = listOf(other) }
+        val viewModel = signedIn(repo)
+        runCurrent()
+
+        viewModel.honkHorn()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isSignalCoolingDown)
+
+        // Another car is chosen: the pause was the first car's.
+        viewModel.selectVehicle(other.vehicleId)
+        runCurrent()
+        assertFalse(viewModel.uiState.value.isSignalCoolingDown)
+        viewModel.honkHorn()
+        runCurrent()
+        assertEquals(2, repo.honkedHornCount)
+        assertTrue(viewModel.uiState.value.isSignalCoolingDown)
+
+        // Signed out and in again: no pause is left over, and none ends a later one early.
+        viewModel.logout()
+        runCurrent()
+        assertFalse(viewModel.uiState.value.isSignalCoolingDown)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        advanceTimeBy(GravityWatchViewModel.SIGNAL_COOLDOWN_MS - 1_000)
+        viewModel.flashLights()
+        runCurrent()
+        assertEquals(1, repo.flashedLightsCount)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isSignalCoolingDown)
     }
 }

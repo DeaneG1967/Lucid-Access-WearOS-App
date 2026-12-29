@@ -140,6 +140,11 @@ data class GravityWatchUiState(
     val seatDraft: SeatClimateSettings? = null,
     /** Steering heater level tapped in on the seat diagram; handled like [seatDraft]. */
     val steeringDraft: SteeringWheelHeaterLevel? = null,
+    /**
+     * A honk or a flash was sent within the last [GravityWatchViewModel.SIGNAL_COOLDOWN_MS]:
+     * neither is sent again until it is over, and the two buttons are dimmed meanwhile.
+     */
+    val isSignalCoolingDown: Boolean = false,
     /** Signed in to the demo: the car is made up and no command reaches Lucid. */
     val isDemoSession: Boolean = false
 ) {
@@ -395,6 +400,12 @@ class GravityWatchViewModel(
         const val LOCK_SETTING_AFTER_SIGN_IN_MS = 10 * 60_000L
         /** Shown on the sign-in screen after the session could not be refreshed. */
         const val SESSION_EXPIRED_MESSAGE = "Sign-in expired. Sign in again."
+        /**
+         * After a honk or a flash has been sent (accepted or failed alike) neither is sent again
+         * for this long. Both go out on a single tap: a sleeve or a pocket brushing the page must
+         * not sound the horn in a volley.
+         */
+        const val SIGNAL_COOLDOWN_MS = 5_000L
         private const val FLASH_LABEL = "Flashing headlights"
         private const val HONK_LABEL = "Honking horn"
         /** Commands that change nothing the car reports: Lucid Cloud taking them is all there is to know. */
@@ -417,6 +428,8 @@ class GravityWatchViewModel(
     }
 
     private var commandJob: Job? = null
+    /** Ends [GravityWatchUiState.isSignalCoolingDown]; see [startSignalCooldown]. */
+    private var signalCooldownJob: Job? = null
     private var loginJob: Job? = null
     private var pollingJob: Job? = null
     private var wakeJob: Job? = null
@@ -1437,6 +1450,7 @@ class GravityWatchViewModel(
         fastPollWindowJob?.cancel()
         clearExpectedChanges()
         discardSeatDraft()
+        endSignalCooldown()
         stopFastPollUntil("vehicle changed")
         awaitingPostCommandPoll = false
         autoWakeAttempts = 0
@@ -2193,18 +2207,51 @@ class GravityWatchViewModel(
 
     fun flashLights() {
         val current = controllableVehicle("flash lights") ?: return
+        if (isSignalHeldBack("flash lights")) return
         if (!maySendWhileDriven("flash lights", current)) return
         executeVehicleCommand(current, FLASH_LABEL, refreshAfter = false) { vehicle ->
             repository.flashLights(vehicle)
         }
+        startSignalCooldown()
     }
 
     fun honkHorn() {
         val current = controllableVehicle("honk horn") ?: return
+        if (isSignalHeldBack("honk horn")) return
         if (!maySendWhileDriven("honk horn", current)) return
         executeVehicleCommand(current, HONK_LABEL, refreshAfter = false) { vehicle ->
             repository.honkHorn(vehicle)
         }
+        startSignalCooldown()
+    }
+
+    /** True (and logged) while a honk or a flash was sent less than [SIGNAL_COOLDOWN_MS] ago. */
+    private fun isSignalHeldBack(action: String): Boolean {
+        if (!_uiState.value.isSignalCoolingDown) return false
+        AppLog.i(TAG) { "Ignoring \"$action\": horn or lights were sent a moment ago" }
+        return true
+    }
+
+    /**
+     * Holds the horn and the lights back from now until [SIGNAL_COOLDOWN_MS] after the command
+     * just started has been answered, whatever the answer: a request that failed may have reached
+     * the car all the same.
+     */
+    private fun startSignalCooldown() {
+        val sending = commandJob
+        signalCooldownJob?.cancel()
+        _uiState.update { it.copy(isSignalCoolingDown = true) }
+        signalCooldownJob = viewModelScope.launch {
+            sending?.join()
+            delay(SIGNAL_COOLDOWN_MS)
+            _uiState.update { it.copy(isSignalCoolingDown = false) }
+        }
+    }
+
+    private fun endSignalCooldown() {
+        signalCooldownJob?.cancel()
+        signalCooldownJob = null
+        _uiState.update { it.copy(isSignalCoolingDown = false) }
     }
 
     /**
@@ -2257,6 +2304,7 @@ class GravityWatchViewModel(
         rateLimitBackoffJob?.cancel()
         clearExpectedChanges()
         discardSeatDraft()
+        endSignalCooldown()
         stopFastPollUntil("signed out")
         awaitingPostCommandPoll = false
         errorHeldUntilMs = Long.MIN_VALUE

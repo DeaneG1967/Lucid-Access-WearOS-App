@@ -836,7 +836,9 @@ internal fun FlonkPage(
     onFlashLights: () -> Unit
 ) {
     // Neither on a car that is being driven: a horn or a flash there startles the driver.
-    val controlsEnabled = uiState.controlsLockedReason == null && uiState.drivingHazardReason == null
+    // Nor for a few seconds after either was sent: a brush against the page gives one, not a volley.
+    val controlsEnabled = uiState.controlsLockedReason == null && uiState.drivingHazardReason == null &&
+        !uiState.isSignalCoolingDown
     Column(
         modifier = Modifier
             .fillMaxSize()

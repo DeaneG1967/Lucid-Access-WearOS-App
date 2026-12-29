@@ -1786,4 +1786,35 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("demo_marker").assertIsDisplayed()
         composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("No internet")
     }
+
+    @Test
+    fun flonkPage_bothButtonsAreOff_forTheMomentAfterAHonkOrAFlash() {
+        var honks = 0
+        var flashes = 0
+        val state = mutableStateOf(dashboardState(WatchPage.FLONK).copy(isSignalCoolingDown = true))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onHonkHorn = { honks++ },
+                    onFlashLights = { flashes++ }
+                )
+            }
+        }
+        // Still there, dimmed, and a tap does nothing.
+        composeTestRule.onNodeWithTag("flonk_horn_button").assertIsDisplayed().assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("flonk_lights_button").assertIsDisplayed().assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("flonk_horn_button").performClick()
+        composeTestRule.onNodeWithTag("flonk_lights_button").performClick()
+        assertEquals(0, honks)
+        assertEquals(0, flashes)
+
+        state.value = state.value.copy(isSignalCoolingDown = false)
+        composeTestRule.onNodeWithTag("flonk_horn_button").assertIsEnabled().performClick()
+        composeTestRule.onNodeWithTag("flonk_lights_button").assertIsEnabled().performClick()
+        assertEquals(1, honks)
+        assertEquals(1, flashes)
+    }
 }

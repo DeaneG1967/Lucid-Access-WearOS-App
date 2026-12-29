@@ -82,7 +82,7 @@ Swipe right, or press the watch's back button, to go back from a page. In a valu
 
 <img src="docs/screenshots/flonk.png" width="230" alt="Flash and Honk buttons">
 
-**Flash** flashes the headlights and **Honk** sounds the horn. Both are sent at once, without a confirmation step. Neither is sent to a car that is being driven.
+**Flash** flashes the headlights and **Honk** sounds the horn. Both are sent at once, without a confirmation step. After either has been sent, both buttons are dimmed for five seconds and neither can be sent again until then, so a sleeve brushing the page does not sound the horn several times in a row. Neither is sent to a car that is being driven.
 
 ## Details and settings
 
