@@ -1645,4 +1645,34 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithText("Status unknown · tap to wake").assertIsDisplayed().performClick()
         assertEquals(1, wakeRequests)
     }
+
+    @Test
+    fun dimmedScreen_saysReadingCarStatus_dimsTheControls_andShowsNoAges() {
+        val state = mutableStateOf(
+            dashboardState(WatchPage.HOME).copy(isInteractive = true, readAtElapsedMs = android.os.SystemClock.elapsedRealtime())
+        )
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled()
+
+        // The screen dims with the state seconds old: it is no longer presented as current.
+        state.value = state.value.copy(isInteractive = false, isAmbient = true)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Reading car status…")
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("overview_frunk_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("nav_climate_button").assertIsNotEnabled()
+
+        // Details gives no ages on a screen that is not refreshed.
+        state.value = state.value.copy(currentPage = WatchPage.SETTINGS)
+        composeTestRule.onNodeWithTag("read_age").performScrollTo().assertTextEquals("Cloud read", "Stale")
+        composeTestRule.onNodeWithTag("report_age").assertTextEquals("Report age", "--")
+
+        // Watched again: ages are back.
+        state.value = state.value.copy(isInteractive = true, isAmbient = false)
+        composeTestRule.onNodeWithTag("read_age").assertTextEquals("Cloud read", "0 s ago")
+    }
 }

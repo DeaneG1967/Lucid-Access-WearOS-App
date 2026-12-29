@@ -160,14 +160,31 @@ data class GravityWatchUiState(
     val isVehicleReachable: Boolean
         get() = activeVehicle?.powerState?.isAwake == true || hasLiveReports
 
-    /** Why vehicle controls are frozen, or null when the car is awake and its status is known. */
+    /**
+     * Why vehicle controls are frozen, or null when the car is awake and its status is known.
+     *
+     * While the app is on screen without being interactive ([isAmbient]: the screen dimmed by
+     * the always-on display, or the app covered) this is "Reading car status…" however fresh the
+     * state is. Such a screen is refreshed rarely or not at all, for as long as it stays up: what
+     * it shows must not pass for the car's state now ("Locked", so I walk away).
+     */
     val controlsLockedReason: String?
-        get() {
+        get() = lockedReason(unwatched = isAmbient)
+
+    /**
+     * [controlsLockedReason] for sending a command, whatever the screen shows: a command already
+     * on its way (seat taps go out a moment after the last tap) is not dropped because the wrist
+     * went down meanwhile.
+     */
+    val commandLockedReason: String?
+        get() = lockedReason(unwatched = false)
+
+    private fun lockedReason(unwatched: Boolean): String? {
             val vehicle = activeVehicle ?: return "No vehicle"
             return when {
                 awaitingVehicleStateLabel != null -> "$awaitingVehicleStateLabel…"
                 isCommandPending -> "Sending command…"
-                !hasFreshTelemetry -> "Reading car status…"
+                !hasFreshTelemetry || unwatched -> "Reading car status…"
                 isWakeSettling -> "Waking car…"
                 !isVehicleReachable -> when {
                     isWakingVehicle -> "Waking car…"
@@ -202,7 +219,7 @@ data class GravityWatchUiState(
     /** The car is asleep (or says nothing of its power state) and nothing is trying to wake it: the user can ask for a wake-up. */
     val canWakeManually: Boolean
         get() = activeVehicle != null && awaitingVehicleStateLabel == null && !isCommandPending &&
-            hasFreshTelemetry && !isVehicleReachable && !isWakingVehicle
+            hasFreshTelemetry && !isAmbient && !isVehicleReachable && !isWakingVehicle
 }
 
 /** A poll abandoned after [GravityWatchViewModel.POLL_TIMEOUT_MS] without an answer. */
@@ -564,7 +581,10 @@ class GravityWatchViewModel(
      * - Entering Interactive polls immediately, then every 3 seconds (every second for 10 seconds
      *   after a command, and while waking the car).
      * - Ambient polls every 30 seconds and hides the interactive-only yellow dot. The car is only
-     *   auto-woken while Interactive, so an idle watch never keeps it awake.
+     *   auto-woken while Interactive, so an idle watch never keeps it awake. What the polls bring
+     *   is kept, but the screen says "Reading car status…" until the watch is Interactive again
+     *   (see [GravityWatchUiState.controlsLockedReason]): Wear OS may run the app only now and
+     *   then while the screen is dimmed, so no timer can be trusted to take old state off it.
      * The activity calls [suspendPolling] when it stops, so a backgrounded app never polls.
      */
     fun setInteractivePowerState(interactive: Boolean) {
@@ -1426,7 +1446,7 @@ class GravityWatchViewModel(
     private fun controllableVehicle(action: String): GravityVehicleSnapshot? {
         markTelemetryStaleIfOld()
         val state = _uiState.value
-        val reason = state.controlsLockedReason
+        val reason = state.commandLockedReason
         if (reason != null) {
             AppLog.i(TAG) { "Ignoring \"$action\": controls frozen ($reason)" }
             return null

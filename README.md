@@ -143,11 +143,11 @@ While the app is on screen it asks the cloud for the car's state:
 | Normally | every 3 seconds |
 | For 10 seconds after a command that the car confirms, and while the car is being woken | every second |
 | After Start Charging, until the car charges (at most 2 minutes) | every second |
-| App still visible but not in front (a system dialog over it), or the screen off | every 30 seconds |
+| App still visible but not in front (a system dialog over it), or the screen dimmed or off | every 30 seconds |
 | After Lucid's cloud says "too many requests" | every 15 seconds |
 | After repeated failures | 3, 6, 12, 24, then 30 seconds apart |
 
-It stops asking when the app is not on screen: there is no always-on (ambient) mode. A request that gets no answer is given up after 10 seconds.
+It stops asking when the app is no longer on screen. The app has no ambient mode of its own, but on Wear OS 6 and later the watch's always-on display keeps the app visible on a dimmed screen for a while before it returns to the watch face, and the system may run the app only now and then during that time. A dimmed or covered app therefore shows "Reading car status…" with its controls dimmed, and no ages in Details: a screen that is not being refreshed must not pass for the state of the car now. When you look again the app reads the car at once. A request that gets no answer is given up after 10 seconds.
 
 When a request fails, the app shows the error and freezes the controls until a new state arrives. When you come back to the app and the state it has is more than 15 seconds old, it shows "Reading car status…" and freezes the controls in the same way.
 

@@ -1738,7 +1738,8 @@ class GravityWatchViewModelTest {
             assertTrue(viewModel.uiState.value.areControlsLocked)
             advanceTimeBy(1L)
             runCurrent()
-            assertFalse(viewModel.uiState.value.areControlsLocked)
+            // The wait is over. (The screen is dimmed here, so it reads "Reading car status…".)
+            assertNull(viewModel.uiState.value.commandLockedReason)
             assertEquals("Opening Frunk not confirmed by car", viewModel.uiState.value.errorMessage)
         } finally {
             viewModel.suspendPolling()
@@ -4200,6 +4201,87 @@ class GravityWatchViewModelTest {
             advanceTimeBy(1_000L + GravityWatchViewModel.IDLE_POLL_INTERVAL_MS)
             runCurrent()
             assertNull(viewModel.uiState.value.errorMessage)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun dimmedScreen_neverShowsOldStateAsCurrent_evenWhenNoTimerRan() = runTest {
+        val repo = awakeUnlockableRepo()
+        // The watch's uptime clock, moved by hand: it runs on while the app does not.
+        var now = 0L
+        val viewModel = GravityWatchViewModel.Factory(repo, elapsedRealtimeMs = { now })
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+            assertEquals(LockState.LOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+
+            // The screen dims (always-on display). From this moment what is drawn says it is not
+            // the car's state now: no timer has to fire for that.
+            viewModel.setInteractivePowerState(false)
+            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+            assertTrue(viewModel.uiState.value.areControlsLocked)
+            assertFalse(viewModel.uiState.value.canWakeManually)
+
+            // Two hours pass in which Wear OS never runs the app: no poll, no expiry timer.
+            now += 2 * 3_600_000L
+            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+
+            // The wearer looks again. Until the car has been read the old state stays marked,
+            // and no command goes out on it.
+            val honksBefore = repo.honkedHornCount
+            viewModel.setInteractivePowerState(true)
+            assertFalse(viewModel.uiState.value.hasFreshTelemetry)
+            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+            viewModel.honkHorn()
+            assertEquals(honksBefore, repo.honkedHornCount)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.hasFreshTelemetry)
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun dimmedScreen_staysMarkedWhileSlowPollsSucceed_andIsCurrentAgainAtOnceWhenWatched() = runTest {
+        val repo = seatTestRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+
+            // A seat tap, and the wrist goes down before it is sent: it is sent all the same.
+            viewModel.tapSeat(ClimateSeat.DRIVER, SeatClimateKind.HEAT)
+            viewModel.setInteractivePowerState(false)
+            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+            assertNull(viewModel.uiState.value.commandLockedReason)
+            advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS)
+            runCurrent()
+            assertEquals(SeatClimateMode.HIGH, repo.snapshot.driverSeatHeatMode)
+
+            // Dimmed for a while: the slow polls succeed and their state is kept, but the screen
+            // does not present it as the car's state now.
+            val fetchesBefore = repo.fetchStateCount
+            advanceTimeBy(95_000L)
+            runCurrent()
+            assertTrue(repo.fetchStateCount > fetchesBefore)
+            assertTrue(viewModel.uiState.value.hasFreshTelemetry)
+            assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
+            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+
+            // Looked at again a few seconds after such a poll: the state is recent, and shown.
+            viewModel.setInteractivePowerState(true)
+            assertNull(viewModel.uiState.value.controlsLockedReason)
         } finally {
             viewModel.suspendPolling()
         }

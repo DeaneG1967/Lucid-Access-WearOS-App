@@ -393,9 +393,12 @@ private fun TelemetryRows(state: GravityWatchUiState, reported: Long) {
         if (reported > 0) formatReadingTime(reported, now, Locale.getDefault(), TimeZone.getDefault()) else "--"
     }
     InfoRow(stringResource(R.string.report_time), timestamp, "report_time")
-    InfoRow(stringResource(R.string.report_age), ageText(reportAge), "report_age")
+    // On a dimmed screen these rows are not refreshed: an age would stand still and understate
+    // itself for as long as the screen stays up. The report's time of day above is kept.
+    val watched = !state.isAmbient
+    InfoRow(stringResource(R.string.report_age), if (watched) ageText(reportAge) else "--", "report_age")
     val cloudAge = readingAge(maxOf(tick, SystemClock.elapsedRealtime()), state.readAtElapsedMs)
     InfoRow(stringResource(R.string.read_age),
-        if (state.hasFreshTelemetry) ageText(cloudAge) else stringResource(R.string.old_data),
+        if (state.hasFreshTelemetry && watched) ageText(cloudAge) else stringResource(R.string.old_data),
         "read_age")
 }
