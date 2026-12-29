@@ -146,6 +146,7 @@ class ReadmeScreenshots {
         shot("confirm-unlock") { composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick() }
         composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
         shot("home-charging", state(WatchPage.HOME, charging))
+        shot("multi-charging", state(WatchPage.HOME, charging).copy(vehicles = listOf(charging, air)))
         shot("charging", state(WatchPage.CHARGING, charging))
         shot(
             "home-asleep",

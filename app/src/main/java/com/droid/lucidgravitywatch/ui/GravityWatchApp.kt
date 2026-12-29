@@ -914,6 +914,14 @@ private fun SimplifiedWatchDashboard(
                             .testTag("vehicle_status_text")
                     )
                 } else if (showChargingPower) {
+                    if (uiState.hasMultipleVehicles) {
+                        Text(
+                            vehicle.nickname, color = LucidSilver, fontSize = 10.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 44.dp).clickable(onClick = onOpenVehicleSelector)
+                                .testTag("charging_vehicle")
+                        )
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
@@ -1110,6 +1118,7 @@ private fun SimplifiedWatchDashboard(
         val activeConfirmation = pendingConfirmation
         if (activeConfirmation != null) {
             ConfirmationOverlay(
+                vehicleName = vehicle.nickname,
                 prompt = activeConfirmation.prompt,
                 onCancel = { pendingConfirmation = null },
                 onConfirm = {

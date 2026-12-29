@@ -2789,4 +2789,20 @@ class GravityWatchViewModelTest {
             assertEquals(30_000L, PollSchedule.interval(true, false, false, 7, profile))
         }
     }
+
+    @Test
+    fun recentCommandsAreBoundedAndClearedOnLogout() = runTest {
+        val vm = GravityWatchViewModel(awakeUnlockableRepo())
+        vm.login("test@example.com", "fake")
+        runCurrent()
+        repeat(6) {
+            vm.honkHorn()
+            runCurrent()
+        }
+        assertEquals(5, vm.uiState.value.recentCommands.size)
+        assertEquals(CommandResult.ACCEPTED, vm.uiState.value.recentCommands.first().result)
+        vm.logout()
+        assertTrue(vm.uiState.value.recentCommands.isEmpty())
+        runCurrent()
+    }
 }

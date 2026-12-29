@@ -64,6 +64,9 @@ enum class WatchPage(val title: String) {
         }
 }
 
+data class CommandOutcome(val label: String, val result: CommandResult)
+enum class CommandResult { CONFIRMED, ACCEPTED, FAILED, UNCONFIRMED }
+
 data class GravityWatchUiState(
     val isRestoringSession: Boolean = false,
     val isAuthenticated: Boolean = false,
@@ -80,6 +83,8 @@ data class GravityWatchUiState(
     /** Opening commands (unlock, frunk, trunk, vent windows, charge port) need a watch screen lock. */
     val requireScreenLock: Boolean = true,
     /** Opening the app wakes a sleeping car by itself; when off the user taps "Car asleep". */
+    /** Newest first, for this vehicle and this session only. Never persisted or logged. */
+    val recentCommands: List<CommandOutcome> = emptyList(),
     val pollProfile: PollProfile = PollProfile.BALANCED,
     val wakeOnOpen: Boolean = true,
     val watchBezelFrameEnabled: Boolean = true,
@@ -329,6 +334,7 @@ class GravityWatchViewModel(
     private var errorHeldUntilMs: Long = Long.MIN_VALUE
     /** Whether the command being settled failed (so its release is not reported as confirmed). */
     private var settlingCommandFailed: Boolean = false
+    private var commandResult = CommandResult.CONFIRMED
     /** When the car's state was last fetched successfully ([elapsedRealtimeMs]). */
     private var lastFetchSuccessAtMs: Long? = null
     private var freshnessJob: Job? = null
@@ -895,7 +901,10 @@ class GravityWatchViewModel(
         if (state.awaitingVehicleStateLabel == null) return
         if (state.isCommandPending || awaitingPostCommandPoll || hasPendingExpectedChanges()) return
         AppLog.i(TAG) { "\"${state.awaitingVehicleStateLabel}\" settled; controls released" }
-        _uiState.update { it.copy(awaitingVehicleStateLabel = null) }
+        val outcome = CommandOutcome(state.awaitingVehicleStateLabel, commandResult)
+        _uiState.update {
+            it.copy(awaitingVehicleStateLabel = null, recentCommands = listOf(outcome) + it.recentCommands.take(4))
+        }
         if (!settlingCommandFailed) _commandFeedback.tryEmit(CommandFeedback.CONFIRMED)
         if (seatDraftSent) discardSeatDraft()
     }
@@ -1145,7 +1154,7 @@ class GravityWatchViewModel(
         resetReportTracking()
         resetWakeSettle()
         _uiState.update {
-            it.copy(isWakingVehicle = false, isCommandPending = false, awaitingVehicleStateLabel = null,
+            it.copy(recentCommands = emptyList(), isWakingVehicle = false, isCommandPending = false, awaitingVehicleStateLabel = null,
                 hasLiveReports = false, errorMessage = null, statusBanner = null)
         }
     }
@@ -1221,6 +1230,7 @@ class GravityWatchViewModel(
         val generation = selectionGeneration
         invalidateReads()
         settlingCommandFailed = false
+        commandResult = if (awaitsStateChange) CommandResult.CONFIRMED else CommandResult.ACCEPTED
         errorHeldUntilMs = Long.MIN_VALUE
         _uiState.update {
             it.copy(
@@ -1276,6 +1286,7 @@ class GravityWatchViewModel(
                     startPollingLoop(pollImmediately = false)
                 }
                 _uiState.update { it.copy(isCommandPending = false, statusBanner = null) }
+                commandResult = CommandResult.FAILED
                 showCommandError("$actionLabel failed: ${userFacingError(err)}")
                 releaseControlsIfSettled()
             }
@@ -1306,6 +1317,7 @@ class GravityWatchViewModel(
             expectedRearTrunkOpen = null
             expectedCondition = null
             if (fastPollUntilAction == actionLabel) stopFastPollUntil("not confirmed")
+            commandResult = CommandResult.UNCONFIRMED
             showCommandError("$actionLabel not confirmed by car")
             releaseControlsIfSettled()
         }

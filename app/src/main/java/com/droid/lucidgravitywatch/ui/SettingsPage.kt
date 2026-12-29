@@ -71,6 +71,7 @@ internal fun SettingsPage(
         ScrollablePage(title = "DETAILS", uiState = uiState, testTag = "settings_page") {
             uiState.activeVehicle?.let { vehicle ->
                 SectionLabel("CAR")
+                InfoRow("Vehicle", vehicle.nickname, "details_car")
                 InfoRow("Range", formatDistance(vehicle.remainingRangeKm, uiState.useMiles), "details_range")
                 InfoRow("Odometer", formatDistance(vehicle.odometerKm, uiState.useMiles), "details_odometer")
                 InfoRow("Doors", describeDoors(vehicle), "details_doors")
@@ -87,6 +88,12 @@ internal fun SettingsPage(
                         testTag = "details_battery_precon",
                         detail = "warms the battery for fast charging"
                     )
+                }
+            }
+            if (uiState.recentCommands.isNotEmpty()) {
+                SectionLabel("RECENT")
+                uiState.recentCommands.forEachIndexed { index, outcome ->
+                    InfoRow(outcome.label, outcome.result.name.lowercase(), "command_$index")
                 }
             }
             SectionLabel("SETTINGS")

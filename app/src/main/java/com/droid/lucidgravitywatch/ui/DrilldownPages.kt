@@ -285,6 +285,7 @@ internal fun ClimatePage(
         }
         if (confirmVent) {
             ConfirmationOverlay(
+                vehicleName = vehicle.nickname,
                 prompt = "Crack Windows?",
                 onCancel = { confirmVent = false },
                 onConfirm = {
@@ -471,6 +472,7 @@ internal fun ChargingPage(
         }
         if (confirmStop) {
             ConfirmationOverlay(
+                vehicleName = vehicle.nickname,
                 prompt = "Stop Charging?",
                 onCancel = { confirmStop = false },
                 onConfirm = {
@@ -1504,6 +1506,7 @@ private fun RoundIconButton(
 @Composable
 internal fun ConfirmationOverlay(
     prompt: String,
+    vehicleName: String? = null,
     onCancel: () -> Unit,
     onConfirm: () -> Unit
 ) {
@@ -1526,6 +1529,10 @@ internal fun ConfirmationOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            if (vehicleName != null) {
+                Text(vehicleName, color = EurekaGold, fontSize = 11.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("confirmation_vehicle"))
+            }
             Text(
                 text = prompt,
                 color = LucidPlatinum,
