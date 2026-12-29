@@ -870,6 +870,7 @@ class GravityWatchAppUiTest {
         }
 
         composeTestRule.onNodeWithTag("settings_page").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("details_windows").assertTextEquals("Windows", "All closed")
         composeTestRule.onNodeWithTag("settings_poll_profile").assertDoesNotExist()
         composeTestRule.onNodeWithTag("settings_temperature_unit").performScrollTo().performClick()
         assertEquals(1, unitToggles)

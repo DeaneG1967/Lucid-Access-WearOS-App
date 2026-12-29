@@ -6,6 +6,7 @@ import java.util.TimeZone
 import kotlinx.coroutines.delay
 import com.droid.lucidgravitywatch.R
 import com.droid.lucidgravitywatch.model.WindowPosition
+import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.viewmodel.CommandResult
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.focusable
@@ -85,7 +86,12 @@ internal fun SettingsPage(
                 InfoRow(stringResource(R.string.ui_range), if (vehicle.hasBatteryReading) formatDistance(vehicle.remainingRangeKm, uiState.useMiles) else "--", "details_range")
                 InfoRow(stringResource(R.string.ui_odometer), formatDistance(vehicle.odometerKm, uiState.useMiles), "details_odometer")
                 InfoRow(stringResource(R.string.ui_doors), statusText(describeDoors(vehicle)), "details_doors")
-                InfoRow(stringResource(R.string.ui_windows), vehicle.windowState.localizedLabel(), "details_windows")
+                InfoRow(
+                    stringResource(R.string.ui_windows),
+                    if (vehicle.windowState == WindowState.CLOSED) stringResource(R.string.status_all_closed)
+                    else vehicle.windowState.localizedLabel(),
+                    "details_windows"
+                )
                 TelemetryRows(uiState, vehicle.lastUpdatedMs)
                 SectionLabel(stringResource(R.string.window_position))
                 val labels = listOf(R.string.window_fl, R.string.window_rl, R.string.window_fr, R.string.window_rr)
