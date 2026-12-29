@@ -870,6 +870,7 @@ class GravityWatchAppUiTest {
         }
 
         composeTestRule.onNodeWithTag("settings_page").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_poll_profile").assertDoesNotExist()
         composeTestRule.onNodeWithTag("settings_temperature_unit").performScrollTo().performClick()
         assertEquals(1, unitToggles)
         composeTestRule.onNodeWithTag("settings_screen_lock").performScrollTo().performClick()
@@ -1452,11 +1453,13 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
         composeTestRule.onNodeWithTag("overview_frunk_button").assertIsNotEnabled()
         composeTestRule.onNodeWithTag("overview_trunk_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("nav_flonk_button").assertIsNotEnabled()
         composeTestRule.onNodeWithTag("nav_climate_button").assertIsEnabled()
 
-        // Locking and closing stay: an unlocked car with its frunk open can be secured.
+        // While moving, lock/unlock and flash/honk stay disabled even if unlocked; closing an open frunk stays available.
         car.value = car.value.copy(lockState = LockState.UNLOCKED, frunkState = DoorState.OPEN)
-        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled()
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("nav_flonk_button").assertIsNotEnabled()
         composeTestRule.onNodeWithTag("overview_frunk_button").assertIsEnabled()
 
         page.value = WatchPage.FLONK
@@ -1616,14 +1619,14 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("confirmation_confirm_button").assertDoesNotExist()
         assertEquals(listOf(LockState.LOCKED), lockTargets)
 
-        // Locking stays possible while the car is driven (as for an unlocked car)...
+        // While the car is moving, lock/unlock and flash/honk are disabled regardless of lock state.
         car.value = car.value.copy(
             powerState = PowerState.DRIVE,
             gearPosition = com.droid.lucidgravitywatch.model.GearPosition.DRIVE,
             speedMps = 20.0
         )
-        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled()
-        // ...and unlocking a driven car is still not offered.
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("nav_flonk_button").assertIsNotEnabled()
         car.value = car.value.copy(lockState = LockState.LOCKED)
         composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
     }

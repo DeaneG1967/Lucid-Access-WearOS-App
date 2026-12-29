@@ -144,7 +144,6 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         onToggleDistanceUnit = viewModel::toggleDistanceUnit,
         onToggleScreenLockRequired = viewModel::toggleScreenLockRequired,
         onTogglePrivacy = viewModel::togglePrivacy,
-        onCyclePolling = viewModel::cyclePolling,
         onToggleWakeOnOpen = viewModel::toggleWakeOnOpen,
         onToggleWatchBezelFrame = viewModel::toggleWatchBezelFrame,
         onRefresh = viewModel::refreshVehicles,
@@ -184,7 +183,6 @@ fun GravityWatchScreen(
     onToggleDistanceUnit: () -> Unit = {},
     onToggleScreenLockRequired: () -> Unit = {},
     onTogglePrivacy: () -> Unit = {},
-    onCyclePolling: () -> Unit = {},
     onToggleWakeOnOpen: () -> Unit = {},
     onToggleWatchBezelFrame: () -> Unit = {},
     onRefresh: () -> Unit = {},
@@ -352,7 +350,6 @@ fun GravityWatchScreen(
                                     onToggleDistanceUnit = onToggleDistanceUnit,
                                     onToggleScreenLockRequired = onToggleScreenLockRequired,
                                     onTogglePrivacy = onTogglePrivacy,
-                                    onCyclePolling = onCyclePolling,
                                     onToggleWakeOnOpen = onToggleWakeOnOpen,
                                     onLogout = onLogout
                                 )
@@ -1070,7 +1067,7 @@ private fun SimplifiedWatchDashboard(
                     // With no reading of the lock ("?") a tap locks: that can only make the car safer.
                     if (isLocked) pendingConfirmation = PendingConfirmationAction.UNLOCK else onSetLock(LockState.LOCKED)
                 },
-                enabled = if (isLocked) mayOpen else controlsEnabled,
+                enabled = (if (isLocked) mayOpen else controlsEnabled) && !vehicle.isInMotion,
                 testTag = "primary_lock_toggle_button"
             )
 
@@ -1150,7 +1147,7 @@ private fun SimplifiedWatchDashboard(
                 isActive = false,
                 activeColor = EurekaGold,
                 onClick = { onOpenPage(WatchPage.FLONK) },
-                enabled = controlsEnabled,
+                enabled = controlsEnabled && !vehicle.isInMotion,
                 testTag = "nav_flonk_button",
                 modifier = Modifier.padding(bottom = 10.dp)
             )

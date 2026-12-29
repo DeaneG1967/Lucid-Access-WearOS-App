@@ -5,7 +5,6 @@ import com.droid.lucidgravitywatch.tile.formatReadingTime
 import java.util.TimeZone
 import kotlinx.coroutines.delay
 import com.droid.lucidgravitywatch.R
-import com.droid.lucidgravitywatch.model.PollProfile
 import com.droid.lucidgravitywatch.model.WindowPosition
 import com.droid.lucidgravitywatch.viewmodel.CommandResult
 import androidx.compose.ui.res.stringResource
@@ -73,7 +72,6 @@ internal fun SettingsPage(
     onToggleDistanceUnit: () -> Unit,
     onToggleScreenLockRequired: () -> Unit,
     onTogglePrivacy: () -> Unit = {},
-    onCyclePolling: () -> Unit = {},
     onToggleWakeOnOpen: () -> Unit,
     onLogout: () -> Unit
 ) {
@@ -143,17 +141,6 @@ internal fun SettingsPage(
                 enabled = true,
                 onClick = onToggleDistanceUnit,
                 testTag = "settings_distance_unit"
-            )
-            ValueRow(
-                label = stringResource(R.string.ui_polling),
-                value = stringResource(when (uiState.pollProfile) {
-                    PollProfile.BALANCED -> R.string.balanced
-                    PollProfile.SAVER -> R.string.saver
-                    PollProfile.RESPONSIVE -> R.string.responsive
-                }),
-                enabled = true,
-                onClick = onCyclePolling,
-                testTag = "settings_poll_profile"
             )
             ToggleRow(
                 label = stringResource(R.string.ui_watch_lock_needed),
@@ -279,7 +266,7 @@ internal fun InfoRow(label: String, value: String, testTag: String) {
     Layout(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 3.dp)
+            .padding(horizontal = 14.dp, vertical = 2.4.dp)
             .semantics(mergeDescendants = true) {}
             .testTag(testTag),
         content = {
@@ -287,7 +274,7 @@ internal fun InfoRow(label: String, value: String, testTag: String) {
                 text = label,
                 color = LucidSilver,
                 fontSize = 11.sp,
-                lineHeight = 16.sp,
+                lineHeight = 12.8.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -295,7 +282,7 @@ internal fun InfoRow(label: String, value: String, testTag: String) {
                 text = value,
                 color = Color.White,
                 fontSize = 12.sp,
-                lineHeight = 16.sp,
+                lineHeight = 12.8.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -307,7 +294,7 @@ internal fun InfoRow(label: String, value: String, testTag: String) {
         val valueText = measurables[1].measure(loose)
         val width = constraints.maxWidth
         if (labelText.width + 8.dp.roundToPx() + valueText.width <= width) {
-            val height = maxOf(24.sp.roundToPx(), labelText.height, valueText.height)
+            val height = maxOf(19.2.sp.roundToPx(), labelText.height, valueText.height)
             layout(width, height) {
                 labelText.placeRelative(0, (height - labelText.height) / 2)
                 valueText.placeRelative(width - valueText.width, (height - valueText.height) / 2)
@@ -357,7 +344,7 @@ internal fun ScrollablePage(
             .padding(horizontal = 18.dp, vertical = 26.dp)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         PageTitle(title)
         PageStatusLine(uiState)

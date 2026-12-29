@@ -14,7 +14,6 @@ import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.model.HvacPower
 import com.droid.lucidgravitywatch.model.ClimateSeat
 import com.droid.lucidgravitywatch.model.LockState
-import com.droid.lucidgravitywatch.model.PollProfile
 import com.droid.lucidgravitywatch.model.LucidRegion
 import com.droid.lucidgravitywatch.model.PowerState
 import com.droid.lucidgravitywatch.model.SeatClimateKind
@@ -93,7 +92,6 @@ data class GravityWatchUiState(
     /** Newest first, for this vehicle and this session only. Never persisted or logged. */
     val recentCommands: List<CommandOutcome> = emptyList(),
     val privateSurfaces: Boolean = false,
-    val pollProfile: PollProfile = PollProfile.BALANCED,
     /** Opening the app wakes a sleeping car by itself; when off the user taps "Car asleep". */
     val wakeOnOpen: Boolean = true,
     val watchBezelFrameEnabled: Boolean = true,
@@ -564,7 +562,7 @@ class GravityWatchViewModel(
         val requireLock = repository.isScreenLockRequired()
         seenWithoutScreenLock = seenWithoutScreenLock || repository.wasSeenWithoutScreenLock()
         val wakeOnOpen = repository.isWakeOnOpenEnabled()
-        _uiState.update { it.copy(pollProfile = repository.pollProfile(), privateSurfaces = repository.privateSurfaces()) }
+        _uiState.update { it.copy(privateSurfaces = repository.privateSurfaces()) }
         val useMiles = repository.isMilesPreferred()
         if (session == null) {
             _uiState.update {
@@ -737,8 +735,7 @@ class GravityWatchViewModel(
         limited = rateLimitBackoffJob?.isActive == true,
         fast = fastPollWindowJob?.isActive == true || fastPollUntil != null ||
             _uiState.value.isWakingVehicle || wakeSettle.isSettling,
-        failures = consecutivePollFailures,
-        profile = _uiState.value.pollProfile
+        failures = consecutivePollFailures
     )
 
     /**
@@ -1230,13 +1227,6 @@ class GravityWatchViewModel(
         val enabled = !_uiState.value.privateSurfaces
         repository.setPrivateSurfaces(enabled)
         _uiState.update { it.copy(privateSurfaces = enabled) }
-    }
-
-    fun cyclePolling() {
-        val next = _uiState.value.pollProfile.next()
-        repository.savePollProfile(next)
-        _uiState.update { it.copy(pollProfile = next) }
-        if (waitingForPoll && isPollingPowerStateActive()) startPollingLoop(pollImmediately = false)
     }
 
     /** Turns waking a sleeping car when the app is opened on or off. */
@@ -2279,7 +2269,6 @@ class GravityWatchViewModel(
             useMiles = repository.isMilesPreferred(),
             requireScreenLock = repository.isScreenLockRequired(),
             privateSurfaces = repository.privateSurfaces(),
-            pollProfile = repository.pollProfile(),
             wakeOnOpen = repository.isWakeOnOpenEnabled()
         )
     }

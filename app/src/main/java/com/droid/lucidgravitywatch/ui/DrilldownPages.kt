@@ -998,7 +998,7 @@ internal fun SectionLabel(text: String) {
         fontSize = 9.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 1.2.sp,
-        modifier = Modifier.padding(top = 6.dp)
+        modifier = Modifier.padding(top = 4.8.dp)
     )
 }
 

@@ -2231,27 +2231,25 @@ class GravityWatchViewModelTest {
         try {
             viewModel.setInteractivePowerState(true)
             runCurrent()
-            // The saver profile waits ten seconds between polls.
-            viewModel.cyclePolling()
-            runCurrent()
-            assertEquals(10_000L, viewModel.uiState.value.currentPollIntervalMs)
+            // Balanced polling waits three seconds between polls.
+            assertEquals(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS, viewModel.uiState.value.currentPollIntervalMs)
 
             // Lucid Cloud drops one request.
             repo.nextStateFetchError = LucidApiException(14, "unavailable")
             val before = repo.fetchStateCount
-            advanceTimeBy(10_000L)
+            advanceTimeBy(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS)
             runCurrent()
             assertEquals(before + 1, repo.fetchStateCount)
             assertNull(viewModel.uiState.value.errorMessage)
             assertFalse(viewModel.uiState.value.areControlsLocked)
 
-            // It is asked again a second later, not ten, and that answer is taken as usual.
+            // It is asked again a second later, not three, and that answer is taken as usual.
             advanceTimeBy(GravityWatchViewModel.FAST_POLL_INTERVAL_MS)
             runCurrent()
             assertEquals(before + 2, repo.fetchStateCount)
             assertNull(viewModel.uiState.value.errorMessage)
             assertFalse(viewModel.uiState.value.areControlsLocked)
-            assertEquals(10_000L, viewModel.uiState.value.currentPollIntervalMs)
+            assertEquals(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS, viewModel.uiState.value.currentPollIntervalMs)
         } finally {
             viewModel.suspendPolling()
         }
@@ -2495,9 +2493,8 @@ class GravityWatchViewModelTest {
     }
 
     @Test
-    fun chargingCarOnTheSaverProfile_staysReachable_andIsWokenOnce() = runTest {
-        // SLEEP_CHARGE throughout, a new report every 1.5 s of car time. Read every ten seconds,
-        // two reads see reports more than ten seconds apart.
+    fun chargingCarOnBalancedPolling_staysReachable_andIsWokenOnce() = runTest {
+        // SLEEP_CHARGE throughout, a new report every 1.5 s of car time.
         val start = 1792113000000L
         val repo = FakeLucidVehicleRepository().apply {
             snapshot = snapshot.copy(powerState = PowerState.SLEEP_CHARGE, chargeState = ChargeState.CHARGING)
@@ -2511,21 +2508,19 @@ class GravityWatchViewModelTest {
             runCurrent()
             viewModel.setInteractivePowerState(true)
             runCurrent()
-            viewModel.cyclePolling() // saver
-            runCurrent()
             advanceTimeBy(5_000L)
             runCurrent()
             assertTrue(viewModel.uiState.value.hasLiveReports)
             assertEquals(1, repo.wakeCount)
 
-            // Three minutes on screen at the saver pace.
-            repeat(18) {
-                advanceTimeBy(10_000L)
+            // Three minutes on screen at the balanced 3-second pace.
+            repeat(60) {
+                advanceTimeBy(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS)
                 runCurrent()
                 assertTrue("live after ${testScheduler.currentTime} ms", viewModel.uiState.value.hasLiveReports)
                 assertFalse(viewModel.uiState.value.areControlsLocked)
             }
-            assertEquals(10_000L, viewModel.uiState.value.currentPollIntervalMs)
+            assertEquals(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS, viewModel.uiState.value.currentPollIntervalMs)
             assertEquals(1, repo.wakeCount)
         } finally {
             viewModel.suspendPolling()
@@ -2599,7 +2594,7 @@ class GravityWatchViewModelTest {
     }
 
     @Test
-    fun carThatActsJustBeforeTheDeadline_onTheSaverProfile_isConfirmed_notReportedUnconfirmed() = runTest {
+    fun carThatActsJustBeforeTheDeadline_isConfirmed_notReportedUnconfirmed() = runTest {
         val repo = awakeUnlockableRepo().apply { deferCloudStateUpdateOnCommand = true }
         val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
         val feedback = mutableListOf<CommandFeedback>()
@@ -2609,17 +2604,15 @@ class GravityWatchViewModelTest {
         try {
             viewModel.setInteractivePowerState(true)
             runCurrent()
-            viewModel.cyclePolling() // saver: a poll every ten seconds once the fast window is over
-            runCurrent()
 
             viewModel.setLock(LockState.UNLOCKED)
             runCurrent()
-            // The car unlocks 43 s after the command, between two polls and before the deadline.
-            advanceTimeBy(43_000L)
+            // The car unlocks 43.5 s after the command, between balanced polls and before the deadline.
+            advanceTimeBy(43_500L)
             runCurrent()
             assertEquals("Unlocking doors…", viewModel.uiState.value.controlsLockedReason)
             repo.snapshot = repo.snapshot.copy(lockState = LockState.UNLOCKED)
-            advanceTimeBy(GravityWatchViewModel.STATE_CONFIRMATION_TIMEOUT_MS - 43_000L)
+            advanceTimeBy(GravityWatchViewModel.STATE_CONFIRMATION_TIMEOUT_MS - 43_500L)
             runCurrent()
 
             assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
@@ -3300,14 +3293,12 @@ class GravityWatchViewModelTest {
     }
 
     @Test
-    fun profilesOnlyChangeNormalPolling() {
-        for (profile in com.droid.lucidgravitywatch.model.PollProfile.entries) {
-            assertEquals(profile.idleMs, PollSchedule.interval(true, false, false, 0, profile))
-            assertEquals(1_000L, PollSchedule.interval(true, false, true, 0, profile))
-            assertEquals(15_000L, PollSchedule.interval(true, true, true, 0, profile))
-            assertEquals(30_000L, PollSchedule.interval(false, true, true, 0, profile))
-            assertEquals(30_000L, PollSchedule.interval(true, false, false, 7, profile))
-        }
+    fun normalPollingAlwaysUsesBalancedThreeSecondInterval() {
+        assertEquals(3_000L, PollSchedule.interval(true, false, false, 0))
+        assertEquals(1_000L, PollSchedule.interval(true, false, true, 0))
+        assertEquals(15_000L, PollSchedule.interval(true, true, true, 0))
+        assertEquals(30_000L, PollSchedule.interval(false, true, true, 0))
+        assertEquals(30_000L, PollSchedule.interval(true, false, false, 7))
     }
 
     @Test

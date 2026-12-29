@@ -101,14 +101,11 @@ class VehicleTileContentTest {
     }
 
     @Test
-    fun ringColour_matchesTheAppsBatteryIcon() {
-        val low = VehicleTileRenderer.ringColor(20)
-        val mid = VehicleTileRenderer.ringColor(21)
-        val high = VehicleTileRenderer.ringColor(80)
-        assertEquals(low, VehicleTileRenderer.ringColor(0))
-        assertEquals(mid, VehicleTileRenderer.ringColor(79))
-        assertEquals(high, VehicleTileRenderer.ringColor(100))
-        assertEquals(3, setOf(low, mid, high).size)
+    fun ringColour_matchesChargingScreenGreen() {
+        val auroraGreen = 0xFF32D74B.toInt()
+        for (percent in listOf(0, 20, 21, 50, 79, 80, 100)) {
+            assertEquals(auroraGreen, VehicleTileRenderer.ringColor(percent))
+        }
     }
 
 
