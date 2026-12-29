@@ -937,9 +937,18 @@ private fun SimplifiedWatchDashboard(
                     // "Car asleep" with nothing waking the car is a button: tap to wake it.
                     val offerWake = uiState.errorMessage == null && controlsLockedReason != null &&
                         uiState.canWakeManually
-                    val smallError = shortScreen && uiState.errorMessage != null
+                    // A car sleeps for hours, and its "asleep" line would keep an open door off
+                    // this screen for as long: the doors get a line of their own above it.
+                    val doorsAboveWake = openDoors.takeIf { offerWake }
+                    val twoLines = uiState.errorMessage != null || doorsAboveWake != null
+                    val smallError = shortScreen && twoLines
+                    val wakeText = if (offerWake) stringResource(R.string.tap_wake, statusText(statusLine)) else null
                     Text(
-                        text = if (offerWake) stringResource(R.string.tap_wake, statusText(statusLine)) else statusText(statusLine),
+                        text = when {
+                            wakeText == null -> statusText(statusLine)
+                            doorsAboveWake != null -> statusText(doorsAboveWake) + "\n" + wakeText
+                            else -> wakeText
+                        },
                         color = if (uiState.errorMessage != null && !uiState.isRateLimited) {
                             CrimsonAlert
                         } else {
@@ -949,7 +958,7 @@ private fun SimplifiedWatchDashboard(
                         lineHeight = (if (smallError) 9.5.sp else 12.sp).atMostScaled(dialTextScale),
                         fontWeight = FontWeight.SemiBold,
                         // An error needs its cause, which is at the end: give it a second line.
-                        maxLines = if (uiState.errorMessage != null) 2 else 1,
+                        maxLines = if (twoLines) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
                         modifier = Modifier

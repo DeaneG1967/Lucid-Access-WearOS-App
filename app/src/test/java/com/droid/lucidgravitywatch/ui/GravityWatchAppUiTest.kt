@@ -1904,11 +1904,27 @@ class GravityWatchAppUiTest {
         state.value = dashboardState(WatchPage.HOME, doorsOpen).copy(isAmbient = true)
         composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Reading car status…")
 
-        // A sleeping car's line stays the button that wakes it.
+        // A sleeping car's line stays the button that wakes it. A car sleeps for hours, so the
+        // open doors are not left to wait for it: they stand above that line, in yellow.
         state.value = dashboardState(WatchPage.HOME, doorsOpen.copy(powerState = PowerState.SLEEP))
             .copy(wakeOnOpen = false)
-        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car asleep · tap to wake").performClick()
+        composeTestRule.onNodeWithTag("vehicle_status_text")
+            .assertTextEquals("Open: FL RR\nCar asleep · tap to wake").performClick()
         assertEquals(1, wakes)
+        assertEquals(yellow, statusColor())
+        // The same for a car that reports no power state.
+        state.value = dashboardState(WatchPage.HOME, doorsOpen.copy(powerState = PowerState.UNKNOWN))
+            .copy(wakeOnOpen = false)
+        composeTestRule.onNodeWithTag("vehicle_status_text")
+            .assertTextEquals("Open: FL RR\nStatus unknown · tap to wake")
+        // Asleep with every door shut: the one line, as before.
+        state.value = dashboardState(WatchPage.HOME, sampleGravity.copy(powerState = PowerState.SLEEP))
+            .copy(wakeOnOpen = false)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car asleep · tap to wake")
+        // While the car is being woken the line is "Waking car…": the doors wait for its report.
+        state.value = dashboardState(WatchPage.HOME, doorsOpen.copy(powerState = PowerState.SLEEP))
+            .copy(wakeOnOpen = false, isWakingVehicle = true)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Waking car…")
     }
 
     @Test
