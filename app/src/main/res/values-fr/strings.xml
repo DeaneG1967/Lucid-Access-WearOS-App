@@ -55,6 +55,7 @@
     <string name="unlock">Déverrouiller ?</string>
     <string name="about_notice">Application non officielle, sans lien avec Lucid. Fournie en l’état sans garantie. Utilisation à vos risques.</string>
     <string name="sign_in_notice">Application non officielle, sans lien avec Lucid. Aucune garantie. En vous connectant, vous acceptez de l’utiliser à vos risques.</string>
+    <string name="demo_marker">DÉMO</string>
     <string name="ui_target_temp">CONSIGNE</string>
     <string name="ui_start_climate_at">DÉMARRER À</string>
     <string name="ui_max_defrost">Dégivrage maximal</string>

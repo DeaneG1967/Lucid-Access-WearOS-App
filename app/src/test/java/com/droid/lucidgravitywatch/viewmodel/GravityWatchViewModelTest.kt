@@ -152,6 +152,8 @@ class GravityWatchViewModelTest {
         )
 
         override fun getActiveSession(): LucidSession? = currentSession
+        var demo: Boolean = false
+        override fun isDemoSession(): Boolean = demo
         override fun isFahrenheitPreferred(): Boolean = useFahrenheit
         override fun setFahrenheitPreferred(fahrenheit: Boolean) {
             useFahrenheit = fahrenheit
@@ -4589,5 +4591,34 @@ class GravityWatchViewModelTest {
         } finally {
             viewModel.suspendPolling()
         }
+    }
+
+    @Test
+    fun demoSession_isMarkedInTheUiState_fromSignInAndFromAStoredSession_untilSignOut() = runTest {
+        val repo = awakeUnlockableRepo().apply { demo = true }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.isDemoSession)
+
+        viewModel.login("demo@lucidcars.app", "password123", LucidRegion.US)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isDemoSession)
+
+        // The app is started again with the demo session still stored.
+        val restarted = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+        assertTrue(restarted.uiState.value.isAuthenticated)
+        assertTrue(restarted.uiState.value.isDemoSession)
+
+        restarted.logout()
+        advanceUntilIdle()
+        assertFalse(restarted.uiState.value.isDemoSession)
+
+        // A real account is not marked.
+        repo.demo = false
+        restarted.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        advanceUntilIdle()
+        assertTrue(restarted.uiState.value.isAuthenticated)
+        assertFalse(restarted.uiState.value.isDemoSession)
     }
 }

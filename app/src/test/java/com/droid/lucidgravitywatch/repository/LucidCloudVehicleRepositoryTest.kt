@@ -224,4 +224,66 @@ class LucidCloudVehicleRepositoryTest {
         assertFalse(methods.any { it.endsWith("/WakeupVehicle") })
         assertTrue(methods.any { it.endsWith("/DoorLocksControl") })
     }
+
+    @Test
+    fun realAccountWithTheDemoAddress_isNotTheDemo_itsCommandsAreSent() = runTest {
+        // Only the token this app gives its own demo session marks the demo. An account whose
+        // e-mail happens to be the demo address is a real one: its car must get its commands.
+        val transport = FakeGrpcTransport()
+        val sessionStore = InMemorySessionStore()
+        sessionStore.saveSession(
+            LucidSession(
+                uid = "user-01",
+                idToken = "jwt-token-live",
+                refreshToken = "refresh-token-live",
+                gigyaJwt = "gigya-token",
+                expiryTimeSec = ((System.currentTimeMillis() / 1000L) + 3600L).toInt(),
+                userEmail = LucidCloudVehicleRepository.DEMO_REVIEWER_EMAIL.uppercase(),
+                firstName = "Elena",
+                lastName = "Vance",
+                region = LucidRegion.US
+            )
+        )
+        transport.vehiclesResponseBytes = LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+            vehicleId = "veh-gravity-777",
+            vin = "50EA1GBA7RA000777",
+            nickname = "Gravity Dream",
+            modelCode = 2,
+            powerCode = 9, // CLOUD_1 (awake)
+            lockCode = 3
+        )
+        val repo = LucidCloudVehicleRepository(transport, sessionStore)
+
+        assertFalse(repo.isDemoSession())
+        val car = repo.fetchVehicles().first()
+        assertEquals("veh-gravity-777", car.vehicleId)
+        transport.recordedCalls.clear()
+        repo.setDoorLocks(car, LockState.LOCKED)
+
+        assertEquals(
+            listOf("/mobilegateway.protos.VehicleStateService/DoorLocksControl"),
+            transport.recordedCalls.map { it.second }
+        )
+        assertEquals("jwt-token-live", transport.recordedCalls.single().third)
+    }
+
+    @Test
+    fun demoSignIn_isMarkedAsDemo_andSendsNothing() = runTest {
+        val transport = FakeGrpcTransport()
+        val repo = LucidCloudVehicleRepository(transport, InMemorySessionStore())
+        assertFalse(repo.isDemoSession())
+
+        val car = repo.login(
+            LucidCloudVehicleRepository.DEMO_REVIEWER_EMAIL,
+            LucidCloudVehicleRepository.DEMO_REVIEWER_PASSWORD,
+            LucidRegion.US
+        ).single()
+        repo.setDoorLocks(car, LockState.UNLOCKED)
+
+        assertTrue(repo.isDemoSession())
+        assertTrue(transport.recordedCalls.isEmpty())
+
+        repo.logout()
+        assertFalse(repo.isDemoSession())
+    }
 }

@@ -55,6 +55,7 @@
     <string name="unlock">¿Desbloquear?</string>
     <string name="about_notice">Aplicación no oficial sin vínculo con Lucid. Sin garantía. Uso bajo tu responsabilidad.</string>
     <string name="sign_in_notice">Aplicación no oficial sin vínculo con Lucid. Sin garantía. Al entrar aceptas usarla bajo tu responsabilidad.</string>
+    <string name="demo_marker">DEMO</string>
     <string name="ui_target_temp">OBJETIVO</string>
     <string name="ui_start_climate_at">CLIMA A</string>
     <string name="ui_max_defrost">Deshielo</string>

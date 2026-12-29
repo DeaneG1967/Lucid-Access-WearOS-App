@@ -1767,4 +1767,23 @@ class GravityWatchAppUiTest {
         }
         composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Watch lock is new. Sign in again.")
     }
+
+    @Test
+    fun demoSession_isMarkedOnTheHomeScreen_andARealOneIsNot() {
+        val state = mutableStateOf(dashboardState(WatchPage.HOME))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("demo_marker").assertDoesNotExist()
+
+        state.value = state.value.copy(isDemoSession = true)
+        composeTestRule.onNodeWithTag("demo_marker").assertIsDisplayed().assertTextEquals("DEMO")
+
+        // It stays while the status line is in use.
+        state.value = state.value.copy(errorMessage = "No internet")
+        composeTestRule.onNodeWithTag("demo_marker").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("No internet")
+    }
 }

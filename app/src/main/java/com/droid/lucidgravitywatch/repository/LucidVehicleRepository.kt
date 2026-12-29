@@ -45,6 +45,9 @@ internal class SupersededRead : java.io.IOException("Vehicle read superseded")
 interface LucidVehicleRepository {
     fun getActiveSession(): LucidSession?
     suspend fun restoreSession(): LucidSession? = getActiveSession()
+
+    /** The active session is the demo: a made-up car, and nothing is sent to Lucid. */
+    fun isDemoSession(): Boolean = false
     fun isFahrenheitPreferred(): Boolean
     fun setFahrenheitPreferred(fahrenheit: Boolean)
     fun getSelectedVehicleId(): String?
@@ -273,9 +276,15 @@ class LucidCloudVehicleRepository(
         return result
     }
 
+    /**
+     * The demo sign-in, where nothing is sent to Lucid. Told by the token this app itself gives
+     * that session, never by the e-mail address: a real account whose address is the demo one
+     * would otherwise have its commands shown as done although no car ever got them.
+     */
     private fun isDemoSession(session: LucidSession?): Boolean =
-        session?.idToken == DEMO_REVIEWER_TOKEN ||
-            session?.userEmail.equals(DEMO_REVIEWER_EMAIL, ignoreCase = true)
+        session?.idToken == DEMO_REVIEWER_TOKEN
+
+    override fun isDemoSession(): Boolean = isDemoSession(sessionStore.loadSession())
 
     override fun getActiveSession(): LucidSession? = sessionStore.loadSession()
 

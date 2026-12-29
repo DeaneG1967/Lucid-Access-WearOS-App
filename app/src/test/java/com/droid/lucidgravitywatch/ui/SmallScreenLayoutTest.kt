@@ -249,4 +249,63 @@ class SmallScreenLayoutTest {
         composeTestRule.onNodeWithTag("climate_target_value", useUnmergedTree = true).assertTextEquals("21.5°")
         assertFalse(isCut("climate_target_value"))
     }
+
+    /** The four corners of the node with [tag] are on a round screen of this size. */
+    private fun isOnRoundScreen(tag: String): Boolean {
+        val box = composeTestRule.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val radius = 96f
+        return listOf(box.left, box.right).all { x ->
+            listOf(box.top, box.bottom).all { y ->
+                val dx = x.value - radius
+                val dy = y.value - radius
+                dx * dx + dy * dy <= radius * radius
+            }
+        }
+    }
+
+    @Test
+    fun home_theDemoMarkIsWhole_aboveTheChargeLevel_andMovesNothing() {
+        // The fullest the top of the home screen gets: large text and a two-line error.
+        val shown = androidx.compose.runtime.mutableStateOf(
+            state(WatchPage.HOME).copy(errorMessage = "Lucid Cloud is busy. Try again in a moment.")
+        )
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.24f)) {
+                LucidGravityWatchTheme {
+                    GravityWatchScreen(uiState = shown.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        val levelWithout = composeTestRule.onNodeWithTag("charge_level_text", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val lockWithout = composeTestRule.onNodeWithTag("primary_lock_toggle_button").getUnclippedBoundsInRoot()
+        composeTestRule.onNodeWithTag("demo_marker").assertDoesNotExist()
+
+        shown.value = shown.value.copy(isDemoSession = true)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("demo_marker").assertIsDisplayed()
+        assertFalse("the mark is cut", isCut("demo_marker"))
+        assertTrue("the mark is off the round screen", isOnRoundScreen("demo_marker"))
+        val mark = composeTestRule.onNodeWithTag("demo_marker").getUnclippedBoundsInRoot()
+        val battery = composeTestRule.onNodeWithTag("battery_status_icon", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("mark ends at ${mark.bottom}, the battery starts at ${battery.top}", mark.bottom <= battery.top)
+        // Nothing else has moved for it, and the two-line error still fits under it.
+        val level = composeTestRule.onNodeWithTag("charge_level_text", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val lock = composeTestRule.onNodeWithTag("primary_lock_toggle_button").getUnclippedBoundsInRoot()
+        assertTrue(level.top == levelWithout.top && lock.top == lockWithout.top)
+        val text = composeTestRule.onNodeWithTag("vehicle_status_text").getUnclippedBoundsInRoot()
+        assertFalse("the error is cut", isCut("vehicle_status_text"))
+        assertTrue(text.bottom <= lock.top)
+    }
+
+    @Test
+    @Config(qualifiers = "+fr")
+    fun home_theDemoMarkIsWhole_inFrench() {
+        show(state(WatchPage.HOME).copy(isDemoSession = true))
+
+        composeTestRule.onNodeWithTag("demo_marker").assertTextEquals("DÉMO")
+        assertFalse(isCut("demo_marker"))
+        assertTrue(isOnRoundScreen("demo_marker"))
+    }
 }

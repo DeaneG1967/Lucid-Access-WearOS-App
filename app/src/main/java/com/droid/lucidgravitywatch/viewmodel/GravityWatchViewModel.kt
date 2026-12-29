@@ -139,7 +139,9 @@ data class GravityWatchUiState(
      */
     val seatDraft: SeatClimateSettings? = null,
     /** Steering heater level tapped in on the seat diagram; handled like [seatDraft]. */
-    val steeringDraft: SteeringWheelHeaterLevel? = null
+    val steeringDraft: SteeringWheelHeaterLevel? = null,
+    /** Signed in to the demo: the car is made up and no command reaches Lucid. */
+    val isDemoSession: Boolean = false
 ) {
     /**
      * The vehicle being controlled: the user's saved choice, or the only vehicle on the account.
@@ -590,7 +592,8 @@ class GravityWatchViewModel(
                     .filter { part -> part.isNotBlank() }
                     .joinToString(" ")
                     .ifBlank { session.userEmail },
-                selectedVehicleId = repository.getSelectedVehicleId()
+                selectedVehicleId = repository.getSelectedVehicleId(),
+                isDemoSession = repository.isDemoSession()
             )
         }
         isScreenLockTrusted()
@@ -1355,6 +1358,7 @@ class GravityWatchViewModel(
                             .ifBlank { email.trim() },
                         vehicles = vehicles,
                         selectedVehicleId = preferredId,
+                        isDemoSession = repository.isDemoSession(),
                         isWakeSettling = wakeSettle.isSettling,
                         hasFreshTelemetry = true,
                         readAtElapsedMs = lastFetchSuccessAtMs,

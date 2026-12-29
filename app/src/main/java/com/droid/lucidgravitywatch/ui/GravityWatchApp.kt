@@ -843,6 +843,23 @@ private fun SimplifiedWatchDashboard(
             powerColor
         }
 
+        // The demo looks like the real thing and its commands "work": say that it is not, at
+        // the very top, whatever else the screen shows.
+        if (uiState.isDemoSession) {
+            Text(
+                text = stringResource(R.string.demo_marker),
+                color = ThermalAmber,
+                fontSize = 8.sp.atMostScaled(1f),
+                lineHeight = 8.sp.atMostScaled(1f),
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 2.dp)
+                    .testTag("demo_marker")
+            )
+        }
+
         // Top Section: Current Charge Level & Vehicle Name moved down by 5% of screen vertical height
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
