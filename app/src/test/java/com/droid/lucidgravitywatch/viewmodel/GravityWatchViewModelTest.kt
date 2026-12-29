@@ -1572,6 +1572,10 @@ class GravityWatchViewModelTest {
 
             // State 12 is "awake", which used to end fast polling; the OPEN is a placeholder
             step(PowerState.UNDOCUMENTED_12, DoorState.UNKNOWN, DoorState.UNKNOWN, DoorState.OPEN, 0)
+            assertTrue(viewModel.uiState.value.areControlsLocked)
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            assertTrue(repo.lockStatesSent.isEmpty())
             assertEquals(DoorState.CLOSED, viewModel.uiState.value.activeVehicle?.chargePortState)
             assertEquals(GravityWatchViewModel.FAST_POLL_INTERVAL_MS, viewModel.uiState.value.currentPollIntervalMs)
 
@@ -1582,6 +1586,7 @@ class GravityWatchViewModelTest {
 
             // The car reports CLOSED: settled, back to the idle interval
             step(PowerState.MONITOR, DoorState.CLOSED, DoorState.CLOSED, DoorState.CLOSED, 7_253)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
             assertEquals(DoorState.CLOSED, viewModel.uiState.value.activeVehicle?.chargePortState)
             assertEquals(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS, viewModel.uiState.value.currentPollIntervalMs)
 

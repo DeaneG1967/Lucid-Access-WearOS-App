@@ -103,6 +103,7 @@ data class GravityWatchUiState(
     /** Monotonic time of the accepted cloud read for this vehicle. */
     val readAtElapsedMs: Long? = null,
     val isWakingVehicle: Boolean = false,
+    val isWakeSettling: Boolean = false,
     /** Label of the command whose effect on the car has not been confirmed yet. */
     val awaitingVehicleStateLabel: String? = null,
     /** True while the user has opened the vehicle selector to swap cars. */
@@ -149,6 +150,7 @@ data class GravityWatchUiState(
                 awaitingVehicleStateLabel != null -> "$awaitingVehicleStateLabel…"
                 isCommandPending -> "Sending command…"
                 !hasFreshTelemetry -> "Reading car status…"
+                isWakeSettling -> "Waking car…"
                 !isVehicleReachable -> when {
                     isWakingVehicle -> "Waking car…"
                     vehicle.powerState == PowerState.SLEEP_UPDATE -> "Car updating"
@@ -723,7 +725,9 @@ class GravityWatchViewModel(
             val polledVehicle = rawPolledVehicle?.let { settleWake(it) }
             val vehicles = fetched.replacing(polledVehicle)
             if (polledVehicle != null) {
-                if (!_uiState.value.isCommandPending) reconcileExpectedChanges(polledVehicle)
+                if (!_uiState.value.isCommandPending && !wakeSettle.isSettling) {
+                    reconcileExpectedChanges(polledVehicle)
+                }
                 val settled = !_uiState.value.isCommandPending && _uiState.value.awaitingVehicleStateLabel == null
                 if (maxAcRestore?.isOver(polledVehicle.maxAcEnabled, settled) == true) maxAcRestore = null
                 if (defrostRestore?.isOver(polledVehicle.defrostState.isEnabled, settled) == true) defrostRestore = null
@@ -749,6 +753,7 @@ class GravityWatchViewModel(
                     readAtElapsedMs = lastFetchSuccessAtMs,
                     hasLiveReports = liveReports,
                     isWakingVehicle = it.isWakingVehicle && !reachable,
+                    isWakeSettling = wakeSettle.isSettling,
                     isRateLimited = false,
                     statusBanner = "Telemetry synced",
                     errorMessage = if (keepError) it.errorMessage else null
@@ -888,7 +893,7 @@ class GravityWatchViewModel(
                 if (wakeSettle.isSettling) {
                     AppLog.i(TAG) { "Vehicle still settling after ${WAKE_SETTLE_MAX_MS / 1000}s; showing reports as received" }
                     wakeSettle.endSettling()
-                    _uiState.update { it.copy(currentPollIntervalMs = resolvePollIntervalMs()) }
+                    _uiState.update { it.copy(isWakeSettling = false, currentPollIntervalMs = resolvePollIntervalMs()) }
                 }
             }
         } else if (!wakeSettle.isSettling) {
@@ -1122,6 +1127,7 @@ class GravityWatchViewModel(
                             .ifBlank { email.trim() },
                         vehicles = vehicles,
                         selectedVehicleId = preferredId,
+                        isWakeSettling = wakeSettle.isSettling,
                         hasFreshTelemetry = true,
                         readAtElapsedMs = lastFetchSuccessAtMs,
                         statusBanner = if (vehicles.isEmpty()) {
@@ -1208,7 +1214,7 @@ class GravityWatchViewModel(
         reports.reset()
         resetWakeSettle()
         _uiState.update {
-            it.copy(recentCommands = emptyList(), isWakingVehicle = false, isCommandPending = false, awaitingVehicleStateLabel = null,
+            it.copy(recentCommands = emptyList(), isWakeSettling = false, isWakingVehicle = false, isCommandPending = false, awaitingVehicleStateLabel = null,
                 hasLiveReports = false, errorMessage = null, statusBanner = null)
         }
     }
@@ -1237,8 +1243,11 @@ class GravityWatchViewModel(
                 _uiState.update { it.copy(hasFreshTelemetry = false) }
             }
         }
+        val shown = if (switched) settleWake(vehicle) else vehicle
         _uiState.update {
             it.copy(
+                vehicles = it.vehicles.replacing(shown),
+                isWakeSettling = wakeSettle.isSettling,
                 selectedVehicleId = vehicleId, isSelectingVehicle = false, errorMessage = null,
                 readAtElapsedMs = lastFetchSuccessAtMs
             )
