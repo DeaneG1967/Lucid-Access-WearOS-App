@@ -994,4 +994,48 @@ class LucidProtobufCodecTest {
             assertEquals("veh-air", LucidProtobufCodec.parseRawFields(bytes).getString(1))
         }
     }
+
+    @Test
+    fun vehicleLists_leaveOutACarWithoutAnId() {
+        fun entry(id: String, name: String) = LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+            vehicleId = id,
+            vin = "50EA1GBA7RA000001",
+            nickname = name
+        )
+        // A request for a car with an empty id carries no id at all: this is why it is left out.
+        assertEquals(0, LucidProtobufCodec.encodeHonkHornRequest("").size)
+        assertEquals(0, LucidProtobufCodec.encodeWakeupVehicleRequest("").size)
+
+        // No id, a blank id, and a real one, in one list.
+        val listed = LucidProtobufCodec.decodeGetUserVehiclesResponse(
+            entry("", "No id") + entry("  ", "Blank id") + entry("veh-1", "Car 1")
+        )
+        assertEquals(listOf("veh-1"), listed.map { it.vehicleId })
+        assertEquals("Car 1", listed.single().nickname)
+        // Alone on the account, it is no car at all.
+        assertTrue(LucidProtobufCodec.decodeGetUserVehiclesResponse(entry("", "No id")).isEmpty())
+
+        // The list that comes with the sign-in is read the same way.
+        fun login(id: String) = LucidProtobufCodec.buildLoginResponseBytesForTest(
+            uid = "uid-1",
+            idToken = "token",
+            refreshToken = "refresh",
+            gigyaJwt = "jwt",
+            expiryTimeSec = 0,
+            email = "owner@lucidmotors.com",
+            firstName = "A",
+            lastName = "B",
+            vehicleId = id,
+            vin = "50EA1GBA7RA000001",
+            nickname = "Car"
+        )
+        val noId = LucidProtobufCodec.decodeLoginResponse(login(""), LucidRegion.US)
+        assertEquals("token", noId.session.idToken)
+        assertTrue(noId.vehicles.isEmpty())
+        assertTrue(LucidProtobufCodec.decodeLoginResponse(login(" "), LucidRegion.US).vehicles.isEmpty())
+        assertEquals(
+            listOf("veh-1"),
+            LucidProtobufCodec.decodeLoginResponse(login("veh-1"), LucidRegion.US).vehicles.map { it.vehicleId }
+        )
+    }
 }

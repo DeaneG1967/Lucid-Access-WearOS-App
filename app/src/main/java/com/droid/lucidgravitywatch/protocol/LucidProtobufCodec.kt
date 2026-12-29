@@ -331,7 +331,9 @@ object LucidProtobufCodec {
         val firstName = profileSub?.getString(5).orEmpty()
         val lastName = profileSub?.getString(6).orEmpty()
 
+        // A car without an id cannot be addressed (see decodeGetUserVehiclesResponse).
         val vehicles = root.getSubMessages(4, limit = MAX_VEHICLES).map { decodeVehicleMessage(it) }
+            .filter { it.vehicleId.isNotBlank() }
 
         return DecodedLoginResult(
             session = LucidSession(
@@ -389,6 +391,9 @@ object LucidProtobufCodec {
      * the same VehicleState message), so sections it leaves out are taken from [previous]'s
      * snapshot of that car when there is one, as [decodeGetVehicleStateResponse] does. Either
      * way [GravityVehicleSnapshot.hasBatteryReading] says that the entry had no battery reading.
+     *
+     * An entry without a vehicle id is left out: every request for it would go out naming no car
+     * (an empty string is not written), so it can be neither read nor commanded.
      */
     fun decodeGetUserVehiclesResponse(
         bytes: ByteArray,
@@ -401,7 +406,7 @@ object LucidProtobufCodec {
             val state = entry.getSubMessage(4)
                 ?: return@map decoded.keepSectionsMissingFrom(EMPTY_FIELDS, battery = null, previous = known)
             decoded.keepSectionsMissingFrom(state, state.getSubMessage(1), previous = known)
-        }
+        }.filter { it.vehicleId.isNotBlank() }
     }
 
     fun encodeGetVehicleStateRequest(vehicleId: String): ByteArray {

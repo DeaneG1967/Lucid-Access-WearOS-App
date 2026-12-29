@@ -534,6 +534,7 @@ class LucidCloudVehicleRepository(
         serviceMethod: String,
         requestProtobuf: ByteArray
     ): Boolean = withSession { session ->
+        requireVehicleId(vehicle)
         val demo = isDemoSession(session)
         if (!demo) {
             // The sign-in may just have been renewed and the car woken: each takes time. A
@@ -549,6 +550,15 @@ class LucidCloudVehicleRepository(
             )
         }
         demo
+    }
+
+    /**
+     * A request for a car with no id would name no car at all: an empty string is not written
+     * to a request (see the codec), and what Lucid Cloud does with a command for nobody is not
+     * known. Such a command, and a wake-up, is refused here, before anything is sent.
+     */
+    private fun requireVehicleId(vehicle: GravityVehicleSnapshot) {
+        if (vehicle.vehicleId.isBlank()) throw LucidApiException(GrpcStatus.NOT_FOUND, "Vehicle has no id")
     }
 
     override suspend fun fetchVehicles(): List<GravityVehicleSnapshot> {
@@ -632,6 +642,7 @@ class LucidCloudVehicleRepository(
     }
 
     override suspend fun wakeVehicle(vehicle: GravityVehicleSnapshot): GravityVehicleSnapshot {
+        requireVehicleId(vehicle)
         val demo = withSession { session ->
             val isDemo = isDemoSession(session)
             if (!isDemo) {
