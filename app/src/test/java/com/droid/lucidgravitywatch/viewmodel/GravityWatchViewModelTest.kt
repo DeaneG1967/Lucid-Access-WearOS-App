@@ -2737,4 +2737,22 @@ class GravityWatchViewModelTest {
         assertEquals(listOf(false), repo.windowCommandsSent)
         assertNotNull("await explicit window evidence", vm.uiState.value.awaitingVehicleStateLabel)
     }
+
+    @Test fun rejectedReadsDoNotExtendCommandEligibility() = runTest {
+        val repo = awakeUnlockableRepo()
+        val vm = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }.create(GravityWatchViewModel::class.java)
+        vm.login("test@example.com", "fake")
+        runCurrent()
+        vm.setInteractivePowerState(true)
+        runCurrent()
+        repeat(7) {
+            repo.nextStateFetchError = com.droid.lucidgravitywatch.repository.SupersededRead()
+            advanceTimeBy(3000)
+            runCurrent()
+        }
+        vm.honkHorn()
+        runCurrent()
+        vm.suspendPolling()
+        assertEquals("commands after 21 seconds without accepted reads", 0, repo.honkedHornCount)
+    }
 }

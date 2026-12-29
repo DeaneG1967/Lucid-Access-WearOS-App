@@ -334,6 +334,17 @@ class GravityWatchViewModel(
     private var settlingCommandFailed: Boolean = false
     /** When the car's state was last fetched successfully ([elapsedRealtimeMs]). */
     private var lastFetchSuccessAtMs: Long? = null
+    private var freshnessJob: Job? = null
+
+    private fun scheduleExpiry() {
+        freshnessJob?.cancel()
+        val accepted = lastFetchSuccessAtMs ?: return
+        if (!_uiState.value.isInteractive || _uiState.value.activeVehicle == null) return
+        freshnessJob = viewModelScope.launch {
+            delay((TELEMETRY_STALE_AFTER_MS + 1 - (elapsedRealtimeMs() - accepted)).coerceAtLeast(1L))
+            markTelemetryStaleIfOld()
+        }
+    }
 
     /** When the state of every car on the account (the vehicle list) was last read. */
     private var lastListSuccessAtMs: Long? = null
@@ -455,6 +466,7 @@ class GravityWatchViewModel(
         resumeConfirmation()
         if (interactive && !wasInteractive) {
             markTelemetryStaleIfOld()
+            scheduleExpiry()
             // The user is looking again: try at once, and allow a new round of wake-ups.
             consecutivePollFailures = 0
             autoWakeAttempts = 0
@@ -493,6 +505,7 @@ class GravityWatchViewModel(
      * Explicitly suspends polling when the app is completely closed or signed out.
      */
     fun suspendPolling() {
+        freshnessJob?.cancel()
         AppLog.d(TAG) { "Polling suspended" }
         confirmation?.let { pending ->
             pending.timer?.let { timer ->
@@ -709,6 +722,7 @@ class GravityWatchViewModel(
                     errorMessage = if (keepError) it.errorMessage else null
                 )
             }
+            scheduleExpiry()
             releaseControlsIfSettled()
             if (polledVehicle != null) {
                 wakeIfAsleep(polledVehicle)
@@ -718,6 +732,7 @@ class GravityWatchViewModel(
             if (ticket == readNumber) _uiState.update { it.copy(isPolling = false) }
             throw err
         } catch (_: com.droid.lucidgravitywatch.repository.SupersededRead) {
+            markTelemetryStaleIfOld()
             if (ticket == readNumber) _uiState.update { it.copy(isPolling = false, isLoading = false) }
             return false
         } catch (err: LucidSessionExpiredException) {
@@ -1050,6 +1065,7 @@ class GravityWatchViewModel(
                 val preferredVehicle = rawPreferred?.let { settleWake(it) }
                 val vehicles = signedInVehicles.replacing(preferredVehicle)
                 lastListSuccessAtMs = elapsedRealtimeMs()
+                lastFetchSuccessAtMs = lastListSuccessAtMs
                 _uiState.update {
                     it.copy(
                         isAuthenticated = true,
@@ -1163,6 +1179,7 @@ class GravityWatchViewModel(
             // All that is known about this car comes from the last list of every car, which only
             // sign-in, app start and the selector read: it can be hours old. Old state is not
             // shown as current, and the controls stay frozen until the car's state has been read.
+            lastFetchSuccessAtMs = lastListSuccessAtMs
             val listAgeMs = lastListSuccessAtMs?.let { elapsedRealtimeMs() - it }
             if (listAgeMs == null || listAgeMs > TELEMETRY_STALE_AFTER_MS) {
                 _uiState.update { it.copy(hasFreshTelemetry = false) }
@@ -1171,6 +1188,7 @@ class GravityWatchViewModel(
         _uiState.update {
             it.copy(selectedVehicleId = vehicleId, isSelectingVehicle = false, errorMessage = null)
         }
+        scheduleExpiry()
         if (_uiState.value.hasFreshTelemetry) {
             wakeIfAsleep(vehicle)
         }
@@ -1186,6 +1204,7 @@ class GravityWatchViewModel(
      * has not been confirmed yet.
      */
     private fun controllableVehicle(action: String): GravityVehicleSnapshot? {
+        markTelemetryStaleIfOld()
         val state = _uiState.value
         val reason = state.controlsLockedReason
         if (reason != null) {
@@ -1862,6 +1881,7 @@ class GravityWatchViewModel(
         stopFastPollUntil("signed out")
         awaitingPostCommandPoll = false
         errorHeldUntilMs = Long.MIN_VALUE
+        freshnessJob?.cancel()
         lastFetchSuccessAtMs = null
         lastListSuccessAtMs = null
         consecutivePollFailures = 0
