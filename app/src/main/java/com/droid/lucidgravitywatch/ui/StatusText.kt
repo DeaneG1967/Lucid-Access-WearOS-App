@@ -28,6 +28,8 @@ internal fun statusText(message: String): String {
         "Waking car" -> R.string.status_waking_car
         "Sending command" -> R.string.status_sending_command
         "Car updating" -> R.string.status_car_updating
+        "Car is moving" -> R.string.status_car_moving
+        "No recent report" -> R.string.status_no_recent_report
         "Rate limited, retrying" -> R.string.status_rate_limited_retrying
         "Lucid cloud unavailable" -> R.string.status_lucid_cloud_unavailable
         "Cloud timed out" -> R.string.status_cloud_timed_out

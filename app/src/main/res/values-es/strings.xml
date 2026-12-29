@@ -108,6 +108,8 @@
     <string name="status_waking_car">Despertando…</string>
     <string name="status_sending_command">Enviando…</string>
     <string name="status_car_updating">Actualizando</string>
+    <string name="status_car_moving">Coche en marcha</string>
+    <string name="status_no_recent_report">Sin datos recientes</string>
     <string name="status_rate_limited_retrying">Límite alcanzado</string>
     <string name="status_lucid_cloud_unavailable">Servicio no disponible</string>
     <string name="status_cloud_timed_out">Sin respuesta</string>

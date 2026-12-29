@@ -5,6 +5,7 @@ import com.droid.lucidgravitywatch.model.ChargeAction
 import com.droid.lucidgravitywatch.model.ChargeState
 import com.droid.lucidgravitywatch.model.DefrostState
 import com.droid.lucidgravitywatch.model.DoorState
+import com.droid.lucidgravitywatch.model.GearPosition
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.model.HvacPower
 import com.droid.lucidgravitywatch.model.LightAction
@@ -615,6 +616,11 @@ object LucidProtobufCodec {
         }
 
         val odometerKm = chassis?.getDouble(1) ?: 0.0
+        // Gear and speed say whether the car is being driven. Both are read from this report
+        // alone: an old gear must never vouch for a car that has since driven off.
+        val gearPosition = GearPosition.fromProto(state?.getInt(20) ?: 0)
+        val speedMps = chassis?.fixed64s?.get(29)?.lastOrNull()?.let(Double::fromBits)
+            ?.takeIf { it.isFinite() } ?: Double.NaN
         val softwareVersion = chassis?.getString(16).orEmpty()
 
         val chargeState = ChargeState.fromProto(charging?.getInt(1) ?: 0)
@@ -702,6 +708,8 @@ object LucidProtobufCodec {
             }.orEmpty(),
             odometerKm = odometerKm,
             softwareVersion = softwareVersion,
+            gearPosition = gearPosition,
+            speedMps = speedMps,
             lastUpdatedMs = lastUpdatedMs,
             hasBatteryReading = hasBatteryReading,
             hasChargeLimit = chargeLimitDouble in 1.0..100.0 || chargeLimitInt in 1..100,

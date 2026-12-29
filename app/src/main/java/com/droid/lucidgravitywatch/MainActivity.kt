@@ -34,7 +34,8 @@ class MainActivity : ComponentActivity() {
             repository = LucidServices.get(appContext).repository,
             isDeviceSecure = {
                 (appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isDeviceSecure == true
-            }
+            },
+            wallClockMs = { System.currentTimeMillis() }
         )
     }
 

@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -1410,4 +1411,42 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("charging_battery").assertTextEquals("0%")
     }
 
+    @Test
+    fun carThatIsDriven_offersNothingThatOpensOrStartlesIt_andSaysWhy() {
+        val car = mutableStateOf(sampleGravity.copy(lockState = LockState.LOCKED))
+        val page = mutableStateOf(WatchPage.HOME)
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(page.value, car.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> }
+                )
+            }
+        }
+        // Parked: the question is asked. The car then drives off: the question goes away.
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        car.value = car.value.copy(
+            powerState = PowerState.DRIVE,
+            gearPosition = com.droid.lucidgravitywatch.model.GearPosition.DRIVE,
+            speedMps = 20.0
+        )
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car is moving")
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("overview_frunk_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("overview_trunk_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("nav_climate_button").assertIsEnabled()
+
+        // Locking and closing stay: an unlocked car with its frunk open can be secured.
+        car.value = car.value.copy(lockState = LockState.UNLOCKED, frunkState = DoorState.OPEN)
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled()
+        composeTestRule.onNodeWithTag("overview_frunk_button").assertIsEnabled()
+
+        page.value = WatchPage.FLONK
+        composeTestRule.onNodeWithTag("flonk_horn_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("flonk_lights_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("page_status_text").assertTextEquals("Car is moving")
+    }
 }

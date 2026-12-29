@@ -118,6 +118,12 @@ data class GravityWatchUiState(
      */
     val hasLiveReports: Boolean = false,
     /**
+     * The active car's newest report is more than [GravityWatchViewModel.REPORT_SILENT_AFTER_MS]
+     * old by the watch's clock. With no new reports arriving either, what the car is doing now is
+     * not known: it may have driven off since.
+     */
+    val isReportOld: Boolean = false,
+    /**
      * Seat levels tapped in on the seat diagram: held for [GravityWatchViewModel.SEAT_TAP_SETTLE_MS]
      * after the last tap, then sent, and shown until the car confirms them. Null when none.
      */
@@ -164,6 +170,21 @@ data class GravityWatchUiState(
 
     val areControlsLocked: Boolean
         get() = controlsLockedReason != null
+
+    /**
+     * Why the commands that are dangerous on a moving car (unlock, open the frunk, the trunk or
+     * the charge port, move the windows, honk, flash) are refused although the other controls
+     * work: the car is being driven, or it has gone silent and may be. Null when they may be sent.
+     */
+    val drivingHazardReason: String?
+        get() {
+            val vehicle = activeVehicle ?: return null
+            return when {
+                vehicle.isInMotion -> GravityWatchViewModel.CAR_MOVING_MESSAGE
+                isReportOld && !hasLiveReports -> GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE
+                else -> null
+            }
+        }
 
     /** The car is asleep and nothing is trying to wake it: the user can ask for a wake-up. */
     val canWakeManually: Boolean
@@ -225,6 +246,11 @@ class GravityWatchViewModel(
     private val repository: LucidVehicleRepository,
     /** Whether the watch has a screen lock (PIN or pattern); see [GravityWatchUiState.requireScreenLock]. */
     private val isDeviceSecure: () -> Boolean = { true },
+    /**
+     * The watch's wall clock, for the age of a report (see [GravityWatchUiState.isReportOld]).
+     * Null leaves reports unaged; the app always passes one.
+     */
+    private val wallClockMs: (() -> Long)? = null,
     /** Monotonic watch time; only ever compared with itself, never with Lucid's report times. */
     private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() }
 ) : ViewModel() {
@@ -233,6 +259,15 @@ class GravityWatchViewModel(
         // Polling uses GetVehicleState, which showed no rate limit at 1 call/second. GetUserVehicles
         // (~5 calls per server minute) is only used to list the account's vehicles.
         const val IDLE_POLL_INTERVAL_MS = 3_000L
+
+        /**
+         * A report older than this, from a car that sends no new ones, says nothing about now.
+         * Long enough for a watch clock that is a little off; a car that is online reports every
+         * few seconds and is recognised by that, whatever the clocks say.
+         */
+        const val REPORT_SILENT_AFTER_MS = 5 * 60_000L
+        const val CAR_MOVING_MESSAGE = "Car is moving"
+        const val NO_RECENT_REPORT_MESSAGE = "No recent report"
         const val FAST_POLL_INTERVAL_MS = 1_000L
         const val AMBIENT_POLL_INTERVAL_MS = 30_000L
         const val RATE_LIMITED_POLL_INTERVAL_MS = 15_000L
@@ -757,6 +792,7 @@ class GravityWatchViewModel(
                 if (fastPollUntil?.invoke(polledVehicle) == true) stopFastPollUntil("reached")
             }
             val liveReports = polledVehicle?.let { reports.observe(it.vehicleId, it.lastUpdatedMs) } ?: false
+            val reportOld = polledVehicle != null && isReportOld(polledVehicle)
             val reachable = polledVehicle?.powerState?.isAwake == true || liveReports
             val now = elapsedRealtimeMs()
             lastFetchSuccessAtMs = now
@@ -775,6 +811,7 @@ class GravityWatchViewModel(
                     hasFreshTelemetry = true,
                     readAtElapsedMs = lastFetchSuccessAtMs,
                     hasLiveReports = liveReports,
+                    isReportOld = reportOld,
                     isWakingVehicle = it.isWakingVehicle && !reachable,
                     isWakeSettling = wakeSettle.isSettling,
                     isRateLimited = false,
@@ -1238,7 +1275,7 @@ class GravityWatchViewModel(
         resetWakeSettle()
         _uiState.update {
             it.copy(recentCommands = emptyList(), isWakeSettling = false, isWakingVehicle = false, isCommandPending = false, awaitingVehicleStateLabel = null,
-                hasLiveReports = false, errorMessage = null, statusBanner = null)
+                hasLiveReports = false, isReportOld = false, errorMessage = null, statusBanner = null)
         }
     }
 
@@ -1290,6 +1327,32 @@ class GravityWatchViewModel(
      * controls are frozen because the car is asleep, its status is unknown, or a previous command
      * has not been confirmed yet.
      */
+    private fun isReportOld(vehicle: GravityVehicleSnapshot): Boolean {
+        val now = wallClockMs?.invoke() ?: return false
+        return vehicle.lastUpdatedMs > 0L && now - vehicle.lastUpdatedMs > REPORT_SILENT_AFTER_MS
+    }
+
+    /**
+     * Whether a command that is dangerous on a moving car may be sent: unlocking, opening the
+     * frunk, the trunk or the charge port, moving the windows, the horn and the lights. Refused,
+     * with the reason shown, while the car reports that it is being driven, and while it has gone
+     * silent (it reported an awake state minutes ago and nothing since, so it may have driven
+     * off). The app decides this by itself: whether the car would refuse is not known.
+     *
+     * Locking, closing the frunk and the trunk, climate, seats and charging stay available, for a
+     * passenger and because they make the car safer or change nothing outside it.
+     */
+    private fun maySendWhileDriven(action: String, vehicle: GravityVehicleSnapshot): Boolean {
+        val reason = _uiState.value.drivingHazardReason ?: return true
+        AppLog.i(TAG) { "Ignoring \"$action\": $reason" }
+        showCommandError(reason)
+        if (reason == NO_RECENT_REPORT_MESSAGE && wakeJob?.isActive != true && _uiState.value.isInteractive) {
+            // Ask the car to report: if it is there and parked, the next tap goes through.
+            requestWake(vehicle)
+        }
+        return false
+    }
+
     private fun controllableVehicle(action: String): GravityVehicleSnapshot? {
         markTelemetryStaleIfOld()
         val state = _uiState.value
@@ -1476,6 +1539,7 @@ class GravityWatchViewModel(
             AppLog.i(TAG) { "Ignoring \"$label\": doors already ${target.displayName}" }
             return
         }
+        if (target == LockState.UNLOCKED && !maySendWhileDriven(label, current)) return
         if (target == LockState.UNLOCKED && !mayOpenCar("unlock doors")) return
         expectedLockState = target
         executeVehicleCommand(current, label, awaitsStateChange = true) { vehicle ->
@@ -1497,6 +1561,7 @@ class GravityWatchViewModel(
             AppLog.i(TAG) { "Ignoring \"$label\": frunk already ${current.frunkState.displayName}" }
             return
         }
+        if (open && !maySendWhileDriven(label, current)) return
         if (open && !mayOpenCar("open frunk")) return
         val nextState = if (open) DoorState.OPEN else DoorState.CLOSED
         expectedFrunkOpen = open
@@ -1519,6 +1584,7 @@ class GravityWatchViewModel(
             AppLog.i(TAG) { "Ignoring \"$label\": trunk already ${current.rearTrunkState.displayName}" }
             return
         }
+        if (open && !maySendWhileDriven(label, current)) return
         if (open && !mayOpenCar("open trunk")) return
         val nextState = if (open) DoorState.OPEN else DoorState.CLOSED
         expectedRearTrunkOpen = open
@@ -1565,6 +1631,7 @@ class GravityWatchViewModel(
             AppLog.i(TAG) { "Ignoring \"$label\": port already ${current.chargePortState.displayName}" }
             return
         }
+        if (open && !maySendWhileDriven(label, current)) return
         if (open && !mayOpenCar("open charge port")) return
         val nextState = if (open) DoorState.OPEN else DoorState.CLOSED
         executeConfirmedCommand(
@@ -1618,6 +1685,8 @@ class GravityWatchViewModel(
     /** Vents all windows, or closes them all ([vent] false). */
     fun setAllWindows(vent: Boolean) {
         val current = controllableVehicle(if (vent) "crack windows" else "close windows") ?: return
+        // Both ways: a window going up meets an arm on the sill as surely as one going down.
+        if (!maySendWhileDriven(if (vent) "crack windows" else "close windows", current)) return
         if (vent && !mayOpenCar("crack windows")) return
         executeConfirmedCommand(
             current,
@@ -1932,6 +2001,7 @@ class GravityWatchViewModel(
 
     fun flashLights() {
         val current = controllableVehicle("flash lights") ?: return
+        if (!maySendWhileDriven("flash lights", current)) return
         executeVehicleCommand(current, "Flashing headlights", refreshAfter = false) { vehicle ->
             repository.flashLights(vehicle)
         }
@@ -1939,6 +2009,7 @@ class GravityWatchViewModel(
 
     fun honkHorn() {
         val current = controllableVehicle("honk horn") ?: return
+        if (!maySendWhileDriven("honk horn", current)) return
         executeVehicleCommand(current, "Honking horn", refreshAfter = false) { vehicle ->
             repository.honkHorn(vehicle)
         }
@@ -2025,11 +2096,12 @@ class GravityWatchViewModel(
     class Factory(
         private val repository: LucidVehicleRepository,
         private val isDeviceSecure: () -> Boolean = { true },
+        private val wallClockMs: (() -> Long)? = null,
         private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() }
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return GravityWatchViewModel(repository, isDeviceSecure, elapsedRealtimeMs) as T
+            return GravityWatchViewModel(repository, isDeviceSecure, wallClockMs, elapsedRealtimeMs) as T
         }
     }
 }

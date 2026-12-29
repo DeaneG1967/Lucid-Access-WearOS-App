@@ -720,12 +720,12 @@ private fun WatchTextEntryField(
  * What the user is being asked to confirm. Each value names the exact command, so "Yes" always
  * sends what the question said, even if the car's state changes while it is on screen.
  */
-private enum class PendingConfirmationAction(val prompt: Int) {
-    OPEN_FRUNK(R.string.open_frunk),
-    CLOSE_FRUNK(R.string.close_frunk),
-    UNLOCK(R.string.unlock),
-    OPEN_TRUNK(R.string.open_trunk),
-    CLOSE_TRUNK(R.string.close_trunk)
+private enum class PendingConfirmationAction(val prompt: Int, val opens: Boolean) {
+    OPEN_FRUNK(R.string.open_frunk, opens = true),
+    CLOSE_FRUNK(R.string.close_frunk, opens = false),
+    UNLOCK(R.string.unlock, opens = true),
+    OPEN_TRUNK(R.string.open_trunk, opens = true),
+    CLOSE_TRUNK(R.string.close_trunk, opens = false)
 }
 
 /**
@@ -805,7 +805,11 @@ private fun SimplifiedWatchDashboard(
     // Controls stay frozen until the car is awake and its state is confirmed by Lucid Cloud
     val controlsLockedReason = uiState.controlsLockedReason
     val controlsEnabled = controlsLockedReason == null
-    if (!controlsEnabled && pendingConfirmation != null) {
+    // The car is being driven, or has gone silent and may be: nothing that opens it is offered.
+    val drivingHazard = uiState.drivingHazardReason
+    val mayOpen = controlsEnabled && drivingHazard == null
+    if (pendingConfirmation != null && (!controlsEnabled || (!mayOpen && pendingConfirmation?.opens == true))) {
+        // Also a question asked while the car stood still: it must not be answered once it moves.
         pendingConfirmation = null
     }
 
@@ -889,7 +893,7 @@ private fun SimplifiedWatchDashboard(
             val showChargingPower = vehicle.chargeState.isCablePluggedIn ||
                 vehicle.chargeRateKw > 0.1 ||
                 vehicle.chargeRateKw < -0.1
-            val statusLine = uiState.errorMessage ?: controlsLockedReason
+            val statusLine = uiState.errorMessage ?: controlsLockedReason ?: drivingHazard
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = if (statusLine == null && showChargingPower) {
@@ -1022,7 +1026,7 @@ private fun SimplifiedWatchDashboard(
                         PendingConfirmationAction.OPEN_FRUNK
                     }
                 },
-                enabled = controlsEnabled && vehicle.frunkState != DoorState.UNKNOWN,
+                enabled = (if (vehicle.frunkState.isOpen) controlsEnabled else mayOpen) && vehicle.frunkState != DoorState.UNKNOWN,
                 testTag = "overview_frunk_button"
             )
 
@@ -1040,7 +1044,7 @@ private fun SimplifiedWatchDashboard(
                     // Locking is a single tap; unlocking asks first to avoid accidental unlocks.
                     if (isLocked) pendingConfirmation = PendingConfirmationAction.UNLOCK else onSetLock(LockState.LOCKED)
                 },
-                enabled = controlsEnabled && vehicle.lockState != LockState.UNKNOWN,
+                enabled = (if (isLocked) mayOpen else controlsEnabled) && vehicle.lockState != LockState.UNKNOWN,
                 testTag = "primary_lock_toggle_button"
             )
 
@@ -1060,7 +1064,7 @@ private fun SimplifiedWatchDashboard(
                         PendingConfirmationAction.OPEN_TRUNK
                     }
                 },
-                enabled = controlsEnabled && vehicle.rearTrunkState != DoorState.UNKNOWN,
+                enabled = (if (vehicle.rearTrunkState.isOpen) controlsEnabled else mayOpen) && vehicle.rearTrunkState != DoorState.UNKNOWN,
                 testTag = "overview_trunk_button"
             )
         }

@@ -288,7 +288,8 @@ internal fun ClimatePage(
                 // lock, closing is one tap and venting asks first.
                 WindowsPill(
                     state = vehicle.windowState,
-                    enabled = controlsEnabled && vehicle.windowState in setOf(WindowState.OPEN, WindowState.PARTIAL, WindowState.CLOSED),
+                    enabled = controlsEnabled && uiState.drivingHazardReason == null &&
+                        vehicle.windowState in setOf(WindowState.OPEN, WindowState.PARTIAL, WindowState.CLOSED),
                     onClick = { if (vehicle.windowsOpen) onSetAllWindows(false) else confirmVent = true }
                 )
             }
@@ -474,7 +475,7 @@ internal fun ChargingPage(
                         ChargePortPill(
                             open = vehicle.chargePortState.isOpen,
                             known = vehicle.chargePortState != DoorState.UNKNOWN,
-                            enabled = controlsEnabled,
+                            enabled = controlsEnabled && (vehicle.chargePortState.isOpen || uiState.drivingHazardReason == null),
                             onClick = { onSetChargePortOpen(!vehicle.chargePortState.isOpen) }
                                 .takeIf { vehicle.hasPoweredChargePortDoor }
                         )
@@ -794,7 +795,8 @@ internal fun FlonkPage(
     onHonkHorn: () -> Unit,
     onFlashLights: () -> Unit
 ) {
-    val controlsEnabled = uiState.controlsLockedReason == null
+    // Neither on a car that is being driven: a horn or a flash there startles the driver.
+    val controlsEnabled = uiState.controlsLockedReason == null && uiState.drivingHazardReason == null
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -929,7 +931,7 @@ internal fun PageTitle(title: String) {
  */
 @Composable
 internal fun PageStatusLine(uiState: GravityWatchUiState, atScreenTop: Boolean = false) {
-    val text = uiState.errorMessage ?: uiState.controlsLockedReason ?: return
+    val text = uiState.errorMessage ?: uiState.controlsLockedReason ?: uiState.drivingHazardReason ?: return
     Text(
         text = statusText(text),
         color = if (uiState.errorMessage != null && !uiState.isRateLimited) CrimsonAlert else StatusYellow,

@@ -72,6 +72,21 @@ enum class WalkawayState(val protoValue: Int, val displayName: String) {
     }
 }
 
+/** The gear the car reports (VehicleState.gear_position). */
+enum class GearPosition(val protoValue: Int) {
+    /** Not reported, or a value this app does not know. */
+    UNKNOWN(0),
+    PARK(1),
+    REVERSE(2),
+    NEUTRAL(3),
+    DRIVE(4);
+
+    companion object {
+        fun fromProto(value: Int): GearPosition =
+            entries.firstOrNull { it.protoValue == value } ?: UNKNOWN
+    }
+}
+
 enum class PowerState(val protoValue: Int, val displayName: String) {
     UNKNOWN(0, "Unknown"),
     SLEEP(1, "Sleep"),
@@ -480,8 +495,26 @@ data class GravityVehicleSnapshot(
     val hasBatteryReading: Boolean = true,
     // Picker suggestions and carried values cannot confirm a command.
     val hasChargeLimit: Boolean = true,
-    val hasCabinTarget: Boolean = true
+    val hasCabinTarget: Boolean = true,
+    /** The gear this report names; never carried over from an earlier report. */
+    val gearPosition: GearPosition = GearPosition.UNKNOWN,
+    /** Speed in metres per second, NaN when this report has none (a car at rest sends none). */
+    val speedMps: Double = Double.NaN
 ) {
+    /**
+     * The car is being driven, or may be: it reports a speed, a gear other than Park, or it is
+     * switched on to drive and does not say which gear it is in. A watch must not open, unlock,
+     * honk or flash such a car (see GravityWatchViewModel). Deliberately on the safe side: a car
+     * that is on, standing still and silent about its gear counts as driven.
+     */
+    val isInMotion: Boolean
+        get() = when {
+            speedMps.isFinite() && kotlin.math.abs(speedMps) > MOVING_SPEED_MPS -> true
+            gearPosition == GearPosition.PARK -> false
+            gearPosition != GearPosition.UNKNOWN -> true
+            else -> powerState == PowerState.DRIVE
+        }
+
     val windowsOpen: Boolean get() = windowState == WindowState.OPEN || windowState == WindowState.PARTIAL
 
     val seatClimate: SeatClimateSettings
@@ -562,3 +595,6 @@ data class GravityVehicleSnapshot(
         return "${if (chargeRateKw.isFinite()) chargeRateKw.roundToInt() else 0} kW"
     }
 }
+
+/** Above this the car is rolling; below it is sensor noise at rest. About 1 km/h. */
+const val MOVING_SPEED_MPS = 0.3

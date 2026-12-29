@@ -18,6 +18,8 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import com.droid.lucidgravitywatch.model.GearPosition
+import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
@@ -736,5 +738,76 @@ class LucidProtobufCodecTest {
         val partial = LucidProtobufCodec.decodeGetVehicleStateResponse(partialReply, known)
         assertFalse(partial.hasBatteryReading)
         assertEquals(known.batteryPercent, partial.batteryPercent, 0.0)
+    }
+
+    private fun stateReport(powerCode: Int, gearCode: Int? = null, speedMps: Double? = null): ByteArray {
+        val state = LucidProtobufCodec.ProtoWriter().apply {
+            writeIntField(2, powerCode)
+            writeBytesField(4, LucidProtobufCodec.ProtoWriter().apply { writeIntField(1, 2) }.toByteArray())
+            writeVarintField(5, 1792113060000L)
+            if (speedMps != null) {
+                writeBytesField(
+                    6,
+                    LucidProtobufCodec.ProtoWriter().apply {
+                        writeDoubleField(1, 12_345.0)
+                        writeDoubleField(29, speedMps)
+                    }.toByteArray()
+                )
+            }
+            if (gearCode != null) writeIntField(20, gearCode)
+        }.toByteArray()
+        return LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "v-1")
+            writeBytesField(2, state)
+        }.toByteArray()
+    }
+
+    @Test
+    fun gearAndSpeed_areReadFromEachReportAlone_andSayWhetherTheCarIsDriven() {
+        val known = LucidProtobufCodec.decodeGetUserVehiclesResponse(
+            LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+                vehicleId = "v-1", vin = "50EA1GBA7RA000001", nickname = "GT", modelCode = 1, powerCode = 9, lockCode = 2
+            )
+        ).single()
+        assertEquals(GearPosition.UNKNOWN, known.gearPosition)
+        assertTrue(known.speedMps.isNaN())
+        assertFalse(known.isInMotion)
+
+        fun decode(bytes: ByteArray, previous: GravityVehicleSnapshot = known) =
+            LucidProtobufCodec.decodeGetVehicleStateResponse(bytes, previous)
+
+        val driving = decode(stateReport(powerCode = 4, gearCode = 4, speedMps = 27.0))
+        assertEquals(PowerState.DRIVE, driving.powerState)
+        assertEquals(GearPosition.DRIVE, driving.gearPosition)
+        assertEquals(27.0, driving.speedMps, 0.0)
+        assertTrue(driving.isInMotion)
+
+        // Reverse and neutral roll as well; a gear this app does not know is "not known".
+        assertTrue(decode(stateReport(powerCode = 4, gearCode = 2)).isInMotion)
+        assertTrue(decode(stateReport(powerCode = 4, gearCode = 3)).isInMotion)
+        assertEquals(GearPosition.UNKNOWN, decode(stateReport(powerCode = 9, gearCode = 99)).gearPosition)
+
+        // Switched on in Park, standing: not driven. Rolling in Park (a tow, a slope): driven.
+        assertFalse(decode(stateReport(powerCode = 4, gearCode = 1, speedMps = 0.0)).isInMotion)
+        assertTrue(decode(stateReport(powerCode = 4, gearCode = 1, speedMps = 1.5)).isInMotion)
+        assertTrue(decode(stateReport(powerCode = 9, gearCode = 1, speedMps = -1.5)).isInMotion)
+
+        // Switched on and silent about its gear: taken as driven. Awake and silent: not.
+        assertTrue(decode(stateReport(powerCode = 4)).isInMotion)
+        assertFalse(decode(stateReport(powerCode = 9)).isInMotion)
+
+        // Nothing is carried over: the report after "Park, standing" names no gear, so the car
+        // that is switched on to drive counts as driven again. And "Drive" is not kept either.
+        val parked = decode(stateReport(powerCode = 4, gearCode = 1, speedMps = 0.0))
+        val silentAfterPark = decode(stateReport(powerCode = 4), parked)
+        assertEquals(GearPosition.UNKNOWN, silentAfterPark.gearPosition)
+        assertTrue(silentAfterPark.speedMps.isNaN())
+        assertTrue(silentAfterPark.isInMotion)
+        val awakeAfterDrive = decode(stateReport(powerCode = 9), driving)
+        assertFalse(awakeAfterDrive.isInMotion)
+
+        // A speed that is not a number is no speed.
+        assertTrue(decode(stateReport(powerCode = 9, speedMps = Double.NaN)).speedMps.isNaN())
+        assertTrue(decode(stateReport(powerCode = 9, speedMps = Double.POSITIVE_INFINITY)).speedMps.isNaN())
     }
 }
