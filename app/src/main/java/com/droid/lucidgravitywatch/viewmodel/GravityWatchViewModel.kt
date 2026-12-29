@@ -379,12 +379,7 @@ class GravityWatchViewModel(
     private var maxAcRestore: ClimateRestorePoint? = null
     private var defrostRestore: ClimateRestorePoint? = null
 
-    // Report tracking for the active car: report times are Lucid's server clock, so they are only
-    // compared with each other; staleness is measured with the watch's monotonic clock.
-    private var trackedVehicleId: String? = null
-    private var latestReportMs: Long? = null
-    private val newReportTimesMs = ArrayDeque<Long>()
-    private var lastNewReportElapsedMs: Long = 0L
+    private val reports = LiveReportTracker(elapsedRealtimeMs)
 
     init {
         _uiState.update { it.copy(isRestoringSession = true) }
@@ -684,7 +679,7 @@ class GravityWatchViewModel(
                 if (defrostRestore?.isOver(polledVehicle.defrostState.isEnabled, settled) == true) defrostRestore = null
                 if (fastPollUntil?.invoke(polledVehicle) == true) stopFastPollUntil("reached")
             }
-            val liveReports = polledVehicle?.let { observeReport(it) } ?: false
+            val liveReports = polledVehicle?.let { reports.observe(it.vehicleId, it.lastUpdatedMs) } ?: false
             val reachable = polledVehicle?.powerState?.isAwake == true || liveReports
             val now = elapsedRealtimeMs()
             lastFetchSuccessAtMs = now
@@ -778,58 +773,6 @@ class GravityWatchViewModel(
         val saved = _uiState.value.selectedVehicleId ?: repository.getSelectedVehicleId()
         return saved?.takeIf { id -> vehicles.any { it.vehicleId == id } }
             ?: vehicles.singleOrNull()?.vehicleId
-    }
-
-    /**
-     * Records [vehicle]'s report time and returns whether the car is live: its last two new reports
-     * were at most [LIVE_REPORT_MAX_SPACING_MS] apart and the newest arrived within
-     * [LIVE_REPORT_STALE_AFTER_MS] of watch time.
-     */
-    private fun observeReport(vehicle: GravityVehicleSnapshot): Boolean {
-        if (vehicle.vehicleId != trackedVehicleId) {
-            resetReportTracking()
-            trackedVehicleId = vehicle.vehicleId
-        }
-        val wasLive = _uiState.value.hasLiveReports
-        val reportMs = vehicle.lastUpdatedMs
-        var previousMs = latestReportMs
-        if (previousMs != null && reportMs < previousMs) {
-            // The repository lets an older time through only once it has taken the car's clock as
-            // set back. Start over from it: measured against the old maximum, no report would
-            // count as new until the car's clock had caught up.
-            resetReportTracking()
-            trackedVehicleId = vehicle.vehicleId
-            previousMs = null
-        }
-        if (previousMs == null || reportMs > previousMs) {
-            if (previousMs != null) {
-                newReportTimesMs.addLast(reportMs)
-                while (newReportTimesMs.size > 2) newReportTimesMs.removeFirst()
-                lastNewReportElapsedMs = elapsedRealtimeMs()
-            }
-            latestReportMs = reportMs
-        }
-        val live = newReportTimesMs.size == 2 &&
-            newReportTimesMs.last() - newReportTimesMs.first() <= LIVE_REPORT_MAX_SPACING_MS &&
-            elapsedRealtimeMs() - lastNewReportElapsedMs <= LIVE_REPORT_STALE_AFTER_MS
-        if (live != wasLive && !vehicle.powerState.isAwake) {
-            AppLog.i(TAG) {
-                if (live) {
-                    "Vehicle is ${vehicle.powerState.name}(${vehicle.powerStateCode}) but reporting " +
-                        "every ${(newReportTimesMs.last() - newReportTimesMs.first()) / 1000.0}s; treating as reachable"
-                } else {
-                    "Vehicle stopped sending new reports; no longer treated as reachable"
-                }
-            }
-        }
-        return live
-    }
-
-    private fun resetReportTracking() {
-        trackedVehicleId = null
-        latestReportMs = null
-        newReportTimesMs.clear()
-        lastNewReportElapsedMs = 0L
     }
 
     /** Forgets wake settling; [WakeSettleTracker] also starts over by itself when the car changes. */
@@ -1162,7 +1105,7 @@ class GravityWatchViewModel(
         awaitingPostCommandPoll = false
         autoWakeAttempts = 0
         errorHeldUntilMs = Long.MIN_VALUE
-        resetReportTracking()
+        reports.reset()
         resetWakeSettle()
         _uiState.update {
             it.copy(recentCommands = emptyList(), isWakingVehicle = false, isCommandPending = false, awaitingVehicleStateLabel = null,
@@ -1895,7 +1838,7 @@ class GravityWatchViewModel(
         lastListSuccessAtMs = null
         consecutivePollFailures = 0
         autoWakeAttempts = 0
-        resetReportTracking()
+        reports.reset()
         resetWakeSettle()
         repository.logout()
         _uiState.value = GravityWatchUiState(

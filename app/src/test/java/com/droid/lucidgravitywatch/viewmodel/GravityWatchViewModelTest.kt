@@ -2824,4 +2824,53 @@ class GravityWatchViewModelTest {
         assertEquals(WindowState.PARTIAL, decoded.windowState)
         assertEquals(listOf("CLOSED", "VENTED", "OPEN", "UNKNOWN"), decoded.windowPositions.map { it.name })
     }
+
+    @Test
+    fun interruptedConfirmationRecoversWithoutResendingOnBothModels() = runTest {
+        for (model in listOf(VehicleModel.AIR, VehicleModel.GRAVITY)) {
+            val repo = awakeUnlockableRepo()
+            repo.snapshot = repo.snapshot.copy(model = model)
+            val vm = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+                .create(GravityWatchViewModel::class.java)
+            vm.login("test@example.com", "fake")
+            runCurrent()
+            vm.setInteractivePowerState(true)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            repo.nextStateFetchError = java.net.UnknownHostException()
+            vm.setLock(LockState.UNLOCKED)
+            runCurrent()
+            assertTrue(vm.uiState.value.areControlsLocked)
+            repo.nextStateFetchError = java.net.SocketException("connection reset")
+            advanceTimeBy(2000)
+            runCurrent()
+            assertTrue(vm.uiState.value.areControlsLocked)
+            repo.snapshot = repo.snapshot.copy(lockState = LockState.UNLOCKED, lastUpdatedMs = 100000L)
+            advanceTimeBy(8000)
+            runCurrent()
+            assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
+            assertEquals(CommandResult.CONFIRMED, vm.uiState.value.recentCommands.first().result)
+            vm.suspendPolling()
+            vm.logout()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun reportHistoryExpiresAndDoesNotCrossCarsOrClockResets() {
+        var clock = 0L
+        val tracker = LiveReportTracker { clock }
+        assertFalse(tracker.observe("air", 1000))
+        assertFalse(tracker.observe("air", 2000))
+        assertTrue(tracker.observe("air", 3000))
+        clock += GravityWatchViewModel.LIVE_REPORT_STALE_AFTER_MS + 1
+        assertFalse(tracker.observe("air", 3000))
+        assertFalse(tracker.observe("gravity", 4000))
+        assertFalse(tracker.observe("gravity", 5000))
+        assertTrue(tracker.observe("gravity", 6000))
+        assertFalse(tracker.observe("gravity", 1000))
+        tracker.reset()
+        assertFalse(tracker.observe("gravity", 2000))
+    }
+
 }
