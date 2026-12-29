@@ -915,7 +915,12 @@ private fun SimplifiedWatchDashboard(
             val showChargingPower = vehicle.chargeState.isCablePluggedIn ||
                 vehicle.chargeRateKw > 0.1 ||
                 vehicle.chargeRateKw < -0.1
-            val statusLine = uiState.errorMessage ?: controlsLockedReason ?: drivingHazard
+            // A door left open has no sign of its own here (the frunk and the trunk have their
+            // rings), and the lock icon alone would pass for a car that is shut. It is said on
+            // this line when there is nothing more pressing to say, in place of the charging
+            // power or the car's name.
+            val openDoors = openDoorsText(vehicle)
+            val statusLine = uiState.errorMessage ?: controlsLockedReason ?: drivingHazard ?: openDoors
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = if (statusLine == null && showChargingPower) {
@@ -930,7 +935,8 @@ private fun SimplifiedWatchDashboard(
                 }
                 if (statusLine != null) {
                     // "Car asleep" with nothing waking the car is a button: tap to wake it.
-                    val offerWake = uiState.errorMessage == null && uiState.canWakeManually
+                    val offerWake = uiState.errorMessage == null && controlsLockedReason != null &&
+                        uiState.canWakeManually
                     val smallError = shortScreen && uiState.errorMessage != null
                     Text(
                         text = if (offerWake) stringResource(R.string.tap_wake, statusText(statusLine)) else statusText(statusLine),

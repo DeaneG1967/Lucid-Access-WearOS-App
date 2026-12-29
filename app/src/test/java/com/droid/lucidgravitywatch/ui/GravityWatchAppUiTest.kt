@@ -1817,4 +1817,81 @@ class GravityWatchAppUiTest {
         assertEquals(1, honks)
         assertEquals(1, flashes)
     }
+
+    @Test
+    fun homeScreen_saysWhichDoorsAreOpen_whenItsStatusLineHasNothingMorePressing() {
+        var wakes = 0
+        val doorsOpen = sampleGravity.copy(frontLeftDoor = DoorState.OPEN, rearRightDoor = DoorState.AJAR)
+        val state = mutableStateOf(dashboardState(WatchPage.HOME, doorsOpen))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onWakeVehicle = { wakes++ }
+                )
+            }
+        }
+        fun statusColor(): androidx.compose.ui.graphics.Color {
+            val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            composeTestRule.onNodeWithTag("vehicle_status_text", useUnmergedTree = true).fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(results)
+            return results.single().layoutInput.style.color
+        }
+        val yellow = androidx.compose.ui.graphics.Color(0xFFFFEA00)
+
+        // Locked, plugged in, two doors open: the doors are named in place of the charging power.
+        // Yellow as a status, not red as an error, and not a button.
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Open: FL RR").assertHasNoClickAction()
+        assertEquals(yellow, statusColor())
+        composeTestRule.onNodeWithTag("charging_bolt_icon").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("vehicle_status_text").performClick()
+        assertEquals(0, wakes)
+
+        // Unlocked and unplugged: in place of the car's name.
+        state.value = dashboardState(
+            WatchPage.HOME,
+            doorsOpen.copy(lockState = LockState.UNLOCKED, chargeState = ChargeState.NOT_CONNECTED, chargeRateKw = 0.0)
+        )
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Open: FL RR")
+        composeTestRule.onNodeWithTag("vehicle_nickname_text").assertDoesNotExist()
+
+        // All doors closed: the line is the car's again. The frunk and the trunk have their
+        // rings, and a door without a reading is not called open.
+        for (shut in listOf(
+            sampleGravity,
+            sampleGravity.copy(frunkState = DoorState.OPEN, rearTrunkState = DoorState.OPEN),
+            sampleGravity.copy(frontRightDoor = DoorState.UNKNOWN)
+        )) {
+            state.value = dashboardState(WatchPage.HOME, shut)
+            composeTestRule.onNodeWithTag("vehicle_status_text").assertDoesNotExist()
+            composeTestRule.onNodeWithTag("vehicle_nickname_text").assertIsDisplayed()
+        }
+
+        // Everything else that uses the line comes first: an error (in red), frozen controls, a
+        // car that is being driven, a dimmed screen.
+        state.value = dashboardState(WatchPage.HOME, doorsOpen).copy(errorMessage = "No internet")
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("No internet")
+        assertEquals(CrimsonAlert, statusColor())
+        state.value = dashboardState(WatchPage.HOME, doorsOpen).copy(awaitingVehicleStateLabel = "Locking doors")
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Locking doors…")
+        state.value = dashboardState(
+            WatchPage.HOME,
+            doorsOpen.copy(
+                powerState = PowerState.DRIVE,
+                gearPosition = com.droid.lucidgravitywatch.model.GearPosition.DRIVE,
+                speedMps = 3.0
+            )
+        )
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car is moving")
+        state.value = dashboardState(WatchPage.HOME, doorsOpen).copy(isAmbient = true)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Reading car status…")
+
+        // A sleeping car's line stays the button that wakes it.
+        state.value = dashboardState(WatchPage.HOME, doorsOpen.copy(powerState = PowerState.SLEEP))
+            .copy(wakeOnOpen = false)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car asleep · tap to wake").performClick()
+        assertEquals(1, wakes)
+    }
 }

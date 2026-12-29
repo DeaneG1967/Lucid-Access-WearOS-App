@@ -268,6 +268,12 @@ internal fun describeDoors(vehicle: GravityVehicleSnapshot): String {
     }
 }
 
+/** [describeDoors] when at least one door reports open ("Open: FL RR"), else null. */
+internal fun openDoorsText(vehicle: GravityVehicleSnapshot): String? {
+    val doors = listOf(vehicle.frontLeftDoor, vehicle.frontRightDoor, vehicle.rearLeftDoor, vehicle.rearRightDoor)
+    return if (doors.any { it.isOpen }) describeDoors(vehicle) else null
+}
+
 /**
  * A label and a value to read; not a control. On one line when both fit, else the value goes
  * under the label. In one line always, the label took what it needed and the value was cut to
