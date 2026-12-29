@@ -242,7 +242,10 @@ internal fun formatDistance(km: Double, useMiles: Boolean): String {
     return "%,d %s".format(Locale.getDefault(), value.roundToLong(), if (useMiles) "mi" else "km")
 }
 
-/** "All closed", or which doors are open, front to back and left to right. */
+/**
+ * Which doors are open, front to back and left to right, or "All closed" when every door reports
+ * closed. A door with no reading is not called closed: with none open and one unknown, "--".
+ */
 internal fun describeDoors(vehicle: GravityVehicleSnapshot): String {
     val doors = listOf(
         "FL" to vehicle.frontLeftDoor,
@@ -253,8 +256,8 @@ internal fun describeDoors(vehicle: GravityVehicleSnapshot): String {
     val open = doors.filter { it.second.isOpen }.map { it.first }
     return when {
         open.isNotEmpty() -> "Open: ${open.joinToString(" ")}"
-        doors.all { it.second == DoorState.UNKNOWN } -> "--"
-        else -> "All closed"
+        doors.all { it.second == DoorState.CLOSED } -> "All closed"
+        else -> "--"
     }
 }
 

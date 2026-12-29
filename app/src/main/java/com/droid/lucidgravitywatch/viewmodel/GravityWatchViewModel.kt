@@ -1656,6 +1656,8 @@ class GravityWatchViewModel(
             AppLog.i(TAG) { "Ignoring \"$label\": charge cable connected" }
             return
         }
+        // With no reading the port would be taken for closed, and "open" sent to it.
+        if (current.chargePortState == DoorState.UNKNOWN) return
         if (current.chargePortState.confirms(open)) {
             AppLog.i(TAG) { "Ignoring \"$label\": port already ${current.chargePortState.displayName}" }
             return

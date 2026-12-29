@@ -513,7 +513,8 @@ internal fun ChargingPage(
                         ChargePortPill(
                             open = vehicle.chargePortState.isOpen,
                             known = vehicle.chargePortState != DoorState.UNKNOWN,
-                            enabled = controlsEnabled && (vehicle.chargePortState.isOpen || uiState.drivingHazardReason == null),
+                            enabled = controlsEnabled && vehicle.chargePortState != DoorState.UNKNOWN &&
+                                (vehicle.chargePortState.isOpen || uiState.drivingHazardReason == null),
                             onClick = { onSetChargePortOpen(!vehicle.chargePortState.isOpen) }
                                 .takeIf { vehicle.hasPoweredChargePortDoor }
                         )
@@ -733,7 +734,8 @@ private fun ChargingSessionPill(charging: Boolean, starting: Boolean, enabled: B
  * Charge port (only offered unplugged), styled apart like the windows pill: amber stringResource(R.string.ui_port_open) while
  * open. With no [onClick] (a car with a manual port door) it is a read-only status: stringResource(R.string.ui_port_closed)
  * or stringResource(R.string.ui_port_open), never dimmed by locked controls, since there is nothing to press. When the car
- * hasn't reported the port's state ([known] false) the read-only status is a dimmed stringResource(R.string.ui_port).
+ * hasn't reported the port's state ([known] false) it is a dimmed stringResource(R.string.ui_port), which the caller
+ * leaves disabled: a tap would send "open" to a port that may be open already.
  */
 @Composable
 private fun ChargePortPill(
@@ -743,7 +745,7 @@ private fun ChargePortPill(
     known: Boolean = true
 ) = key(enabled, open, known) {
     val readOnly = onClick == null
-    val unknown = readOnly && !known
+    val unknown = !known
     val shown = (enabled || readOnly) && !unknown
     val shape = RoundedCornerShape(18.dp)
     val color = (if (open) StatusYellow else LucidPlatinum).dimmedUnless(shown)
@@ -805,9 +807,9 @@ private fun localizedChargingSummary(vehicle: GravityVehicleSnapshot): String {
 internal fun chargingSummary(vehicle: GravityVehicleSnapshot): String {
     val state = vehicle.chargeState
     val isDischarging = vehicle.chargeRateKw < -0.1
-    if (!isDischarging && (state == ChargeState.UNKNOWN || state == ChargeState.NOT_CONNECTED)) {
-        return "Unplugged"
-    }
+    // No reading is not "unplugged": the cable may well be in.
+    if (!isDischarging && state == ChargeState.UNKNOWN) return "--"
+    if (!isDischarging && state == ChargeState.NOT_CONNECTED) return "Unplugged"
     val label = if (isDischarging) "Discharging (V2X)" else state.displayName
     val parts = mutableListOf(label)
     if (abs(vehicle.chargeRateKw) > 0.1) parts += vehicle.formatChargingPowerKw()

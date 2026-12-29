@@ -1543,4 +1543,55 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("climate_power_toggle").performClick()
         assertEquals(listOf(false, false), climate)
     }
+
+    @Test
+    fun aDoorOrChargeStateWithNoReading_isNotCalledClosedOrUnplugged() {
+        // Three doors closed and one that reports nothing: that is not "All closed".
+        assertEquals("--", describeDoors(sampleGravity.copy(rearRightDoor = DoorState.UNKNOWN)))
+        // An open door is named; nothing is claimed about the one with no reading.
+        assertEquals(
+            "Open: FL",
+            describeDoors(sampleGravity.copy(frontLeftDoor = DoorState.OPEN, rearRightDoor = DoorState.UNKNOWN))
+        )
+        assertEquals("All closed", describeDoors(sampleGravity))
+
+        assertEquals("--", chargingSummary(sampleGravity.copy(chargeState = ChargeState.UNKNOWN, chargeRateKw = 0.0)))
+        assertEquals(
+            "Unplugged",
+            chargingSummary(sampleGravity.copy(chargeState = ChargeState.NOT_CONNECTED, chargeRateKw = 0.0))
+        )
+    }
+
+    @Test
+    fun chargePortWithNoReading_isNotOfferedAsClosed() {
+        // An Air (powered port door) that has not said whether the port is open.
+        val vehicle = mutableStateOf(
+            sampleGravity.copy(
+                model = VehicleModel.AIR,
+                chargeState = ChargeState.NOT_CONNECTED,
+                chargeRateKw = 0.0,
+                chargePortState = DoorState.UNKNOWN
+            )
+        )
+        val portTargets = mutableListOf<Boolean>()
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.CHARGING, vehicle.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetChargePortOpen = { portTargets += it }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("charging_port_toggle").assertIsNotEnabled()
+        composeTestRule.onNodeWithContentDescription("Charge port state unknown").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("charging_port_toggle").performClick()
+        assertTrue(portTargets.isEmpty())
+
+        // Once the car says it is closed, the pill opens it.
+        vehicle.value = vehicle.value.copy(chargePortState = DoorState.CLOSED)
+        composeTestRule.onNodeWithTag("charging_port_toggle").assertIsEnabled().performClick()
+        assertEquals(listOf(true), portTargets)
+    }
 }

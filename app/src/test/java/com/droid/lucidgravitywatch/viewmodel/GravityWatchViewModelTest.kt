@@ -3923,4 +3923,31 @@ class GravityWatchViewModelTest {
             }
         }
     }
+
+    @Test
+    fun chargePortWithNoReading_isNotSentOpenOrClose() = runTest {
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(chargePortState = DoorState.UNKNOWN)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+
+        // The port would be taken for closed and "open" sent, to a port that may be open.
+        viewModel.toggleChargePort()
+        viewModel.setChargePortOpen(true)
+        viewModel.setChargePortOpen(false)
+        advanceUntilIdle()
+        assertEquals(0, repo.chargePortCommandCount)
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+
+        // With a reading the same tap goes through.
+        repo.snapshot = repo.snapshot.copy(chargePortState = DoorState.CLOSED)
+        viewModel.refreshVehicles()
+        advanceUntilIdle()
+        viewModel.toggleChargePort()
+        advanceUntilIdle()
+        assertEquals(1, repo.chargePortCommandCount)
+    }
 }
