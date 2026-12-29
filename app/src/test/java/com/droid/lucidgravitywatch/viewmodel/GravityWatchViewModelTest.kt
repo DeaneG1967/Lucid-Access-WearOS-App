@@ -49,8 +49,12 @@ class GravityWatchViewModelTest {
     private class FakeLucidVehicleRepository : LucidVehicleRepository {
         var restoreGate: CompletableDeferred<Unit>? = null
         var restoreCalls = 0
+        var unavailableReads = 0
         override suspend fun restoreSession(): LucidSession? {
             restoreCalls++
+            if (restoreCalls <= unavailableReads) {
+                throw com.droid.lucidgravitywatch.storage.SecretUnavailableException(IllegalStateException())
+            }
             restoreGate?.await()
             return currentSession
         }
@@ -3397,4 +3401,21 @@ class GravityWatchViewModelTest {
             runCurrent()
         }
     }
+
+    @Test
+    fun transientRestoreRetriesAndOffersManualRecoveryWithoutAnotherLogin() = runTest {
+        val repo = awakeUnlockableRepo()
+        repo.login("test@example.com", "fake", LucidRegion.US)
+        repo.unavailableReads = 3
+        val vm = GravityWatchViewModel(repo)
+        advanceUntilIdle()
+        assertEquals(3, repo.restoreCalls)
+        assertTrue(vm.uiState.value.restoreUnavailable)
+        vm.retryRestore()
+        advanceUntilIdle()
+        assertEquals(4, repo.restoreCalls)
+        assertTrue(vm.uiState.value.isAuthenticated)
+        assertFalse(vm.uiState.value.restoreUnavailable)
+    }
+
 }

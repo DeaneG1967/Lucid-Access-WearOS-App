@@ -246,4 +246,6 @@
     <string name="ready_unknown_frunk">Zustand des Frontkofferraums unbekannt</string>
     <string name="ready_unknown_trunk">Kofferraumstatus unbekannt</string>
     <string name="ready_unknown_lock">Verriegelung unbekannt</string>
+    <string name="ready_busy">Anmeldung vorübergehend nicht verfügbar</string>
+    <string name="ready_retry">Erneut versuchen</string>
 </resources>

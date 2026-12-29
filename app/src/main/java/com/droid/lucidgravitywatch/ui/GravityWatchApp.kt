@@ -137,6 +137,7 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         uiState = uiState,
         onSelectRegion = viewModel::selectRegion,
         onLogin = viewModel::login,
+        onRetryRestore = viewModel::retryRestore,
         onOpenPage = viewModel::openPage,
         onToggleTemperatureUnit = viewModel::toggleTemperatureUnit,
         onToggleDistanceUnit = viewModel::toggleDistanceUnit,
@@ -176,6 +177,7 @@ fun GravityWatchScreen(
     uiState: GravityWatchUiState,
     onSelectRegion: (LucidRegion) -> Unit,
     onLogin: (String, String, LucidRegion) -> Unit,
+    onRetryRestore: () -> Unit = {},
     onOpenPage: (WatchPage) -> Unit = {},
     onToggleTemperatureUnit: () -> Unit = {},
     onToggleDistanceUnit: () -> Unit = {},
@@ -259,6 +261,15 @@ fun GravityWatchScreen(
 
                 if (uiState.isRestoringSession) {
                     CircularProgressIndicator(colors = progressColors())
+                } else if (uiState.restoreUnavailable) {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(stringResource(R.string.ready_busy), color = Color.White, textAlign = TextAlign.Center)
+                        SmallChipButton(stringResource(R.string.ready_retry), false, onRetryRestore, "restore_retry")
+                    }
                 } else if (!uiState.isAuthenticated) {
                     LucidWatchLoginView(
                         uiState = uiState,

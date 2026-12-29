@@ -14,6 +14,8 @@ import java.util.UUID
 interface SessionStore {
     fun saveSession(session: LucidSession)
     fun loadSession(): LucidSession?
+    /** Boot must distinguish temporarily unreadable storage from an absent session. */
+    fun restoreSession(): LucidSession? = loadSession()
     fun clearSession()
     fun getDeviceId(): String
     fun getSelectedVehicleId(): String?
@@ -84,20 +86,18 @@ class SharedPreferencesSessionStore(
         }
     }
 
-    override fun loadSession(): LucidSession? {
-        synchronized(lock) {
-            if (!cacheLoaded) {
-                cachedSession = try {
-                    readStoredSession()
-                } catch (_: SecretUnavailableException) {
-                    // Not readable right now. Keep what is stored and try again at the next call
-                    // instead of signing the user out over a passing Keystore fault.
-                    return null
-                }
-                cacheLoaded = true
-            }
-            return cachedSession
+    override fun loadSession(): LucidSession? = try {
+        restoreSession()
+    } catch (_: SecretUnavailableException) {
+        null
+    }
+
+    override fun restoreSession(): LucidSession? = synchronized(lock) {
+        if (!cacheLoaded) {
+            cachedSession = readStoredSession()
+            cacheLoaded = true
         }
+        cachedSession
     }
 
     private fun readStoredSession(): LucidSession? {

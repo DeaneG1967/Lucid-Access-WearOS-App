@@ -246,4 +246,6 @@
     <string name="ready_unknown_frunk">Frunk state unknown</string>
     <string name="ready_unknown_trunk">Trunk state unknown</string>
     <string name="ready_unknown_lock">Door lock state unknown</string>
+    <string name="ready_busy">Saved sign-in temporarily unavailable</string>
+    <string name="ready_retry">Try again</string>
 </resources>

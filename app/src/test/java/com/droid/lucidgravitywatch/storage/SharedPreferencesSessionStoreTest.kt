@@ -255,7 +255,8 @@ class SharedPreferencesSessionStoreTest {
     fun passingKeystoreFault_doesNotSignTheUserOut() {
         sessionStore.saveSession(session)
         val restarted = SharedPreferencesSessionStore(context, cipher)
-        cipher.passingFaults = 1
+        cipher.passingFaults = 2
+        assertTrue(runCatching { restarted.restoreSession() }.exceptionOrNull() is SecretUnavailableException)
 
         // Not readable at this moment...
         assertNull(restarted.loadSession())

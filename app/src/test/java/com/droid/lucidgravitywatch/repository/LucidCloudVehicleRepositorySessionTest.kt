@@ -415,4 +415,26 @@ class LucidCloudVehicleRepositorySessionTest {
         read()
         assertEquals(2, transport.methods().size)
     }
+
+    @Test
+    fun clockAheadDoesNotRefreshOnEveryRead() = runTest {
+        val store = InMemorySessionStore().apply { saveSession(session(expiresInSec = -10)) }
+        val transport = ScriptedTransport().apply {
+            handler = { call ->
+                if (call.method == LucidCloudVehicleRepository.METHOD_GET_NEW_JWT_TOKEN) {
+                    newTokenResponse("id-token-2", expiresInSec = -10)
+                } else {
+                    ByteArray(0)
+                }
+            }
+        }
+
+        var elapsed = 0L
+        val repo = LucidCloudVehicleRepository(transport, store, elapsedRealtimeMs = { elapsed })
+        repeat(3) { repo.fetchVehicles() }
+        assertEquals(1, transport.methods().count { it == "GetNewJWTToken" })
+        elapsed += 300_001L
+        repo.fetchVehicles()
+        assertEquals(2, transport.methods().count { it == "GetNewJWTToken" })
+    }
 }

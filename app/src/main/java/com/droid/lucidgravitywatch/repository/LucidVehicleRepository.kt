@@ -160,7 +160,7 @@ class LucidCloudVehicleRepository(
 ) : LucidVehicleRepository {
 
     override suspend fun restoreSession(): LucidSession? =
-        withContext(ioDispatcher) { sessionStore.loadSession() }
+        withContext(ioDispatcher) { sessionStore.restoreSession() }
 
     private var demoVehicleSnapshot: GravityVehicleSnapshot = createDefaultDemoVehicle()
 
@@ -180,6 +180,9 @@ class LucidCloudVehicleRepository(
     // The activity and Wear services can complete reads in a different order than they started.
     private val publicationLock = Any()
     private var loginGeneration = 0L
+    // Protected by publicationLock. A skewed watch may see a replacement as expired
+    // immediately. Only suppress proactive refresh. Server rejection remains authoritative.
+    private var nextClockRefreshMs = Long.MIN_VALUE
     private var nextRead = 0L
     private var publishedRead = 0L
     private var retryReadsAt = Long.MIN_VALUE
@@ -328,6 +331,7 @@ class LucidCloudVehicleRepository(
     ): List<GravityVehicleSnapshot> {
         val attempt = synchronized(publicationLock) {
             lastKnown.clear()
+            nextClockRefreshMs = Long.MIN_VALUE
             ++loginGeneration
         }
         val trimmedEmail = email.trim()
@@ -403,6 +407,9 @@ class LucidCloudVehicleRepository(
                 return current
             }
             if (current.isExpired() && current.refreshToken.isNotBlank()) {
+                if (synchronized(publicationLock) { nextClockRefreshMs.let { it != Long.MIN_VALUE && elapsedRealtimeMs() < it } }) {
+                    return current
+                }
                 return refreshLocked(current)
             }
             return current
@@ -462,6 +469,7 @@ class LucidCloudVehicleRepository(
                     throw LucidSessionExpiredException("Not signed in to Lucid account.")
                 }
                 sessionStore.saveSession(refreshed)
+                nextClockRefreshMs = if (refreshed.isExpired()) elapsedRealtimeMs() + 300_000L else Long.MIN_VALUE
             }
         }
         return refreshed
@@ -959,6 +967,7 @@ class LucidCloudVehicleRepository(
 
     override fun logout() {
         synchronized(publicationLock) {
+            nextClockRefreshMs = Long.MIN_VALUE
             loginGeneration++
             retryReadsAt = Long.MIN_VALUE
             listFlight = null

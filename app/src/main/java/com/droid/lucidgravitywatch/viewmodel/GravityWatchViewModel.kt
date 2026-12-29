@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.droid.lucidgravitywatch.model.BatteryPreconStatus
 import com.droid.lucidgravitywatch.model.ChargeState
 import com.droid.lucidgravitywatch.model.DefrostState
+import com.droid.lucidgravitywatch.storage.SecretUnavailableException
 import com.droid.lucidgravitywatch.model.DoorState
 import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
@@ -71,6 +72,7 @@ enum class CommandResult { CONFIRMED, ACCEPTED, FAILED, UNCONFIRMED }
 
 data class GravityWatchUiState(
     val isRestoringSession: Boolean = false,
+    val restoreUnavailable: Boolean = false,
     val isAuthenticated: Boolean = false,
     val isLoading: Boolean = false,
     val isCommandPending: Boolean = false,
@@ -407,10 +409,20 @@ class GravityWatchViewModel(
     private val reports = LiveReportTracker(elapsedRealtimeMs)
 
     init {
-        _uiState.update { it.copy(isRestoringSession = true) }
+        beginRestore()
+    }
+
+    fun retryRestore() {
+        if (_uiState.value.restoreUnavailable) beginRestore()
+    }
+
+    private fun beginRestore() {
+        _uiState.update { it.copy(isRestoringSession = true, restoreUnavailable = false) }
         viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             try {
                 restoreExistingSession()
+            } catch (_: SecretUnavailableException) {
+                _uiState.update { it.copy(restoreUnavailable = true) }
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Exception) {
@@ -422,8 +434,19 @@ class GravityWatchViewModel(
         }
     }
 
+    private suspend fun readSessionAtLaunch(): com.droid.lucidgravitywatch.model.LucidSession? {
+        repeat(2) { attempt ->
+            try {
+                return repository.restoreSession()
+            } catch (_: SecretUnavailableException) {
+                delay(500L shl attempt)
+            }
+        }
+        return repository.restoreSession()
+    }
+
     private suspend fun restoreExistingSession() {
-        val session = repository.restoreSession()
+        val session = readSessionAtLaunch()
         val useF = repository.isFahrenheitPreferred()
         val requireLock = repository.isScreenLockRequired()
         val wakeOnOpen = repository.isWakeOnOpenEnabled()
