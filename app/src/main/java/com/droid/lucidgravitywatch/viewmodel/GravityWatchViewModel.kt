@@ -27,6 +27,9 @@ import com.droid.lucidgravitywatch.network.SendDeadline
 import com.droid.lucidgravitywatch.network.GrpcStatus
 import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
 import com.droid.lucidgravitywatch.repository.LucidVehicleRepository
+import com.droid.lucidgravitywatch.storage.LockCanary
+import com.droid.lucidgravitywatch.storage.NoLockCanary
+import com.droid.lucidgravitywatch.storage.armAndCheck
 import com.droid.lucidgravitywatch.util.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -270,6 +273,11 @@ class GravityWatchViewModel(
      * Null leaves reports unaged; the app always passes one.
      */
     private val wallClockMs: (() -> Long)? = null,
+    /**
+     * Tells whether the watch's screen lock was taken off since the password was last entered
+     * (see [isScreenLockTrusted]). Without one, only what the app itself saw counts.
+     */
+    private val lockCanary: LockCanary = NoLockCanary,
     /** Monotonic watch time; only ever compared with itself, never with Lucid's report times. */
     private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() }
 ) : ViewModel() {
@@ -1306,7 +1314,8 @@ class GravityWatchViewModel(
      * Whether the watch has a screen lock that can be taken as the owner's: it has one now, and
      * it was not seen without one since the password was last entered. A signed-in watch seen
      * without a lock is remembered (and stored), so a PIN set afterwards by whoever holds the
-     * watch does not count until the owner signs in again.
+     * watch does not count until the owner signs in again. A broken [lockCanary] says the same
+     * of a lock that was taken off and replaced while nothing of the app was looking.
      */
     private fun isScreenLockTrusted(): Boolean {
         val secure = isDeviceSecure()
@@ -1320,6 +1329,18 @@ class GravityWatchViewModel(
             AppLog.i(TAG) { "The watch has no screen lock" }
             seenWithoutScreenLock = true
             repository.setSeenWithoutScreenLock(true)
+            lockCanary.disarm()
+        }
+        // Asked only where the answer would otherwise be "trusted". Intact or unavailable, the
+        // canary changes nothing.
+        if (secure && !seenWithoutScreenLock && _uiState.value.isAuthenticated &&
+            lockCanary.state() == LockCanary.State.BROKEN
+        ) {
+            AppLog.i(TAG) { "The watch's screen lock was taken off since the last sign-in" }
+            seenWithoutScreenLock = true
+            repository.setSeenWithoutScreenLock(true)
+            // It has done its work; the next sign-in with the password sets up a new one.
+            lockCanary.disarm()
         }
         return secure && !seenWithoutScreenLock
     }
@@ -1385,7 +1406,11 @@ class GravityWatchViewModel(
                 // screen lock it has now is theirs. One it lacks is noted as before.
                 passwordSignInAtMs = lastListSuccessAtMs
                 seenWithoutScreenLock = !isDeviceSecure()
+                // From here on the canary watches the lock the owner has now. It is set up before
+                // the stored mark is cleared, so that an older, broken one cannot set it again.
+                if (!seenWithoutScreenLock) lockCanary.armAndCheck()
                 repository.setSeenWithoutScreenLock(seenWithoutScreenLock)
+                if (seenWithoutScreenLock) lockCanary.disarm()
                 _uiState.update {
                     it.copy(
                         isAuthenticated = true,
@@ -2387,6 +2412,7 @@ class GravityWatchViewModel(
         consecutivePollFailures = 0
         autoWakeAttempts = 0
         passwordSignInAtMs = null
+        lockCanary.disarm()
         reports.reset()
         resetWakeSettle()
         repository.logout()
@@ -2407,11 +2433,12 @@ class GravityWatchViewModel(
         private val repository: LucidVehicleRepository,
         private val isDeviceSecure: () -> Boolean = { true },
         private val wallClockMs: (() -> Long)? = null,
+        private val lockCanary: LockCanary = NoLockCanary,
         private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() }
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return GravityWatchViewModel(repository, isDeviceSecure, wallClockMs, elapsedRealtimeMs) as T
+            return GravityWatchViewModel(repository, isDeviceSecure, wallClockMs, lockCanary, elapsedRealtimeMs) as T
         }
     }
 }

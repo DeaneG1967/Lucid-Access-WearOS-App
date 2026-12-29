@@ -14,7 +14,9 @@ import com.droid.lucidgravitywatch.model.LucidSession
 import com.droid.lucidgravitywatch.network.LucidApiException
 import com.droid.lucidgravitywatch.network.LucidGrpcTransport
 import com.droid.lucidgravitywatch.repository.LucidCloudVehicleRepository
+import com.droid.lucidgravitywatch.storage.FakeLockCanary
 import com.droid.lucidgravitywatch.storage.InMemorySessionStore
+import com.droid.lucidgravitywatch.storage.LockCanary
 import com.droid.lucidgravitywatch.storage.ScreenLockCheck
 import com.droid.lucidgravitywatch.summary.InMemoryVehicleSummaryStore
 import com.droid.lucidgravitywatch.summary.VehicleSummary
@@ -54,6 +56,7 @@ class VehicleTileServiceTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val sessionStore = InMemorySessionStore()
     private val transport = UnreachableTransport()
+    private val lockCanary = FakeLockCanary()
 
     @After
     fun tearDown() {
@@ -95,7 +98,12 @@ class VehicleTileServiceTest {
                 sessionStore = sessionStore,
                 repository = LucidCloudVehicleRepository(transport, sessionStore, vehicleStateObserver = tracker),
                 summaryTracker = tracker,
-                screenLockCheck = ScreenLockCheck(sessionStore) { LucidServices.isDeviceSecure(context) }
+                lockCanary = lockCanary,
+                screenLockCheck = ScreenLockCheck(
+                    sessionStore,
+                    isDeviceSecure = { LucidServices.isDeviceSecure(context) },
+                    lockCanary = lockCanary
+                )
             )
         )
     }
@@ -146,5 +154,22 @@ class VehicleTileServiceTest {
 
         assertFalse(sessionStore.wasSeenWithoutScreenLock())
         assertEquals(0, transport.calls)
+    }
+
+    @Test
+    fun drawingTheTile_notesABrokenLockCanary_onAWatchThatHasALockAgain() {
+        installServices(signedIn = true)
+        setWatchHasScreenLock(true)
+        lockCanary.armed = true
+
+        assertNotNull(requestTile())
+        assertFalse(sessionStore.wasSeenWithoutScreenLock())
+        assertTrue(lockCanary.armed)
+
+        // The lock was taken off and a new PIN set between two draws of the tile.
+        lockCanary.stateWhenArmed = LockCanary.State.BROKEN
+        assertNotNull(requestTile())
+        assertTrue(sessionStore.wasSeenWithoutScreenLock())
+        assertFalse(lockCanary.armed)
     }
 }

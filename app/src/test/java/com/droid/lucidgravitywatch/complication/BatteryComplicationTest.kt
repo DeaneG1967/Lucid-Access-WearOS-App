@@ -197,9 +197,10 @@ class BatteryComplicationTest {
                     sessionStore = installed.sessionStore,
                     repository = installed.repository,
                     summaryTracker = installed.summaryTracker,
-                    screenLockCheck = com.droid.lucidgravitywatch.storage.ScreenLockCheck(installed.sessionStore) {
-                        LucidServices.isDeviceSecure(context)
-                    }
+                    screenLockCheck = com.droid.lucidgravitywatch.storage.ScreenLockCheck(
+                        installed.sessionStore,
+                        isDeviceSecure = { LucidServices.isDeviceSecure(context) }
+                    )
                 )
             )
             val service = Robolectric.buildService(BatteryComplicationService::class.java).create().get()

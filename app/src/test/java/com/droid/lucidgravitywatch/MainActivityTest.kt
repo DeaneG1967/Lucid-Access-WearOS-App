@@ -80,4 +80,53 @@ class MainActivityTest {
         assertFalse(root.onFilterTouchEventForSecurity(touch(MotionEvent.FLAG_WINDOW_IS_OBSCURED)))
         assertTrue(root.onFilterTouchEventForSecurity(touch(0)))
     }
+
+    @Test
+    fun appScreen_isGivenTheLockCanaryTheTileAndTheComplicationShare() {
+        // A stored sign-in on a watch that has a lock, and a canary that says the lock was
+        // taken off in between.
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        org.robolectric.Shadows.shadowOf(
+            context.getSystemService(android.content.Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+        ).setIsDeviceSecure(true)
+        val sessionStore = InMemorySessionStore()
+        sessionStore.saveSession(
+            com.droid.lucidgravitywatch.model.LucidSession(
+                uid = "user-01",
+                idToken = "id-token",
+                refreshToken = "refresh-token",
+                gigyaJwt = "gigya",
+                expiryTimeSec = Int.MAX_VALUE,
+                userEmail = "driver@lucidmotors.com",
+                firstName = "Elena",
+                lastName = "Vance",
+                region = LucidRegion.US
+            )
+        )
+        val canary = com.droid.lucidgravitywatch.storage.FakeLockCanary(
+            stateWhenArmed = com.droid.lucidgravitywatch.storage.LockCanary.State.BROKEN,
+            armed = true
+        )
+        val tracker = VehicleSummaryTracker(InMemoryVehicleSummaryStore())
+        LucidServices.setForTest(
+            LucidServices(
+                sessionStore = sessionStore,
+                repository = LucidCloudVehicleRepository(UnreachableTransport(), sessionStore, vehicleStateObserver = tracker),
+                summaryTracker = tracker,
+                lockCanary = canary
+            )
+        )
+
+        Robolectric.buildActivity(MainActivity::class.java).setup()
+        // The stored sign-in is read on another thread; the screen goes on from there.
+        // (The JVM's clock: the watch's clock stands still in a test.)
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (!sessionStore.wasSeenWithoutScreenLock() && System.nanoTime() < deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+
+        assertTrue(sessionStore.wasSeenWithoutScreenLock())
+        assertFalse(canary.armed)
+    }
 }

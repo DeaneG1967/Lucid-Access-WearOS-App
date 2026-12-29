@@ -5030,4 +5030,237 @@ class GravityWatchViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
     }
+
+    @Test
+    fun screenLockReplacedWhileNothingWasLooking_opensNothing_untilThePasswordIsEntered() = runTest {
+        // The owner signed in on a watch with a lock; the canary set up then is intact.
+        val canary = com.droid.lucidgravitywatch.storage.FakeLockCanary(armed = true)
+        val repo = awakeUnlockableRepo().apply { currentSession = storedSession() }
+        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { true }, lockCanary = canary)
+            .create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isAuthenticated)
+        assertFalse(repo.seenWithoutLock)
+        assertTrue(canary.armed)
+
+        // Somebody takes the lock off and sets a PIN of their own. Nothing of the app ran in
+        // between: the watch has a lock whenever the app looks, and nothing was stored.
+        canary.stateWhenArmed = com.droid.lucidgravitywatch.storage.LockCanary.State.BROKEN
+        val openingCommands = listOf<() -> Unit>(
+            viewModel::toggleLock,
+            viewModel::toggleFrunk,
+            viewModel::toggleRearTrunk,
+            viewModel::toggleChargePort,
+            { viewModel.setAllWindows(true) }
+        )
+        openingCommands.forEach { command ->
+            viewModel.clearMessages()
+            command()
+            advanceUntilIdle()
+            assertEquals(
+                GravityWatchViewModel.SCREEN_LOCK_NOT_TRUSTED_MESSAGE,
+                viewModel.uiState.value.errorMessage
+            )
+        }
+        assertTrue(repo.seenWithoutLock)
+        // The canary has done its work.
+        assertFalse(canary.armed)
+        viewModel.clearMessages()
+        viewModel.toggleScreenLockRequired()
+        assertTrue(repo.requireLock)
+        assertEquals(
+            GravityWatchViewModel.LOCK_SETTING_NEEDS_SIGN_IN_MESSAGE,
+            viewModel.uiState.value.errorMessage
+        )
+        assertTrue(repo.lockStatesSent.isEmpty())
+        assertEquals(0, repo.frunkCommandCount)
+        assertEquals(0, repo.trunkCommandCount)
+        assertEquals(0, repo.chargePortCommandCount)
+        assertTrue(repo.windowCommandsSent.isEmpty())
+
+        // Nor after the app is started anew, although the canary is gone: it is stored.
+        val restarted = GravityWatchViewModel.Factory(repo, isDeviceSecure = { true }, lockCanary = canary)
+            .create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+        restarted.toggleLock()
+        advanceUntilIdle()
+        assertTrue(repo.lockStatesSent.isEmpty())
+        assertEquals(
+            GravityWatchViewModel.SCREEN_LOCK_NOT_TRUSTED_MESSAGE,
+            restarted.uiState.value.errorMessage
+        )
+
+        // The owner signs out and in again with the password: a new canary, and the lock counts.
+        canary.stateWhenArmed = com.droid.lucidgravitywatch.storage.LockCanary.State.INTACT
+        restarted.logout()
+        advanceUntilIdle()
+        restarted.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        advanceUntilIdle()
+        assertFalse(repo.seenWithoutLock)
+        assertTrue(canary.armed)
+        restarted.toggleLock()
+        advanceUntilIdle()
+        assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
+    }
+
+    @Test
+    fun brokenLockCanary_isNoticedWhenTheAppStarts_andWhenTheWatchIsLookedAtAgain() = runTest {
+        val broken = com.droid.lucidgravitywatch.storage.LockCanary.State.BROKEN
+        // At start, with nothing tapped.
+        val atStart = com.droid.lucidgravitywatch.storage.FakeLockCanary(stateWhenArmed = broken, armed = true)
+        val firstRepo = awakeUnlockableRepo().apply { currentSession = storedSession() }
+        GravityWatchViewModel.Factory(firstRepo, isDeviceSecure = { true }, lockCanary = atStart)
+            .create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+        assertTrue(firstRepo.seenWithoutLock)
+        assertFalse(atStart.armed)
+
+        // While the app is running in the background.
+        val canary = com.droid.lucidgravitywatch.storage.FakeLockCanary(armed = true)
+        val repo = awakeUnlockableRepo().apply { currentSession = storedSession() }
+        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { true }, lockCanary = canary)
+            .create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertFalse(repo.seenWithoutLock)
+
+            viewModel.setInteractivePowerState(false)
+            canary.stateWhenArmed = broken
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertTrue(repo.seenWithoutLock)
+            assertFalse(canary.armed)
+
+            viewModel.toggleLock()
+            runCurrent()
+            assertTrue(repo.lockStatesSent.isEmpty())
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun intactOrUnavailableLockCanary_changesNothing() = runTest {
+        val unavailable = com.droid.lucidgravitywatch.storage.LockCanary.State.UNAVAILABLE
+        listOf(
+            com.droid.lucidgravitywatch.storage.FakeLockCanary(armed = true),
+            com.droid.lucidgravitywatch.storage.FakeLockCanary(armed = false),
+            com.droid.lucidgravitywatch.storage.FakeLockCanary(stateWhenArmed = unavailable, armed = true)
+        ).forEach { canary ->
+            val wasArmed = canary.armed
+            val repo = awakeUnlockableRepo().apply { currentSession = storedSession() }
+            val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { true }, lockCanary = canary)
+                .create(GravityWatchViewModel::class.java)
+            advanceUntilIdle()
+
+            viewModel.toggleLock()
+            advanceUntilIdle()
+            assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
+            assertNull(viewModel.uiState.value.errorMessage)
+            viewModel.toggleScreenLockRequired()
+            assertFalse(repo.requireLock)
+
+            assertFalse(repo.seenWithoutLock)
+            assertEquals(0, canary.disarmCalls)
+            assertEquals(wasArmed, canary.armed)
+        }
+
+        // A watch without a lock is refused as before, whatever the canary says; it is removed,
+        // because the next sign-in with the password sets up a new one.
+        val canary = com.droid.lucidgravitywatch.storage.FakeLockCanary(armed = true)
+        val repo = awakeUnlockableRepo().apply { currentSession = storedSession() }
+        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { false }, lockCanary = canary)
+            .create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+        viewModel.toggleLock()
+        advanceUntilIdle()
+        assertTrue(repo.lockStatesSent.isEmpty())
+        assertEquals(GravityWatchViewModel.SCREEN_LOCK_NEEDED_MESSAGE, viewModel.uiState.value.errorMessage)
+        assertTrue(repo.seenWithoutLock)
+        assertFalse(canary.armed)
+    }
+
+    @Test
+    fun lockCanary_isArmedByAPasswordSignInOnAWatchWithAScreenLock_andRemovedAtSignOut() = runTest {
+        val canary = com.droid.lucidgravitywatch.storage.FakeLockCanary()
+        val repo = awakeUnlockableRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { true }, lockCanary = canary)
+            .create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+        // Nothing to watch over while signed out.
+        assertEquals(0, canary.armCalls)
+        assertEquals(0, canary.stateCalls)
+
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        advanceUntilIdle()
+        assertEquals(1, canary.armCalls)
+        assertTrue(canary.armed)
+        assertFalse(repo.seenWithoutLock)
+
+        // A sign-in restored from storage arms nothing: the lock there now may not be the owner's.
+        val restarted = GravityWatchViewModel.Factory(repo, isDeviceSecure = { true }, lockCanary = canary)
+            .create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+        assertTrue(restarted.uiState.value.isAuthenticated)
+        assertEquals(1, canary.armCalls)
+
+        restarted.logout()
+        advanceUntilIdle()
+        assertFalse(canary.armed)
+    }
+
+    @Test
+    fun lockCanary_isNotArmedByAPasswordSignInOnAWatchWithoutAScreenLock() = runTest {
+        // One left armed by an earlier sign-in that ended without the app's doing.
+        val canary = com.droid.lucidgravitywatch.storage.FakeLockCanary(armed = true)
+        val repo = awakeUnlockableRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { false }, lockCanary = canary)
+            .create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.isAuthenticated)
+        assertEquals(0, canary.armCalls)
+        assertFalse(canary.armed)
+        assertTrue(repo.seenWithoutLock)
+    }
+
+    @Test
+    fun lockCanaryThatIsNotIntactRightAfterArming_isRemoved_andDoesNotLockTheOwnerOut() = runTest {
+        val broken = com.droid.lucidgravitywatch.storage.LockCanary.State.BROKEN
+        val unavailable = com.droid.lucidgravitywatch.storage.LockCanary.State.UNAVAILABLE
+        // A watch whose Keystore makes the key but then reports it wrongly, and one that cannot
+        // make it at all.
+        listOf(
+            com.droid.lucidgravitywatch.storage.FakeLockCanary(stateWhenArmed = broken),
+            com.droid.lucidgravitywatch.storage.FakeLockCanary(stateWhenArmed = unavailable),
+            com.droid.lucidgravitywatch.storage.FakeLockCanary().apply { canBeArmed = false }
+        ).forEach { canary ->
+            val repo = awakeUnlockableRepo()
+            val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { true }, lockCanary = canary)
+                .create(GravityWatchViewModel::class.java)
+            advanceUntilIdle()
+
+            viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+            advanceUntilIdle()
+
+            assertEquals(1, canary.armCalls)
+            assertFalse(canary.armed)
+            assertFalse(repo.seenWithoutLock)
+
+            // Looked at once, right after arming, and found wanting: whatever it would say from
+            // here on is not heard.
+            canary.stateWhenArmed = broken
+            viewModel.toggleLock()
+            advanceUntilIdle()
+            assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
+            assertFalse(repo.seenWithoutLock)
+            viewModel.toggleScreenLockRequired()
+            assertFalse(repo.requireLock)
+        }
+    }
 }

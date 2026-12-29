@@ -180,4 +180,79 @@ class ScreenLockCheckTest {
         services.screenLockCheck.noteMissingLock()
         assertTrue(services.sessionStore.wasSeenWithoutScreenLock())
     }
+
+    @Test
+    fun brokenLockCanary_onAWatchThatHasALock_countsLikeAMissingLock_andIsRemoved() {
+        val store = CountingStore().apply { saveSession(session) }
+        val canary = FakeLockCanary(armed = true)
+        val check = ScreenLockCheck(store, isDeviceSecure = { true }, lockCanary = canary)
+
+        check.noteMissingLock()
+        assertFalse(store.wasSeenWithoutScreenLock())
+        assertTrue(canary.armed)
+        assertEquals(0, store.writes)
+
+        // The lock was taken off and a PIN set again between two looks.
+        canary.stateWhenArmed = LockCanary.State.BROKEN
+        check.noteMissingLock()
+        assertTrue(store.wasSeenWithoutScreenLock())
+        assertEquals(1, canary.disarmCalls)
+        assertFalse(canary.armed)
+
+        // Stored: the canary is not asked again.
+        val asked = canary.stateCalls
+        check.noteMissingLock()
+        assertEquals(asked, canary.stateCalls)
+        assertEquals(1, store.writes)
+    }
+
+    @Test
+    fun intactOrUnavailableLockCanary_changesNothing() {
+        listOf(
+            FakeLockCanary(armed = true),
+            FakeLockCanary(armed = false),
+            FakeLockCanary(stateWhenArmed = LockCanary.State.UNAVAILABLE, armed = true)
+        ).forEach { canary ->
+            val store = CountingStore().apply { saveSession(session) }
+            val wasArmed = canary.armed
+
+            ScreenLockCheck(store, isDeviceSecure = { true }, lockCanary = canary).noteMissingLock()
+
+            assertFalse(store.wasSeenWithoutScreenLock())
+            assertEquals(0, store.writes)
+            assertEquals(0, canary.disarmCalls)
+            assertEquals(wasArmed, canary.armed)
+        }
+    }
+
+    @Test
+    fun lockCanary_isNotAsked_whenSignedOut_andIsRemovedWhenTheLockIsSeenMissing() {
+        val signedOut = CountingStore()
+        val canary = FakeLockCanary(stateWhenArmed = LockCanary.State.BROKEN, armed = true)
+        ScreenLockCheck(signedOut, isDeviceSecure = { true }, lockCanary = canary).noteMissingLock()
+        assertEquals(0, canary.stateCalls)
+        assertEquals(0, signedOut.writes)
+        assertTrue(canary.armed)
+
+        // No lock on the watch: the canary need not be asked, and has nothing left to tell.
+        val signedIn = CountingStore().apply { saveSession(session) }
+        val intact = FakeLockCanary(armed = true)
+        ScreenLockCheck(signedIn, isDeviceSecure = { false }, lockCanary = intact).noteMissingLock()
+        assertTrue(signedIn.wasSeenWithoutScreenLock())
+        assertEquals(0, intact.stateCalls)
+        assertFalse(intact.armed)
+    }
+
+    @Test
+    fun theAppsOwnServices_shareOneLockCanary_whichIsUnavailableWhereThereIsNoKeystore() {
+        val services = LucidServices.get(context)
+        services.sessionStore.saveSession(session)
+        setWatchHasScreenLock(true)
+
+        assertTrue(services.lockCanary is KeystoreLockCanary)
+        services.lockCanary.armAndCheck()
+        assertEquals(LockCanary.State.UNAVAILABLE, services.lockCanary.state())
+        services.screenLockCheck.noteMissingLock()
+        assertFalse(services.sessionStore.wasSeenWithoutScreenLock())
+    }
 }

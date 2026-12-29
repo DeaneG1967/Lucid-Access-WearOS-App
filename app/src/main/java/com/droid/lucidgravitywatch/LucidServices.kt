@@ -9,6 +9,9 @@ import com.droid.lucidgravitywatch.complication.BatteryComplicationService
 import com.droid.lucidgravitywatch.network.OkHttpLucidGrpcTransport
 import com.droid.lucidgravitywatch.repository.LucidCloudVehicleRepository
 import com.droid.lucidgravitywatch.repository.LucidVehicleRepository
+import com.droid.lucidgravitywatch.storage.KeystoreLockCanary
+import com.droid.lucidgravitywatch.storage.LockCanary
+import com.droid.lucidgravitywatch.storage.NoLockCanary
 import com.droid.lucidgravitywatch.storage.ScreenLockCheck
 import com.droid.lucidgravitywatch.storage.SessionStore
 import com.droid.lucidgravitywatch.storage.SharedPreferencesSessionStore
@@ -27,10 +30,15 @@ class LucidServices(
     val repository: LucidVehicleRepository,
     val summaryTracker: VehicleSummaryTracker,
     /**
+     * Tells whether the screen lock was taken off since the last sign-in with the password.
+     * The app's screen, the tile and the complication share the one there is.
+     */
+    val lockCanary: LockCanary = NoLockCanary,
+    /**
      * Notes a missing screen lock whenever the tile or the complication is drawn, so that it is
      * not missed while the app's screen is closed (see [ScreenLockCheck]).
      */
-    val screenLockCheck: ScreenLockCheck = ScreenLockCheck(sessionStore, isDeviceSecure = { true })
+    val screenLockCheck: ScreenLockCheck = ScreenLockCheck(sessionStore, isDeviceSecure = { true }, lockCanary)
 ) {
     companion object {
         @Volatile
@@ -59,8 +67,10 @@ class LucidServices(
                 autoWakeSleepingVehicle = true,
                 vehicleStateObserver = summaryTracker
             )
-            val screenLockCheck = ScreenLockCheck(sessionStore, isDeviceSecure = { isDeviceSecure(appContext) })
-            return LucidServices(sessionStore, repository, summaryTracker, screenLockCheck)
+            val lockCanary = KeystoreLockCanary(appContext)
+            val screenLockCheck =
+                ScreenLockCheck(sessionStore, isDeviceSecure = { isDeviceSecure(appContext) }, lockCanary)
+            return LucidServices(sessionStore, repository, summaryTracker, lockCanary, screenLockCheck)
         }
 
         /** Whether the watch has a screen lock (PIN or pattern) now. */
