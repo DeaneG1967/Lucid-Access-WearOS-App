@@ -608,4 +608,53 @@ class LucidProtobufCodecTest {
         assertEquals(0.0, decoded.interiorTempCelsius, 0.0)
         assertEquals(-4.5, decoded.exteriorTempCelsius, 0.0)
     }
+
+    @Test
+    fun aNumberThatIsNotFinite_isNoReading_andCannotCrashTheScreen() {
+        val decoded = LucidProtobufCodec.decodeLoginResponse(
+            LucidProtobufCodec.buildLoginResponseBytesForTest(
+                uid = "uid-1",
+                idToken = "id-token",
+                refreshToken = "refresh-token",
+                gigyaJwt = "gigya-jwt",
+                expiryTimeSec = 1890000000,
+                email = "owner@lucidmotors.com",
+                firstName = "Elena",
+                lastName = "Vance",
+                vehicleId = "v-1",
+                vin = "50EA1GBA7RA000777",
+                nickname = "Gravity",
+                chargeStateCode = 2,
+                chargeRateKw = Double.NaN,
+                remainingRangeKm = Double.POSITIVE_INFINITY,
+                interiorTempC = Double.NaN
+            ),
+            LucidRegion.US
+        ).vehicles.single()
+
+        assertEquals(0.0, decoded.chargeRateKw, 0.0)
+        assertEquals("0 kW", decoded.formatChargingPowerKw())
+        assertEquals(0.0, decoded.remainingRangeKm, 0.0)
+        assertTrue(decoded.interiorTempCelsius.isNaN())
+        // The formatter itself must not throw either, whatever reaches it.
+        assertEquals("0 kW", decoded.copy(chargeRateKw = Double.NaN).formatChargingPowerKw())
+    }
+
+    @Test
+    fun aWindowThatReversedOnAnObstruction_isNotClosed() {
+        val known = LucidProtobufCodec.decodeGetUserVehiclesResponse(
+            LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+                vehicleId = "v-1",
+                vin = "50EA1GBA7RA000777",
+                nickname = "Gravity"
+            )
+        ).single()
+
+        assertTrue(
+            LucidProtobufCodec.decodeGetVehicleStateResponse(
+                LucidProtobufCodec.buildGetVehicleStateResponseBytesForTest(vehicleId = "v-1", windowStatusCode = 7),
+                known
+            ).windowsOpen
+        )
+    }
 }

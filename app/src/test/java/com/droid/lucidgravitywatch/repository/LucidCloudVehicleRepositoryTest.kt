@@ -15,6 +15,7 @@ import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.storage.InMemorySessionStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -185,5 +186,42 @@ class LucidCloudVehicleRepositoryTest {
 
         repo.logout()
         assertNull(sessionStore.loadSession())
+    }
+
+    @Test
+    fun aCommandDoesNotWakeACarThatIsAsleepInstallingSoftware() = runTest {
+        val transport = FakeGrpcTransport()
+        val sessionStore = InMemorySessionStore()
+        sessionStore.saveSession(
+            LucidSession(
+                uid = "user-01",
+                idToken = "jwt-token-live",
+                refreshToken = "refresh-token-live",
+                gigyaJwt = "gigya-token",
+                expiryTimeSec = ((System.currentTimeMillis() / 1000L) + 3600L).toInt(),
+                userEmail = "driver@lucidmotors.com",
+                firstName = "Elena",
+                lastName = "Vance",
+                region = LucidRegion.US
+            )
+        )
+        transport.vehiclesResponseBytes = LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+            vehicleId = "veh-gravity-777",
+            vin = "50EA1GBA7RA000777",
+            nickname = "Gravity Dream",
+            modelCode = 2,
+            powerCode = 8, // SLEEP_UPDATE
+            lockCode = 2
+        )
+        val repo = LucidCloudVehicleRepository(transport, sessionStore)
+        val updating = repo.fetchVehicles().first()
+        assertEquals(PowerState.SLEEP_UPDATE, updating.powerState)
+
+        transport.recordedCalls.clear()
+        repo.setDoorLocks(updating, LockState.UNLOCKED)
+
+        val methods = transport.recordedCalls.map { it.second }
+        assertFalse(methods.any { it.endsWith("/WakeupVehicle") })
+        assertTrue(methods.any { it.endsWith("/DoorLocksControl") })
     }
 }

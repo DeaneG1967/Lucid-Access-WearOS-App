@@ -43,8 +43,16 @@ enum class DoorState(val protoValue: Int, val displayName: String) {
     AJAR(3, "Ajar"),
     CLOSE_ERROR(4, "Close Error");
 
+    /** Not shut: open, ajar, or a close that failed part-way. */
     val isOpen: Boolean
-        get() = this == OPEN || this == AJAR
+        get() = this == OPEN || this == AJAR || this == CLOSE_ERROR
+
+    /**
+     * True when this state is what a command asked for. Only [CLOSED] confirms a close: a failed
+     * close ([CLOSE_ERROR]) and "no reading" ([UNKNOWN]) are not a closed door.
+     */
+    fun confirms(open: Boolean): Boolean =
+        if (open) this == OPEN || this == AJAR else this == CLOSED
 
     companion object {
         fun fromProto(value: Int): DoorState =
@@ -118,19 +126,45 @@ enum class ChargeState(val protoValue: Int, val displayName: String) {
     CHARGING(8, "Charging"),
     CHARGING_END_OK(9, "Complete"),
     CHARGING_END_ERROR(10, "Charge Error"),
+    EVSE_MALFUNCTION(11, "Charger Fault"),
+    AUTHENTICATION_FAILURE(12, "Not Authorized"),
     CHARGING_STOPPED(13, "Stopped"),
     CHARGING_PAUSED(14, "Paused"),
+    AUTHENTICATION_PNC_FAILURE(15, "Not Authorized"),
+    INTERNAL_HARDWARE_FAULT(16, "Charge Fault"),
     READY_TO_DISCHARGE(17, "Ready to Discharge"),
+    PREPARING_DISCHARGE(18, "Preparing Discharge"),
     DISCHARGING(19, "Discharging"),
+    DISCHARGING_COMPLETED(20, "Discharge Complete"),
+    DISCHARGING_STOPPED(21, "Discharge Stopped"),
+    DISCHARGING_FAULT(22, "Discharge Fault"),
+    DISCHARGING_UNAVAILABLE(23, "Discharge Unavailable"),
     EVSE_NOT_READY(25, "Plugged In"),
-    CHARGING_SCHEDULED(30, "Scheduled");
+    AC_INPUT_UNDER_VOLTAGE(26, "Low Voltage"),
+    CABLE_LOCK_FAULT(27, "Cable Lock Fault"),
+    CABLE_CONNECTION_FAULT(28, "Cable Fault"),
+    TEMP_PROTECTION(29, "Temperature Limit"),
+    CHARGING_SCHEDULED(30, "Scheduled"),
+
+    /**
+     * A code this app does not know. Every state Lucid defines apart from "unknown" (0) and
+     * "not connected" (1) has a cable in, so an unlisted one is taken as plugged in.
+     */
+    UNRECOGNISED(-1, "Plugged In");
 
     val isActivelyCharging: Boolean
         get() = this == CHARGING
 
-    /** V2X_mode: CHARGE_STATE_READY_TO_DISCHARGE (17) or CHARGE_STATE_DISCHARGING (19). */
+    /** V2X_mode: ready to discharge (17), preparing to (18) or discharging (19). */
     val isV2xMode: Boolean
-        get() = this == READY_TO_DISCHARGE || this == DISCHARGING
+        get() = this == READY_TO_DISCHARGE || this == PREPARING_DISCHARGE || this == DISCHARGING
+
+    /** The session ended or cannot start because something is wrong. */
+    val isFault: Boolean
+        get() = this == CHARGING_END_ERROR || this == EVSE_MALFUNCTION || this == AUTHENTICATION_FAILURE ||
+            this == AUTHENTICATION_PNC_FAILURE || this == INTERNAL_HARDWARE_FAULT || this == DISCHARGING_FAULT ||
+            this == AC_INPUT_UNDER_VOLTAGE || this == CABLE_LOCK_FAULT || this == CABLE_CONNECTION_FAULT ||
+            this == TEMP_PROTECTION
 
     /** The car is working towards charging: it has taken a start command (or a fresh plug-in). */
     val isStartingCharge: Boolean
@@ -142,7 +176,7 @@ enum class ChargeState(val protoValue: Int, val displayName: String) {
 
     companion object {
         fun fromProto(value: Int): ChargeState =
-            entries.firstOrNull { it.protoValue == value } ?: UNKNOWN
+            entries.firstOrNull { it.protoValue == value } ?: if (value > 1) UNRECOGNISED else UNKNOWN
     }
 }
 
@@ -491,6 +525,7 @@ data class GravityVehicleSnapshot(
     }
 
     fun formatChargingPowerKw(): String {
-        return "${chargeRateKw.roundToInt()} kW"
+        // roundToInt throws on NaN, and this runs while the screen is being drawn.
+        return "${if (chargeRateKw.isFinite()) chargeRateKw.roundToInt() else 0} kW"
     }
 }

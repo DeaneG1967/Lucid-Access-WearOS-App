@@ -2423,4 +2423,42 @@ class GravityWatchViewModelTest {
             viewModel.suspendPolling()
         }
     }
+
+    @Test
+    fun aCloseThatFailed_isNotReportedAsConfirmed() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            deferCloudStateUpdateOnCommand = true
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1, frunkState = DoorState.OPEN)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+
+            viewModel.toggleFrunk()
+            runCurrent()
+            assertEquals("Closing Frunk…", viewModel.uiState.value.controlsLockedReason)
+
+            // The car reports that the close failed: that is not a closed frunk.
+            repo.snapshot = repo.snapshot.copy(frunkState = DoorState.CLOSE_ERROR)
+            advanceTimeBy(GravityWatchViewModel.STATE_CONFIRMATION_TIMEOUT_MS - 1)
+            runCurrent()
+            assertEquals("Closing Frunk…", viewModel.uiState.value.controlsLockedReason)
+
+            advanceTimeBy(1L)
+            runCurrent()
+            assertEquals("Closing Frunk not confirmed by car", viewModel.uiState.value.errorMessage)
+
+            // It is shown as open, and closing can be tried again.
+            assertEquals(true, viewModel.uiState.value.activeVehicle?.frunkState?.isOpen)
+            val sent = repo.frunkCommandCount
+            viewModel.setFrunkOpen(false)
+            runCurrent()
+            assertEquals(sent + 1, repo.frunkCommandCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
 }

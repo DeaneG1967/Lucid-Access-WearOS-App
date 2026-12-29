@@ -834,11 +834,11 @@ class GravityWatchViewModel(
             AppLog.i(TAG) { "Confirmed by car: doors ${polledVehicle.lockState.displayName}" }
             expectedLockState = null
         }
-        if (expectedFrunkOpen != null && polledVehicle.frunkState.isOpen == expectedFrunkOpen) {
+        if (expectedFrunkOpen?.let { polledVehicle.frunkState.confirms(open = it) } == true) {
             AppLog.i(TAG) { "Confirmed by car: frunk ${polledVehicle.frunkState.displayName}" }
             expectedFrunkOpen = null
         }
-        if (expectedRearTrunkOpen != null && polledVehicle.rearTrunkState.isOpen == expectedRearTrunkOpen) {
+        if (expectedRearTrunkOpen?.let { polledVehicle.rearTrunkState.confirms(open = it) } == true) {
             AppLog.i(TAG) { "Confirmed by car: trunk ${polledVehicle.rearTrunkState.displayName}" }
             expectedRearTrunkOpen = null
         }
@@ -1297,7 +1297,7 @@ class GravityWatchViewModel(
     fun setFrunkOpen(open: Boolean) {
         val label = if (open) "Opening Frunk" else "Closing Frunk"
         val current = controllableVehicle(label) ?: return
-        if (current.frunkState.isOpen == open) {
+        if (current.frunkState.confirms(open)) {
             AppLog.i(TAG) { "Ignoring \"$label\": frunk already ${current.frunkState.displayName}" }
             return
         }
@@ -1318,7 +1318,7 @@ class GravityWatchViewModel(
     fun setRearTrunkOpen(open: Boolean) {
         val label = if (open) "Opening Rear Trunk" else "Closing Rear Trunk"
         val current = controllableVehicle(label) ?: return
-        if (current.rearTrunkState.isOpen == open) {
+        if (current.rearTrunkState.confirms(open)) {
             AppLog.i(TAG) { "Ignoring \"$label\": trunk already ${current.rearTrunkState.displayName}" }
             return
         }
@@ -1364,7 +1364,7 @@ class GravityWatchViewModel(
             AppLog.i(TAG) { "Ignoring \"$label\": charge cable connected" }
             return
         }
-        if (current.chargePortState.isOpen == open) {
+        if (current.chargePortState.confirms(open)) {
             AppLog.i(TAG) { "Ignoring \"$label\": port already ${current.chargePortState.displayName}" }
             return
         }
@@ -1374,7 +1374,7 @@ class GravityWatchViewModel(
             current,
             actionLabel = label,
             expectation = "charge port ${nextState.displayName}",
-            isMet = { it.chargePortState.isOpen == open }
+            isMet = { it.chargePortState.confirms(open) }
         ) { vehicle ->
             repository.setChargePortState(vehicle, nextState)
         }
@@ -1698,8 +1698,7 @@ class GravityWatchViewModel(
         // until it is actually charging.
         // Register before dispatch because Main.immediate can report failure inline.
         pollFastUntil(CHARGE_START_FAST_POLL_MAX_MS, forAction = "Starting Charge") {
-            it.chargeState.isActivelyCharging || !it.chargeState.isCablePluggedIn ||
-                it.chargeState == ChargeState.CHARGING_END_ERROR
+            it.chargeState.isActivelyCharging || !it.chargeState.isCablePluggedIn || it.chargeState.isFault
         }
         executeConfirmedCommand(
             current,

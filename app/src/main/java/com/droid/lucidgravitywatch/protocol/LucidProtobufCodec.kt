@@ -43,7 +43,8 @@ object LucidProtobufCodec {
      * frameless windows make when a door opens), vent drop, long drop, fully open, hard stop down,
      * and anywhere between the short drop and fully open.
      */
-    private val OPEN_WINDOW_STATUSES = setOf(4, 5, 10, 11, 12, 14)
+    // Also 7: a window that reversed on an obstruction did not close.
+    private val OPEN_WINDOW_STATUSES = setOf(4, 5, 7, 10, 11, 12, 14)
 
     data class DecodedLoginResult(
         val session: LucidSession,
@@ -62,9 +63,13 @@ object LucidProtobufCodec {
         fun getInt(fieldNumber: Int, default: Int = 0): Int =
             getVarint(fieldNumber, default.toLong()).toInt()
 
-        fun getDouble(fieldNumber: Int, default: Double = 0.0): Double {
+        /**
+         * [default] when the field is absent. NaN and infinity are never a reading, and passed on
+         * they crash the first roundToInt: they become [ifNotFinite].
+         */
+        fun getDouble(fieldNumber: Int, default: Double = 0.0, ifNotFinite: Double = default): Double {
             val bits = fixed64s[fieldNumber]?.lastOrNull() ?: return default
-            return Double.fromBits(bits)
+            return Double.fromBits(bits).takeIf { it.isFinite() } ?: ifNotFinite
         }
 
         fun getString(fieldNumber: Int, default: String = ""): String {
@@ -545,8 +550,8 @@ object LucidProtobufCodec {
         // A missing cabin block and out-of-range readings become NaN ("no reading"): merging a
         // GetVehicleState then keeps the previous value, and with nothing to keep the screen shows
         // "--" instead of an invented room temperature.
-        val interiorTempCelsius = (cabin?.getDouble(1) ?: Double.NaN).takeIf { it in PLAUSIBLE_TEMP_C } ?: Double.NaN
-        val exteriorTempCelsius = (cabin?.getDouble(2) ?: Double.NaN).takeIf { it in PLAUSIBLE_TEMP_C } ?: Double.NaN
+        val interiorTempCelsius = (cabin?.getDouble(1, ifNotFinite = Double.NaN) ?: Double.NaN).takeIf { it in PLAUSIBLE_TEMP_C } ?: Double.NaN
+        val exteriorTempCelsius = (cabin?.getDouble(2, ifNotFinite = Double.NaN) ?: Double.NaN).takeIf { it in PLAUSIBLE_TEMP_C } ?: Double.NaN
 
         val lockState = LockState.fromProto(body?.getInt(1) ?: 0)
         val frunkState = DoorState.fromProto(body?.getInt(2) ?: 0)

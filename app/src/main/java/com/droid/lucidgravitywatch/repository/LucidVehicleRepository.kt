@@ -504,7 +504,10 @@ class LucidCloudVehicleRepository(
         vehicle: GravityVehicleSnapshot
     ) {
         if (isDemoSession(session)) return
-        if (autoWakeSleepingVehicle && vehicle.powerState.isSleeping) {
+        // Not a car that is asleep installing software: nothing wakes that one unasked.
+        if (autoWakeSleepingVehicle && vehicle.powerState.isSleeping &&
+            vehicle.powerState != PowerState.SLEEP_UPDATE
+        ) {
             transport.unaryCall(
                 region = session.region,
                 serviceMethod = METHOD_WAKEUP_VEHICLE,
