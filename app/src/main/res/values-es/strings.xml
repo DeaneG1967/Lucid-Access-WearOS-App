@@ -251,7 +251,7 @@
     <string name="ready_off">desactivado</string>
     <string name="ready_unknown_frunk">Estado del maletero delantero desconocido</string>
     <string name="ready_unknown_trunk">Estado del maletero desconocido</string>
-    <string name="ready_unknown_lock">Estado del bloqueo desconocido</string>
+    <string name="ready_unknown_lock">Estado del bloqueo desconocido. Toca para bloquear</string>
     <string name="ready_busy">Sesión no disponible temporalmente</string>
     <string name="ready_retry">Reintentar</string>
 </resources>

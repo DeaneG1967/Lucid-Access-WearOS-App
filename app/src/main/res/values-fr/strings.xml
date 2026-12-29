@@ -251,7 +251,7 @@
     <string name="ready_off">désactivé</string>
     <string name="ready_unknown_frunk">État du coffre avant inconnu</string>
     <string name="ready_unknown_trunk">État du coffre inconnu</string>
-    <string name="ready_unknown_lock">Verrouillage inconnu</string>
+    <string name="ready_unknown_lock">Verrouillage inconnu, toucher pour verrouiller</string>
     <string name="ready_busy">Session temporairement indisponible</string>
     <string name="ready_retry">Réessayer</string>
 </resources>

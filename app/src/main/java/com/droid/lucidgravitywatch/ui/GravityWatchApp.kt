@@ -1044,9 +1044,10 @@ private fun SimplifiedWatchDashboard(
                 inactiveColor = Color.Transparent,
                 onClick = {
                     // Locking is a single tap; unlocking asks first to avoid accidental unlocks.
+                    // With no reading of the lock ("?") a tap locks: that can only make the car safer.
                     if (isLocked) pendingConfirmation = PendingConfirmationAction.UNLOCK else onSetLock(LockState.LOCKED)
                 },
-                enabled = (if (isLocked) mayOpen else controlsEnabled) && vehicle.lockState != LockState.UNKNOWN,
+                enabled = if (isLocked) mayOpen else controlsEnabled,
                 testTag = "primary_lock_toggle_button"
             )
 

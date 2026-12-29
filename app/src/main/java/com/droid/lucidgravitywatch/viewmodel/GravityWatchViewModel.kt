@@ -1562,7 +1562,10 @@ class GravityWatchViewModel(
         activateFastPolling()
     }
 
-    /** Locks an unlocked car, unlocks a locked one. Prefer [setLock] where the wanted state is known. */
+    /**
+     * Unlocks a locked car, locks any other (also one whose lock state is unknown). Prefer
+     * [setLock] where the wanted state is known.
+     */
     fun toggleLock() {
         val current = _uiState.value.activeVehicle ?: return
         setLock(if (current.lockState == LockState.LOCKED) LockState.UNLOCKED else LockState.LOCKED)
@@ -1571,13 +1574,14 @@ class GravityWatchViewModel(
     /**
      * Locks or unlocks the doors. The caller names the state it wants, so a confirmation the user
      * answered for "Unlock" can never turn into "Lock" because the car's state changed meanwhile;
-     * nothing is sent when the car already reports [target].
+     * nothing is sent when the car already reports [target]. A car whose lock state is unknown can
+     * be locked (that only makes it safer, and is confirmed once it reports LOCKED), never unlocked.
      */
     fun setLock(target: LockState) {
         if (target != LockState.LOCKED && target != LockState.UNLOCKED) return
         val label = if (target == LockState.LOCKED) "Locking doors" else "Unlocking doors"
         val current = controllableVehicle(label) ?: return
-        if (current.lockState == LockState.UNKNOWN) return
+        if (current.lockState == LockState.UNKNOWN && target != LockState.LOCKED) return
         if (current.lockState == target) {
             AppLog.i(TAG) { "Ignoring \"$label\": doors already ${target.displayName}" }
             return

@@ -4041,4 +4041,53 @@ class GravityWatchViewModelTest {
             collector.cancel()
         }
     }
+
+    @Test
+    fun carWithUnknownLockState_canBeLocked_butNeverUnlocked() = runTest {
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(lockState = LockState.UNKNOWN)
+            deferCloudStateUpdateOnCommand = true
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+
+            // Unlocking a car that has not said whether it is locked: nothing is sent.
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            assertTrue(repo.lockStatesSent.isEmpty())
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+
+            // Locking it is sent, whichever way the button is wired (a toggle locks too).
+            viewModel.toggleLock()
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+            assertEquals("Locking doors", viewModel.uiState.value.awaitingVehicleStateLabel)
+
+            // Still unknown: not confirmed. Only the car reporting LOCKED confirms it.
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals("Locking doors", viewModel.uiState.value.awaitingVehicleStateLabel)
+            assertTrue(feedback.isEmpty())
+            repo.snapshot = repo.snapshot.copy(lockState = LockState.LOCKED)
+            advanceTimeBy(3_000)
+            runCurrent()
+            assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+            assertEquals(
+                CommandOutcome("Locking doors", CommandResult.CONFIRMED),
+                viewModel.uiState.value.recentCommands.first()
+            )
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
+        }
+    }
 }

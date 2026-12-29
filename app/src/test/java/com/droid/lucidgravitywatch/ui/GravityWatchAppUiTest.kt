@@ -1405,7 +1405,7 @@ class GravityWatchAppUiTest {
                 GravityWatchScreen(uiState = state, onSelectRegion = {}, onLogin = { _, _, _ -> })
             }
         }
-        listOf("Frunk state unknown", "Trunk state unknown", "Door lock state unknown").forEach {
+        listOf("Frunk state unknown", "Trunk state unknown").forEach {
             composeTestRule.onNodeWithContentDescription(it).assertIsDisplayed().assertIsNotEnabled()
         }
     }
@@ -1593,5 +1593,37 @@ class GravityWatchAppUiTest {
         vehicle.value = vehicle.value.copy(chargePortState = DoorState.CLOSED)
         composeTestRule.onNodeWithTag("charging_port_toggle").assertIsEnabled().performClick()
         assertEquals(listOf(true), portTargets)
+    }
+
+    @Test
+    fun lockButtonWithUnknownLockState_locksOnTap_andNeverAsksToUnlock() {
+        val car = mutableStateOf(sampleGravity.copy(lockState = LockState.UNKNOWN))
+        val lockTargets = mutableListOf<LockState>()
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.HOME, car.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetLock = { lockTargets += it }
+                )
+            }
+        }
+        composeTestRule.onNodeWithContentDescription("Door lock state unknown - Tap to Lock")
+            .assertIsDisplayed().assertIsEnabled()
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").assertDoesNotExist()
+        assertEquals(listOf(LockState.LOCKED), lockTargets)
+
+        // Locking stays possible while the car is driven (as for an unlocked car)...
+        car.value = car.value.copy(
+            powerState = PowerState.DRIVE,
+            gearPosition = com.droid.lucidgravitywatch.model.GearPosition.DRIVE,
+            speedMps = 20.0
+        )
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled()
+        // ...and unlocking a driven car is still not offered.
+        car.value = car.value.copy(lockState = LockState.LOCKED)
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
     }
 }
