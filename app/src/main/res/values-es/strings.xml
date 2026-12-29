@@ -243,4 +243,7 @@
     <string name="ready_passenger">Pasajero</string>
     <string name="ready_on">activado</string>
     <string name="ready_off">desactivado</string>
+    <string name="ready_unknown_frunk">Estado del maletero delantero desconocido</string>
+    <string name="ready_unknown_trunk">Estado del maletero desconocido</string>
+    <string name="ready_unknown_lock">Estado del bloqueo desconocido</string>
 </resources>

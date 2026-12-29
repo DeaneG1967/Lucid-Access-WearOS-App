@@ -1434,6 +1434,7 @@ class GravityWatchViewModel(
         if (target != LockState.LOCKED && target != LockState.UNLOCKED) return
         val label = if (target == LockState.LOCKED) "Locking doors" else "Unlocking doors"
         val current = controllableVehicle(label) ?: return
+        if (current.lockState == LockState.UNKNOWN) return
         if (current.lockState == target) {
             AppLog.i(TAG) { "Ignoring \"$label\": doors already ${target.displayName}" }
             return
@@ -1454,6 +1455,7 @@ class GravityWatchViewModel(
     fun setFrunkOpen(open: Boolean) {
         val label = if (open) "Opening Frunk" else "Closing Frunk"
         val current = controllableVehicle(label) ?: return
+        if (current.frunkState == DoorState.UNKNOWN) return
         if (current.frunkState.confirms(open)) {
             AppLog.i(TAG) { "Ignoring \"$label\": frunk already ${current.frunkState.displayName}" }
             return
@@ -1475,6 +1477,7 @@ class GravityWatchViewModel(
     fun setRearTrunkOpen(open: Boolean) {
         val label = if (open) "Opening Rear Trunk" else "Closing Rear Trunk"
         val current = controllableVehicle(label) ?: return
+        if (current.rearTrunkState == DoorState.UNKNOWN) return
         if (current.rearTrunkState.confirms(open)) {
             AppLog.i(TAG) { "Ignoring \"$label\": trunk already ${current.rearTrunkState.displayName}" }
             return

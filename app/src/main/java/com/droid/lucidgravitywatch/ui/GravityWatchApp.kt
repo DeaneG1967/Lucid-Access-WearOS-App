@@ -92,6 +92,7 @@ import com.droid.lucidgravitywatch.model.ChargeState
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.model.ClimateSeat
 import com.droid.lucidgravitywatch.model.SeatClimateKind
+import com.droid.lucidgravitywatch.model.DoorState
 import com.droid.lucidgravitywatch.model.LockState
 import com.droid.lucidgravitywatch.model.LucidRegion
 import com.droid.lucidgravitywatch.model.VehicleModel
@@ -996,7 +997,9 @@ private fun SimplifiedWatchDashboard(
             // 1. Frunk Icon Button (matches lock/unlock icon color/line weight and yellow ring when open; original when closed)
             ControlIconButton(
                 drawableRes = frunkIconRes(vehicle.model, vehicle.frunkState.isOpen),
-                contentDesc = if (vehicle.frunkState.isOpen) stringResource(R.string.ui_frunk_open_tap_to_close) else stringResource(R.string.ui_frunk_closed_tap_to_open),
+                unknown = vehicle.frunkState == DoorState.UNKNOWN,
+                contentDesc = if (vehicle.frunkState == DoorState.UNKNOWN) stringResource(R.string.ready_unknown_frunk)
+                    else if (vehicle.frunkState.isOpen) stringResource(R.string.ui_frunk_open_tap_to_close) else stringResource(R.string.ui_frunk_closed_tap_to_open),
                 isActive = vehicle.frunkState.isOpen,
                 isPrimaryCenter = false,
                 activeColor = Color(0xFFFFEA00),
@@ -1007,14 +1010,16 @@ private fun SimplifiedWatchDashboard(
                         PendingConfirmationAction.OPEN_FRUNK
                     }
                 },
-                enabled = controlsEnabled,
+                enabled = controlsEnabled && vehicle.frunkState != DoorState.UNKNOWN,
                 testTag = "overview_frunk_button"
             )
 
             // 2. Door Lock / Unlock Icon Button (yellow ring when unlocked, blank ring when locked)
             ControlIconButton(
                 drawableRes = if (isLocked) R.drawable.lock_24px else R.drawable.lock_open_24px,
-                contentDesc = if (isLocked) stringResource(R.string.ui_doors_locked_tap_to_unlock) else stringResource(R.string.ui_doors_unlocked_tap_to_lock),
+                unknown = vehicle.lockState == LockState.UNKNOWN,
+                contentDesc = if (vehicle.lockState == LockState.UNKNOWN) stringResource(R.string.ready_unknown_lock)
+                    else if (isLocked) stringResource(R.string.ui_doors_locked_tap_to_unlock) else stringResource(R.string.ui_doors_unlocked_tap_to_lock),
                 isActive = !isLocked,
                 isPrimaryCenter = true,
                 activeColor = Color(0xFFFFEA00),
@@ -1023,14 +1028,16 @@ private fun SimplifiedWatchDashboard(
                     // Locking is a single tap; unlocking asks first to avoid accidental unlocks.
                     if (isLocked) pendingConfirmation = PendingConfirmationAction.UNLOCK else onSetLock(LockState.LOCKED)
                 },
-                enabled = controlsEnabled,
+                enabled = controlsEnabled && vehicle.lockState != LockState.UNKNOWN,
                 testTag = "primary_lock_toggle_button"
             )
 
             // 3. Trunk Icon Button (matches lock/unlock icon color/line weight and yellow ring when open; original when closed)
             ControlIconButton(
                 drawableRes = trunkIconRes(vehicle.model, vehicle.rearTrunkState.isOpen),
-                contentDesc = if (vehicle.rearTrunkState.isOpen) stringResource(R.string.ui_trunk_open_tap_to_close) else stringResource(R.string.ui_trunk_closed_tap_to_open),
+                unknown = vehicle.rearTrunkState == DoorState.UNKNOWN,
+                contentDesc = if (vehicle.rearTrunkState == DoorState.UNKNOWN) stringResource(R.string.ready_unknown_trunk)
+                    else if (vehicle.rearTrunkState.isOpen) stringResource(R.string.ui_trunk_open_tap_to_close) else stringResource(R.string.ui_trunk_closed_tap_to_open),
                 isActive = vehicle.rearTrunkState.isOpen,
                 isPrimaryCenter = false,
                 activeColor = Color(0xFFFFEA00),
@@ -1041,7 +1048,7 @@ private fun SimplifiedWatchDashboard(
                         PendingConfirmationAction.OPEN_TRUNK
                     }
                 },
-                enabled = controlsEnabled,
+                enabled = controlsEnabled && vehicle.rearTrunkState != DoorState.UNKNOWN,
                 testTag = "overview_trunk_button"
             )
         }
@@ -1438,10 +1445,11 @@ internal fun ControlIconButton(
     size: Dp? = null,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    unknown: Boolean = false,
     testTag: String
 ) {
     val buttonSize = size ?: if (isPrimaryCenter) 62.4.dp else 55.2.dp
-    val borderColor = if (isActive) activeColor else inactiveColor
+    val borderColor = if (unknown) StealthBorder else if (isActive) activeColor else inactiveColor
 
     // Keyed on the ring and frozen state: on the watch the ring sometimes kept its previous
     // colour after the closure state changed (yellow on a closed trunk). Rebuilding the button
@@ -1462,14 +1470,18 @@ internal fun ControlIconButton(
                         Modifier
                     }
                 )
-                .alpha(if (enabled) 1f else 0.35f)
+                .alpha(if (enabled || unknown) 1f else 0.35f)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = contentDesc }
                 .testTag(testTag)
                 .background(ObsidianBlack),
             propagateMinConstraints = true
         ) {
-            if (isPrimaryCenter) {
+            if (unknown) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("?", color = Color.White, fontSize = 22.sp)
+                }
+            } else if (isPrimaryCenter) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center

@@ -243,4 +243,7 @@
     <string name="ready_passenger">Beifahrer</string>
     <string name="ready_on">ein</string>
     <string name="ready_off">aus</string>
+    <string name="ready_unknown_frunk">Zustand des Frontkofferraums unbekannt</string>
+    <string name="ready_unknown_trunk">Kofferraumstatus unbekannt</string>
+    <string name="ready_unknown_lock">Verriegelung unbekannt</string>
 </resources>

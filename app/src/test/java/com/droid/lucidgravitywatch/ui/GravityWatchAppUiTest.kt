@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -1378,4 +1379,20 @@ class GravityWatchAppUiTest {
         }
         composeTestRule.onNodeWithTag("empty_status_text").assertTextEquals("Kein Internet")
     }
+
+    @Test
+    fun unknownClosuresDoNotSuggestActions() {
+        val state = dashboardState(WatchPage.HOME, sampleGravity.copy(
+            frunkState = DoorState.UNKNOWN, rearTrunkState = DoorState.UNKNOWN, lockState = LockState.UNKNOWN
+        ))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        listOf("Frunk state unknown", "Trunk state unknown", "Door lock state unknown").forEach {
+            composeTestRule.onNodeWithContentDescription(it).assertIsDisplayed().assertIsNotEnabled()
+        }
+    }
+
 }
