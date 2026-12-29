@@ -1310,6 +1310,12 @@ class GravityWatchViewModel(
      */
     private fun isScreenLockTrusted(): Boolean {
         val secure = isDeviceSecure()
+        // The tile and the complication look too, while this screen is closed, and store what
+        // they find (see ScreenLockCheck).
+        if (!seenWithoutScreenLock && repository.wasSeenWithoutScreenLock()) {
+            AppLog.i(TAG) { "The watch was seen without a screen lock" }
+            seenWithoutScreenLock = true
+        }
         if (!secure && !seenWithoutScreenLock && _uiState.value.isAuthenticated) {
             AppLog.i(TAG) { "The watch has no screen lock" }
             seenWithoutScreenLock = true

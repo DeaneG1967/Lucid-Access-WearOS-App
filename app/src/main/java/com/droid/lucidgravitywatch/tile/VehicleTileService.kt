@@ -46,6 +46,7 @@ class VehicleTileService : TileService() {
         CallbackToFutureAdapter.getFuture { completer ->
             val job = scope.async {
                 val services = LucidServices.get(applicationContext)
+                services.screenLockCheck.noteMissingLock()
                 val summary = services.summaryTracker.currentOrRefreshed(services.repository)
                 val content = if (services.repository.privateSurfaces()) {
                     VehicleTileContent("Lucid Access", "--", getString(R.string.hidden),

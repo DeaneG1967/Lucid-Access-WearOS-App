@@ -21,6 +21,7 @@ import com.droid.lucidgravitywatch.summary.VehicleSummaryTracker
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -181,4 +182,39 @@ class BatteryComplicationTest {
         }
     }
 
+    @Test
+    fun service_notesAMissingScreenLock_whileSignedIn_andNotWhenSignedOut() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val keyguard = org.robolectric.Shadows.shadowOf(
+            context.getSystemService(android.content.Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+        )
+        fun request(signedIn: Boolean): com.droid.lucidgravitywatch.storage.SessionStore {
+            installServices(signedIn = signedIn, stored = summary.takeIf { signedIn })
+            val installed = LucidServices.get(context)
+            // As the app builds it: the check looks at the watch's own screen lock.
+            LucidServices.setForTest(
+                LucidServices(
+                    sessionStore = installed.sessionStore,
+                    repository = installed.repository,
+                    summaryTracker = installed.summaryTracker,
+                    screenLockCheck = com.droid.lucidgravitywatch.storage.ScreenLockCheck(installed.sessionStore) {
+                        LucidServices.isDeviceSecure(context)
+                    }
+                )
+            )
+            val service = Robolectric.buildService(BatteryComplicationService::class.java).create().get()
+            runBlocking {
+                service.onComplicationRequest(ComplicationRequest(1, ComplicationType.RANGED_VALUE, false))
+            }
+            return installed.sessionStore
+        }
+
+        keyguard.setIsDeviceSecure(true)
+        assertFalse(request(signedIn = true).wasSeenWithoutScreenLock())
+
+        // The lock is taken off the watch; the app is not opened, but the watch face asks again.
+        keyguard.setIsDeviceSecure(false)
+        assertTrue(request(signedIn = true).wasSeenWithoutScreenLock())
+        assertFalse(request(signedIn = false).wasSeenWithoutScreenLock())
+    }
 }
