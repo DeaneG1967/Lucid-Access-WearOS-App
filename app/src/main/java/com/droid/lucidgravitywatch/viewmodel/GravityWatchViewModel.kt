@@ -378,6 +378,19 @@ class GravityWatchViewModel(
         private const val GRPC_RESOURCE_EXHAUSTED = GrpcStatus.RESOURCE_EXHAUSTED
         /** Shown when an opening command is refused because the watch has no screen lock. */
         const val SCREEN_LOCK_NEEDED_MESSAGE = "Watch screen lock needed"
+        /**
+         * Shown when an opening command is refused although the watch has a screen lock: the
+         * watch was seen without one since the last sign-in with the password, so the lock may
+         * be somebody else's.
+         */
+        const val SCREEN_LOCK_NOT_TRUSTED_MESSAGE = "Watch lock is new. Sign in again."
+        /** Shown when turning the screen lock requirement off is refused. */
+        const val LOCK_SETTING_NEEDS_SIGN_IN_MESSAGE = "Sign in again to turn this off"
+        /**
+         * How long after a sign-in with the password the screen lock requirement may be turned
+         * off on a watch whose lock is not trusted.
+         */
+        const val LOCK_SETTING_AFTER_SIGN_IN_MS = 10 * 60_000L
         /** Shown on the sign-in screen after the session could not be refreshed. */
         const val SESSION_EXPIRED_MESSAGE = "Sign-in expired. Sign in again."
         private const val FLASH_LABEL = "Flashing headlights"
@@ -497,6 +510,15 @@ class GravityWatchViewModel(
 
     private val reports = LiveReportTracker(elapsedRealtimeMs)
 
+    /**
+     * The watch was seen without a screen lock while signed in (see
+     * [LucidVehicleRepository.wasSeenWithoutScreenLock]). Kept here as well as stored, so it
+     * holds for this run even where it cannot be stored.
+     */
+    private var seenWithoutScreenLock = false
+    /** When the password was last accepted in this run ([elapsedRealtimeMs]); never stored. */
+    private var passwordSignInAtMs: Long? = null
+
     init {
         beginRestore()
     }
@@ -538,6 +560,7 @@ class GravityWatchViewModel(
         val session = readSessionAtLaunch()
         val useF = repository.isFahrenheitPreferred()
         val requireLock = repository.isScreenLockRequired()
+        seenWithoutScreenLock = seenWithoutScreenLock || repository.wasSeenWithoutScreenLock()
         val wakeOnOpen = repository.isWakeOnOpenEnabled()
         _uiState.update { it.copy(pollProfile = repository.pollProfile(), privateSurfaces = repository.privateSurfaces()) }
         val useMiles = repository.isMilesPreferred()
@@ -570,6 +593,7 @@ class GravityWatchViewModel(
                 selectedVehicleId = repository.getSelectedVehicleId()
             )
         }
+        isScreenLockTrusted()
         refreshVehicles()
         // onResume may have arrived while the keystore was still loading.
         if (isPollingPowerStateActive()) startPollingLoop(pollImmediately = false)
@@ -609,6 +633,7 @@ class GravityWatchViewModel(
 
         resumeConfirmation()
         if (interactive && !wasInteractive) {
+            isScreenLockTrusted()
             markTelemetryStaleIfOld()
             scheduleExpiry()
             // The user is looking again: try at once, and allow a new round of wake-ups.
@@ -1218,22 +1243,61 @@ class GravityWatchViewModel(
         _uiState.update { it.copy(wakeOnOpen = next) }
     }
 
-    /** Turns the watch screen lock requirement for opening commands on or off. */
+    /**
+     * Turns the watch screen lock requirement for opening commands on or off. Turning it on is
+     * always possible. Turning it off is the owner's choice alone: it needs a screen lock that is
+     * trusted (see [isScreenLockTrusted]), or the password to have been entered within the last
+     * [LOCK_SETTING_AFTER_SIGN_IN_MS]. Whoever picks up a watch that has no lock cannot switch
+     * the protection off, and neither can they by setting a PIN of their own.
+     */
     fun toggleScreenLockRequired() {
         val next = !_uiState.value.requireScreenLock
+        if (!next && !isScreenLockTrusted() && !signedInWithPasswordRecently()) {
+            AppLog.i(TAG) { "Screen lock requirement stays on: no trusted screen lock, no recent sign-in" }
+            showCommandError(LOCK_SETTING_NEEDS_SIGN_IN_MESSAGE, failsCommand = false)
+            return
+        }
         repository.setScreenLockRequired(next)
         _uiState.update { it.copy(requireScreenLock = next) }
     }
 
+    private fun signedInWithPasswordRecently(): Boolean {
+        val signedInAt = passwordSignInAtMs ?: return false
+        return elapsedRealtimeMs() - signedInAt in 0L until LOCK_SETTING_AFTER_SIGN_IN_MS
+    }
+
+    /**
+     * Whether the watch has a screen lock that can be taken as the owner's: it has one now, and
+     * it was not seen without one since the password was last entered. A signed-in watch seen
+     * without a lock is remembered (and stored), so a PIN set afterwards by whoever holds the
+     * watch does not count until the owner signs in again.
+     */
+    private fun isScreenLockTrusted(): Boolean {
+        val secure = isDeviceSecure()
+        if (!secure && !seenWithoutScreenLock && _uiState.value.isAuthenticated) {
+            AppLog.i(TAG) { "The watch has no screen lock" }
+            seenWithoutScreenLock = true
+            repository.setSeenWithoutScreenLock(true)
+        }
+        return secure && !seenWithoutScreenLock
+    }
+
     /**
      * Whether a command that opens the car up may be sent: with [GravityWatchUiState.requireScreenLock]
-     * on, only from a watch that has a screen lock, so a watch someone else picks up (it locks
-     * when taken off the wrist) can't open the car. Shows why when it may not.
+     * on, only from a watch that has a trusted screen lock (see [isScreenLockTrusted]), so a
+     * watch someone else picks up (it locks when taken off the wrist) can't open the car. Shows
+     * why when it may not.
      */
     private fun mayOpenCar(action: String): Boolean {
-        if (!_uiState.value.requireScreenLock || isDeviceSecure()) return true
-        AppLog.i(TAG) { "Ignoring \"$action\": the watch has no screen lock" }
-        showCommandError(SCREEN_LOCK_NEEDED_MESSAGE)
+        val trusted = isScreenLockTrusted()
+        if (!_uiState.value.requireScreenLock || trusted) return true
+        if (isDeviceSecure()) {
+            AppLog.i(TAG) { "Ignoring \"$action\": the watch had no screen lock since the last sign-in" }
+            showCommandError(SCREEN_LOCK_NOT_TRUSTED_MESSAGE)
+        } else {
+            AppLog.i(TAG) { "Ignoring \"$action\": the watch has no screen lock" }
+            showCommandError(SCREEN_LOCK_NEEDED_MESSAGE)
+        }
         return false
     }
 
@@ -1275,6 +1339,11 @@ class GravityWatchViewModel(
                 val vehicles = signedInVehicles.replacing(preferredVehicle)
                 lastListSuccessAtMs = elapsedRealtimeMs()
                 lastFetchSuccessAtMs = lastListSuccessAtMs
+                // The password was entered: whoever holds the watch now is the owner, and a
+                // screen lock it has now is theirs. One it lacks is noted as before.
+                passwordSignInAtMs = lastListSuccessAtMs
+                seenWithoutScreenLock = !isDeviceSecure()
+                repository.setSeenWithoutScreenLock(seenWithoutScreenLock)
                 _uiState.update {
                     it.copy(
                         isAuthenticated = true,
@@ -2194,6 +2263,7 @@ class GravityWatchViewModel(
         lastListSuccessAtMs = null
         consecutivePollFailures = 0
         autoWakeAttempts = 0
+        passwordSignInAtMs = null
         reports.reset()
         resetWakeSettle()
         repository.logout()

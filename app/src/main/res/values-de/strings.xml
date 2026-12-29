@@ -126,6 +126,8 @@
     <string name="status_not_sent_in_time">Nicht rechtzeitig gesendet</string>
     <string name="status_wrong_email_or_password">Zugangsdaten falsch</string>
     <string name="status_watch_screen_lock_needed">Uhrensperre nötig</string>
+    <string name="status_watch_lock_not_trusted">Sperre ist neu. Neu anmelden.</string>
+    <string name="status_sign_in_to_turn_lock_off">Zum Ausschalten neu anmelden</string>
     <string name="status_sign_in_expired_sign_in_again">Sitzung abgelaufen. Neu anmelden.</string>
     <string name="status_enter_your_lucid_account_email">Lucid-E-Mail eingeben</string>
     <string name="status_enter_your_lucid_account_password">Lucid-Passwort eingeben</string>

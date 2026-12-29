@@ -54,6 +54,7 @@ import com.droid.lucidgravitywatch.theme.CrimsonAlert
 import com.droid.lucidgravitywatch.theme.LucidSilver
 import com.droid.lucidgravitywatch.util.UnitDefaults
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchUiState
+import com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToLong
@@ -160,7 +161,13 @@ internal fun SettingsPage(
                 enabled = true,
                 onClick = onToggleScreenLockRequired,
                 testTag = "settings_screen_lock",
-                detail = stringResource(R.string.ui_to_unlock_or_open_the_car)
+                // A refusal to turn it off is said here, where the tap was: the page's status
+                // line is at the top, out of sight from this row.
+                detail = if (uiState.errorMessage == GravityWatchViewModel.LOCK_SETTING_NEEDS_SIGN_IN_MESSAGE) {
+                    statusText(GravityWatchViewModel.LOCK_SETTING_NEEDS_SIGN_IN_MESSAGE)
+                } else {
+                    stringResource(R.string.ui_to_unlock_or_open_the_car)
+                }
             )
             ToggleRow(
                 label = stringResource(R.string.ui_wake_car_on_open),

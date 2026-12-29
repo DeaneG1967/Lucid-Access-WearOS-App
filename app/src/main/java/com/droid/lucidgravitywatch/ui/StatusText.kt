@@ -54,6 +54,8 @@ internal fun statusText(message: String): String {
         "Not sent in time" -> R.string.status_not_sent_in_time
         "Wrong email or password" -> R.string.status_wrong_email_or_password
         "Watch screen lock needed" -> R.string.status_watch_screen_lock_needed
+        "Watch lock is new. Sign in again." -> R.string.status_watch_lock_not_trusted
+        "Sign in again to turn this off" -> R.string.status_sign_in_to_turn_lock_off
         "Sign-in expired. Sign in again." -> R.string.status_sign_in_expired_sign_in_again
         "Enter your Lucid account email" -> R.string.status_enter_your_lucid_account_email
         "Enter your Lucid account password" -> R.string.status_enter_your_lucid_account_password

@@ -126,6 +126,8 @@
     <string name="status_not_sent_in_time">No enviado a tiempo</string>
     <string name="status_wrong_email_or_password">Datos incorrectos</string>
     <string name="status_watch_screen_lock_needed">Configura el bloqueo</string>
+    <string name="status_watch_lock_not_trusted">Bloqueo nuevo. Vuelve a entrar.</string>
+    <string name="status_sign_in_to_turn_lock_off">Vuelve a entrar para desactivarlo</string>
     <string name="status_sign_in_expired_sign_in_again">Sesión caducada. Vuelve a entrar.</string>
     <string name="status_enter_your_lucid_account_email">Introduce tu correo de Lucid</string>
     <string name="status_enter_your_lucid_account_password">Introduce tu contraseña de Lucid</string>

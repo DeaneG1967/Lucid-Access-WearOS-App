@@ -59,6 +59,10 @@ interface LucidVehicleRepository {
     fun isScreenLockRequired(): Boolean = true
     fun setScreenLockRequired(required: Boolean) {}
 
+    /** See [SessionStore.wasSeenWithoutScreenLock]. */
+    fun wasSeenWithoutScreenLock(): Boolean = false
+    fun setSeenWithoutScreenLock(seen: Boolean) {}
+
     /** See [SessionStore.isWakeOnOpenEnabled]. */
     fun privateSurfaces(): Boolean = false
     fun setPrivateSurfaces(enabled: Boolean) {}
@@ -307,6 +311,12 @@ class LucidCloudVehicleRepository(
 
     override fun setScreenLockRequired(required: Boolean) {
         sessionStore.setScreenLockRequired(required)
+    }
+
+    override fun wasSeenWithoutScreenLock(): Boolean = sessionStore.wasSeenWithoutScreenLock()
+
+    override fun setSeenWithoutScreenLock(seen: Boolean) {
+        sessionStore.setSeenWithoutScreenLock(seen)
     }
 
     override fun privateSurfaces() = sessionStore.privateSurfaces()

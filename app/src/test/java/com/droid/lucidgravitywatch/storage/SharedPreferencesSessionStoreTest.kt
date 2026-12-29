@@ -290,4 +290,18 @@ class SharedPreferencesSessionStoreTest {
 
         assertNull(SharedPreferencesSessionStore(context, cipher).loadSession())
     }
+
+    @Test
+    fun watchSeenWithoutScreenLock_isRemembered_acrossRestartAndSignOut() {
+        assertFalse(sessionStore.wasSeenWithoutScreenLock())
+
+        sessionStore.setSeenWithoutScreenLock(true)
+        sessionStore.clearSession()
+
+        assertTrue(sessionStore.wasSeenWithoutScreenLock())
+        assertTrue(SharedPreferencesSessionStore(context, cipher).wasSeenWithoutScreenLock())
+
+        sessionStore.setSeenWithoutScreenLock(false)
+        assertFalse(SharedPreferencesSessionStore(context, cipher).wasSeenWithoutScreenLock())
+    }
 }

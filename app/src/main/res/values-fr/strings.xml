@@ -126,6 +126,8 @@
     <string name="status_not_sent_in_time">Non envoyé à temps</string>
     <string name="status_wrong_email_or_password">Identifiants incorrects</string>
     <string name="status_watch_screen_lock_needed">Code de montre requis</string>
+    <string name="status_watch_lock_not_trusted">Nouveau code. Reconnectez-vous.</string>
+    <string name="status_sign_in_to_turn_lock_off">Reconnectez-vous pour désactiver</string>
     <string name="status_sign_in_expired_sign_in_again">Session expirée. Reconnectez-vous.</string>
     <string name="status_enter_your_lucid_account_email">Saisissez votre e-mail Lucid</string>
     <string name="status_enter_your_lucid_account_password">Saisissez votre mot de passe Lucid</string>

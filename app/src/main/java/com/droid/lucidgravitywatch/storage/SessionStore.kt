@@ -34,6 +34,14 @@ interface SessionStore {
     fun isScreenLockRequired(): Boolean
     fun setScreenLockRequired(required: Boolean)
 
+    /**
+     * Whether this watch was seen without a screen lock while signed in. A lock that turns up
+     * afterwards may be the PIN of whoever picked the watch up, so it is not taken as the
+     * owner's until the owner has signed in again with the password.
+     */
+    fun wasSeenWithoutScreenLock(): Boolean = false
+    fun setSeenWithoutScreenLock(seen: Boolean) {}
+
     /** Whether opening the app wakes a sleeping car by itself. On by default. */
     fun privateSurfaces(): Boolean = false
     fun setPrivateSurfaces(enabled: Boolean) {}
@@ -194,6 +202,14 @@ class SharedPreferencesSessionStore(
         prefs.edit { putBoolean(KEY_REQUIRE_SCREEN_LOCK, required) }
     }
 
+    override fun wasSeenWithoutScreenLock(): Boolean = prefs.getBoolean(KEY_SEEN_WITHOUT_SCREEN_LOCK, false)
+
+    override fun setSeenWithoutScreenLock(seen: Boolean) {
+        if (seen == wasSeenWithoutScreenLock()) return
+        // Written at once: it must not be lost when the app is killed a moment later.
+        prefs.edit(commit = true) { putBoolean(KEY_SEEN_WITHOUT_SCREEN_LOCK, seen) }
+    }
+
     override fun privateSurfaces() = prefs.getBoolean("private_surfaces", false)
 
     override fun setPrivateSurfaces(enabled: Boolean) {
@@ -242,6 +258,7 @@ class SharedPreferencesSessionStore(
         private const val KEY_USE_FAHRENHEIT = "use_fahrenheit"
         private const val KEY_USE_MILES = "use_miles"
         private const val KEY_REQUIRE_SCREEN_LOCK = "require_screen_lock"
+        private const val KEY_SEEN_WITHOUT_SCREEN_LOCK = "seen_without_screen_lock"
         private const val KEY_WAKE_ON_OPEN = "wake_on_open"
 
         internal fun LucidSession.toJson(): String = JSONObject()
@@ -282,6 +299,7 @@ class InMemorySessionStore : SessionStore {
     private var useFahrenheit: Boolean = true
     private var useMiles: Boolean = true
     private var requireScreenLock: Boolean = true
+    private var seenWithoutScreenLock: Boolean = false
     private var wakeOnOpen: Boolean = true
     private var privateMode = false
     override fun privateSurfaces() = privateMode
@@ -322,6 +340,12 @@ class InMemorySessionStore : SessionStore {
 
     override fun setScreenLockRequired(required: Boolean) {
         requireScreenLock = required
+    }
+
+    override fun wasSeenWithoutScreenLock(): Boolean = seenWithoutScreenLock
+
+    override fun setSeenWithoutScreenLock(seen: Boolean) {
+        seenWithoutScreenLock = seen
     }
 
     override fun isWakeOnOpenEnabled(): Boolean = wakeOnOpen

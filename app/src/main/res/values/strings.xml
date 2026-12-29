@@ -126,6 +126,8 @@
     <string name="status_not_sent_in_time">Not sent in time</string>
     <string name="status_wrong_email_or_password">Wrong email or password</string>
     <string name="status_watch_screen_lock_needed">Watch screen lock needed</string>
+    <string name="status_watch_lock_not_trusted">Watch lock is new. Sign in again.</string>
+    <string name="status_sign_in_to_turn_lock_off">Sign in again to turn this off</string>
     <string name="status_sign_in_expired_sign_in_again">Sign-in expired. Sign in again.</string>
     <string name="status_enter_your_lucid_account_email">Enter your Lucid account email</string>
     <string name="status_enter_your_lucid_account_password">Enter your Lucid account password</string>
