@@ -247,7 +247,13 @@ private class CommandStepFailed(val stepLabel: String, override val cause: Throw
 /** A state change a command should produce, described for the log. */
 private class ExpectedCondition(
     val description: String,
-    val isMet: (GravityVehicleSnapshot) -> Boolean
+    val isMet: (GravityVehicleSnapshot) -> Boolean,
+    /**
+     * For a command made of two requests: the label of the one request the car's newest state
+     * does not show, when it shows the other. Null when it shows neither, or for a command that
+     * is one request. Used to say which half was not confirmed.
+     */
+    val unconfirmedPart: ((GravityVehicleSnapshot) -> String?)? = null
 )
 
 /** How a command ended, for feedback the user can feel without looking at the watch. */
@@ -1741,13 +1747,21 @@ class GravityWatchViewModel(
                 // can carry a value (a temperature, a charge limit).
                 AppLog.w(TAG) { "Command not confirmed by car in time" }
                 AppLog.i(TAG) { "not confirmed: \"$actionLabel\"" }
+                // Of two requests the car may show one: then only the other is unconfirmed, and
+                // that is the one the message and the recent commands list name.
+                val unconfirmedPart = expectedCondition?.unconfirmedPart?.let { part ->
+                    _uiState.value.activeVehicle?.let(part)
+                }
                 expectedLockState = null
                 expectedFrunkOpen = null
                 expectedRearTrunkOpen = null
                 expectedCondition = null
                 if (fastPollUntilAction == actionLabel) stopFastPollUntil("not confirmed")
                 commandResult = CommandResult.UNCONFIRMED
-                showCommandError("$actionLabel not confirmed by car")
+                if (unconfirmedPart != null) {
+                    _uiState.update { it.copy(awaitingVehicleStateLabel = it.awaitingVehicleStateLabel?.let { unconfirmedPart }) }
+                }
+                showCommandError("${unconfirmedPart ?: actionLabel} not confirmed by car")
                 releaseControlsIfSettled()
             }
         }
@@ -1853,9 +1867,10 @@ class GravityWatchViewModel(
         actionLabel: String,
         expectation: String,
         isMet: (GravityVehicleSnapshot) -> Boolean,
+        unconfirmedPart: ((GravityVehicleSnapshot) -> String?)? = null,
         block: suspend (GravityVehicleSnapshot) -> Unit
     ) {
-        expectedCondition = ExpectedCondition(expectation, isMet)
+        expectedCondition = ExpectedCondition(expectation, isMet, unconfirmedPart)
         executeVehicleCommand(vehicle, actionLabel, awaitsStateChange = true, block = block)
     }
 
@@ -2148,6 +2163,13 @@ class GravityWatchViewModel(
         }
         // The steering wheel request by its own name, for when it fails after the seats were set.
         val wheelStep = if ((wheel?.bars ?: 0) > 0) "Steering Heat On" else "Steering Heat Off"
+        // Only what was sent is waited for: a seat somebody sets in the car meanwhile is not
+        // this command's, and must not turn its result into "not confirmed".
+        fun seatsShown(polled: GravityVehicleSnapshot): Boolean = seats == null || changed.all { (seat, kind) ->
+            polled.seatClimate.level(seat, kind).bars == seats.level(seat, kind).bars
+        }
+        fun wheelShown(polled: GravityVehicleSnapshot): Boolean =
+            wheel == null || polled.steeringHeaterSetting.bars == wheel.bars
         executeConfirmedCommand(
             vehicle,
             actionLabel = label,
@@ -2159,12 +2181,16 @@ class GravityWatchViewModel(
                 },
                 wheel?.let { "steering heat ${it.displayName}" }
             ).joinToString("; "),
-            // Only what was sent is waited for: a seat somebody sets in the car meanwhile is not
-            // this command's, and must not turn its result into "not confirmed".
-            isMet = { polled ->
-                (seats == null || changed.all { (seat, kind) ->
-                    polled.seatClimate.level(seat, kind).bars == seats.level(seat, kind).bars
-                }) && (wheel == null || polled.steeringHeaterSetting.bars == wheel.bars)
+            isMet = { polled -> seatsShown(polled) && wheelShown(polled) },
+            // With both sent and only one shown by the car, the other is what was not confirmed:
+            // "Setting Seats & Wheel not confirmed" would be wrong by half.
+            unconfirmedPart = { polled ->
+                when {
+                    seats == null || wheel == null -> null
+                    seatsShown(polled) && !wheelShown(polled) -> wheelStep
+                    wheelShown(polled) && !seatsShown(polled) -> "Setting Seats"
+                    else -> null
+                }
             }
         ) { target ->
             if (seats != null) {

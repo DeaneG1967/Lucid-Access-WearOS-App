@@ -393,6 +393,9 @@ class GravityWatchViewModelTest {
         val frontSeatsSent = mutableListOf<List<SeatClimateMode?>>()
         /** Thrown by the next setSeatClimate call, then cleared: the car's seats stay as they are. */
         var nextSeatError: Throwable? = null
+        /** False: a seat or steering wheel request is accepted, and the car stays as it was. */
+        var seatsTakeEffect = true
+        var steeringTakesEffect = true
         /** Thrown by the next setSteeringWheelHeater call, then cleared: the heater stays as it is. */
         var nextSteeringError: Throwable? = null
 
@@ -411,6 +414,7 @@ class GravityWatchViewModelTest {
                 nextSeatError = null
                 throw it
             }
+            if (!seatsTakeEffect) return snapshot
             snapshot = snapshot.copy(
                 driverSeatHeatMode = driverHeat ?: snapshot.driverSeatHeatMode,
                 driverSeatVentMode = driverVent ?: snapshot.driverSeatVentMode,
@@ -430,6 +434,7 @@ class GravityWatchViewModelTest {
                 nextSteeringError = null
                 throw it
             }
+            if (!steeringTakesEffect) return snapshot
             snapshot = snapshot.copy(
                 steeringHeaterLevel = if (snapshot.hasOnOffSteeringHeater) snapshot.steeringHeaterLevel else level,
                 steeringHeaterStatus = if (level == SteeringWheelHeaterLevel.OFF) {
@@ -4982,7 +4987,13 @@ class GravityWatchViewModelTest {
 
             advanceTimeBy(GravityWatchViewModel.UNANSWERED_COMMAND_CONFIRMATION_MS + 2_000)
             runCurrent()
-            assertEquals("Setting Seats & Wheel not confirmed by car", viewModel.uiState.value.errorMessage)
+            // The car shows the seat and not the steering wheel: the steering wheel is what was
+            // not confirmed, here and in the recent commands list.
+            assertEquals("Steering Heat On not confirmed by car", viewModel.uiState.value.errorMessage)
+            assertEquals(
+                CommandOutcome("Steering Heat On", CommandResult.UNCONFIRMED),
+                viewModel.uiState.value.recentCommands.first()
+            )
             assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
             assertNull(viewModel.uiState.value.seatDraft)
             assertNull(viewModel.uiState.value.steeringDraft)
@@ -5261,6 +5272,47 @@ class GravityWatchViewModelTest {
             assertFalse(repo.seenWithoutLock)
             viewModel.toggleScreenLockRequired()
             assertFalse(repo.requireLock)
+        }
+    }
+
+    @Test
+    fun seatsAndWheelNotConfirmed_theMessageNamesTheHalfTheCarDoesNotShow() = runTest {
+        // Both requests are accepted. What the car shows afterwards decides what is called
+        // unconfirmed: the seats alone, or (with neither shown) the action as a whole.
+        for ((carKeepsWheel, expected) in listOf(true to "Setting Seats", false to "Setting Seats & Wheel")) {
+            // The car does not take the seat level (and, in the second round, not the steering
+            // wheel either).
+            val repo = seatTestRepo().apply {
+                seatsTakeEffect = false
+                steeringTakesEffect = carKeepsWheel
+            }
+            val viewModel = GravityWatchViewModel.Factory(repo, elapsedRealtimeMs = { testScheduler.currentTime })
+                .create(GravityWatchViewModel::class.java)
+            viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+            runCurrent()
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            try {
+                viewModel.tapSeat(ClimateSeat.DRIVER, SeatClimateKind.HEAT)
+                viewModel.tapSteeringWheel()
+                advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS + 100)
+                runCurrent()
+                assertEquals(1, repo.frontSeatsSent.size)
+                assertEquals(1, repo.steeringLevelsSent.size)
+                assertNull(viewModel.uiState.value.errorMessage)
+
+                advanceTimeBy(GravityWatchViewModel.STATE_CONFIRMATION_TIMEOUT_MS + 2_000)
+                runCurrent()
+                assertEquals("$expected not confirmed by car", viewModel.uiState.value.errorMessage)
+                assertEquals(
+                    CommandOutcome(expected, CommandResult.UNCONFIRMED),
+                    viewModel.uiState.value.recentCommands.first()
+                )
+                assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
+                assertFalse(viewModel.uiState.value.areControlsLocked)
+            } finally {
+                viewModel.suspendPolling()
+            }
         }
     }
 }
