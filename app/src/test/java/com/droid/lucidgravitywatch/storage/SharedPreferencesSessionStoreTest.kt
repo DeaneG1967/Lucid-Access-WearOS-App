@@ -263,4 +263,30 @@ class SharedPreferencesSessionStoreTest {
         // ...and back at the next try, where it used to be deleted.
         assertEquals(session, restarted.loadSession())
     }
+
+    @Test
+    fun renewedTokensThatCannotBeEncrypted_doNotDeleteTheStoredSignIn() {
+        sessionStore.saveSession(session)
+
+        // One failed encryption while saving renewed tokens of the same account...
+        cipher.available = false
+        sessionStore.saveSession(session.copy(idToken = "renewed-id-token"))
+        assertEquals("renewed-id-token", sessionStore.loadSession()?.idToken)
+        cipher.available = true
+
+        // ...must not leave the watch signed out at its next start.
+        val afterRestart = SharedPreferencesSessionStore(context, cipher).loadSession()
+        assertEquals(session.uid, afterRestart?.uid)
+    }
+
+    @Test
+    fun anotherAccountThatCannotBeEncrypted_doesNotLeaveTheFirstAccountStored() {
+        sessionStore.saveSession(session)
+
+        cipher.available = false
+        sessionStore.saveSession(session.copy(uid = "another-user"))
+        cipher.available = true
+
+        assertNull(SharedPreferencesSessionStore(context, cipher).loadSession())
+    }
 }

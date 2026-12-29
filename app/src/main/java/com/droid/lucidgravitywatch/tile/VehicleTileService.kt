@@ -119,12 +119,18 @@ data class VehicleTileContent(
             val reported = summary.reportedAtMs.takeIf { it > 0L }
             val timestamp = reported ?: summary.updatedAtMs
             val time = formatReadingTime(timestamp, nowMs, locale, timeZone)
-            val label = if (reported != null) "as of" else "Checked"
+            // With a date in it the line is too long for a small round screen: the date already
+            // says that this is an old reading, so "as of" goes.
+            val label = when {
+                reported == null -> "Checked "
+                isSameDay(timestamp, nowMs, timeZone) -> "as of "
+                else -> ""
+            }
             return VehicleTileContent(
                 title = summary.nickname.ifBlank { "Lucid" },
                 headline = "${summary.batteryPercent}%",
                 detail = listOfNotNull(range, charge).joinToString(" · "),
-                footnote = listOfNotNull(lock, "$label $time").joinToString(" · "),
+                footnote = listOfNotNull(lock, "$label$time").joinToString(" · "),
                 batteryPercent = summary.batteryPercent,
                 isCharging = summary.isCharging
             )
@@ -139,10 +145,14 @@ data class VehicleTileContent(
 internal fun formatReadingTime(timestampMs: Long, nowMs: Long, locale: Locale, timeZone: TimeZone): String {
     val time = DateFormat.getTimeInstance(DateFormat.SHORT, locale).apply { this.timeZone = timeZone }
         .format(Date(timestampMs))
-    val day = SimpleDateFormat("yyyyMMdd", Locale.ROOT).apply { this.timeZone = timeZone }
-    if (day.format(Date(timestampMs)) == day.format(Date(nowMs))) return time
+    if (isSameDay(timestampMs, nowMs, timeZone)) return time
     val date = SimpleDateFormat("MMM d", locale).apply { this.timeZone = timeZone }.format(Date(timestampMs))
     return "$date, $time"
+}
+
+internal fun isSameDay(firstMs: Long, secondMs: Long, timeZone: TimeZone): Boolean {
+    val day = SimpleDateFormat("yyyyMMdd", Locale.ROOT).apply { this.timeZone = timeZone }
+    return day.format(Date(firstMs)) == day.format(Date(secondMs))
 }
 
 /** Draws [VehicleTileContent] with the basic ProtoLayout elements. */

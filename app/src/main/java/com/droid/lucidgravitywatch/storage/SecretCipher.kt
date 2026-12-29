@@ -1,9 +1,10 @@
 package com.droid.lucidgravitywatch.storage
 
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import java.security.InvalidKeyException
 import java.security.KeyStore
 import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
@@ -28,6 +29,15 @@ interface SecretCipher {
 
 /** Decrypting failed for a reason that may pass, such as the Keystore not answering. */
 class SecretUnavailableException(cause: Throwable) : Exception("Secret storage is not available", cause)
+
+/**
+ * True when [error] from a decryption says the stored value can never be read again: the key was
+ * invalidated for good, or the value is not what this key encrypted (a failed GCM tag check is a
+ * BadPaddingException). The Keystore reports most passing faults (service busy, secure hardware
+ * not answering) as a plain InvalidKeyException too, so that one alone proves nothing.
+ */
+internal fun isGoneForGood(error: Throwable): Boolean =
+    error is KeyPermanentlyInvalidatedException || error is BadPaddingException
 
 /**
  * AES-256-GCM with a key that lives in the Android Keystore: the key never leaves the watch's
@@ -61,15 +71,18 @@ class KeystoreSecretCipher(private val keyAlias: String = DEFAULT_KEY_ALIAS) : S
         val ivSize = packed[0].toInt()
         if (ivSize <= 0 || packed.size <= 1 + ivSize) return null
         return try {
-            val key = existingKey() ?: return null
+            val key = existingKey()
+            if (key == null) {
+                // From Android 12 on, "no key" means the key is gone. Before that the Keystore
+                // gave the same answer when its service could not be reached.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return null
+                throw IllegalStateException("No key reported")
+            }
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, packed, 1, ivSize))
             String(cipher.doFinal(packed, 1 + ivSize, packed.size - 1 - ivSize), Charsets.UTF_8)
-        } catch (_: BadPaddingException) {
-            null // Includes a failed GCM tag check: not what this key encrypted.
-        } catch (_: InvalidKeyException) {
-            null // The key can no longer be used.
         } catch (err: Exception) {
+            if (isGoneForGood(err)) return null
             // The Keystore did not answer or failed for another reason. The stored value may be
             // fine, so the caller must not delete it.
             throw SecretUnavailableException(err)

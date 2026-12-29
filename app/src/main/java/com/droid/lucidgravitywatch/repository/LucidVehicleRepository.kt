@@ -173,8 +173,8 @@ class LucidCloudVehicleRepository(
     private var publishedRead = 0L
     private var lastReport = 0L
 
-    /** When a read last carried a report at least as new as [lastReport]. */
-    private var lastReportConfirmedAt = 0L
+    /** When an answer was first dropped for carrying an older report than [lastReport], or null. */
+    private var olderReportSince: Long? = null
 
     override fun invalidateReads() {
         synchronized(publicationLock) { publishedRead = ++nextRead }
@@ -198,9 +198,14 @@ class LucidCloudVehicleRepository(
             ) {
                 // Normally a late answer from a server that lags behind, and dropped. A car or
                 // server clock that was set back looks the same and would be dropped for ever,
-                // so an older time is taken as the truth once nothing newer has come for a while.
-                if (elapsedRealtimeMs() - lastReportConfirmedAt < OLDER_REPORT_GRACE_MS) throw SupersededRead()
+                // so an older time is taken as the truth once it has kept coming for a while.
+                // The clock starts at the first answer dropped, not at the last one taken: reads
+                // that are far apart (the tile, a dimmed watch) would otherwise never be checked.
+                val now = elapsedRealtimeMs()
+                val since = olderReportSince ?: now.also { olderReportSince = it }
+                if (now - since < OLDER_REPORT_GRACE_MS) throw SupersededRead()
                 lastReport = 0L
+                olderReportSince = null
             }
             publishedRead = ticket
             // An empty list is not proof that the car is gone: keep the choice until a list that
@@ -208,14 +213,16 @@ class LucidCloudVehicleRepository(
             if (list && selected == null && vehicles.isNotEmpty()) {
                 sessionStore.setSelectedVehicleId(null)
                 lastReport = 0L
+                olderReportSince = null
                 vehicleStateObserver?.onSelectionCleared()
             } else if (selected != null) {
                 if (selected.vehicleId != saved) {
                     sessionStore.setSelectedVehicleId(selected.vehicleId)
                     lastReport = 0L
+                    olderReportSince = null
                 }
                 lastReport = maxOf(lastReport, selected.lastUpdatedMs)
-                lastReportConfirmedAt = elapsedRealtimeMs()
+                olderReportSince = null
                 vehicleStateObserver?.onVehicleState(selected)
             }
         }
@@ -241,6 +248,7 @@ class LucidCloudVehicleRepository(
             if (vehicleId == sessionStore.getSelectedVehicleId()) return
             publishedRead = ++nextRead
             lastReport = 0L
+            olderReportSince = null
             sessionStore.setSelectedVehicleId(vehicleId)
             vehicleStateObserver?.onSelectionCleared()
         }
@@ -883,6 +891,7 @@ class LucidCloudVehicleRepository(
             loginGeneration++
             publishedRead = ++nextRead
             lastReport = 0L
+            olderReportSince = null
             sessionStore.clearSession()
             vehicleStateObserver?.onSelectionCleared()
         }

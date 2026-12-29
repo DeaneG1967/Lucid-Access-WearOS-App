@@ -33,7 +33,9 @@ class VehicleTileContentTest {
 
     @Test
     fun showsBatteryRangeAndLockState_inTheChosenDistanceUnit() {
-        val miles = VehicleTileContent.from(summary, signedIn = true, useMiles = true, locale = Locale.US)
+        val miles = VehicleTileContent.from(
+            summary, signedIn = true, useMiles = true, locale = Locale.US, nowMs = summary.reportedAtMs
+        )
         assertEquals("Gravity Dream", miles.title)
         assertEquals("78%", miles.headline)
         assertEquals("336 mi", miles.detail)
@@ -61,7 +63,8 @@ class VehicleTileContentTest {
             summary.copy(isPluggedIn = true, lockState = LockState.UNKNOWN),
             signedIn = true,
             useMiles = false,
-            locale = Locale.US
+            locale = Locale.US,
+            nowMs = summary.reportedAtMs
         )
         assertEquals("540 km · Plugged in", pluggedIn.detail)
         assertTrue(pluggedIn.footnote.startsWith("as of "))
@@ -133,6 +136,8 @@ class VehicleTileContentTest {
             nowMs = threeDaysOn,
             timeZone = utc
         )
-        assertEquals("Locked · as of Oct 15, 7:50 PM", old.footnote.plainSpaces())
+        assertEquals("Locked · Oct 15, 7:50 PM", old.footnote.plainSpaces())
+        // Short enough for the chord of a 192 dp round screen at that height (about 26 letters).
+        assertTrue(old.footnote.length <= 26)
     }
 }

@@ -393,16 +393,15 @@ class VehicleSummaryTrackerTest {
         repository.fetchVehicles()
         val calls = transport.calls
 
-        // The complication is redrawn every half hour. Nothing about a sleeping car changes
-        // that fast, and each request starts the app and the radio from cold.
-        repeat(3) {
-            now += hour / 2
-            tracker.currentOrRefreshed(repository)
-        }
+        // The tile and the complication are each redrawn every half hour, at different times.
+        // Nothing about a sleeping car changes that fast, and each request starts the app and
+        // the radio from cold: a draw 20 minutes after the last check does not ask again.
+        now += 20 * 60_000L
+        tracker.currentOrRefreshed(repository)
         assertEquals(calls, transport.calls)
 
-        // Two hours after the last check it does ask.
-        now += hour / 2 + 1
+        // Half an hour after the last check it does ask: no reading outlives the next draw.
+        now += 10 * 60_000L + 1
         tracker.currentOrRefreshed(repository)
         assertEquals(calls + 1, transport.calls)
 
@@ -443,4 +442,61 @@ class VehicleSummaryTrackerTest {
         updatedAtMs = updatedAtMs,
         reportedAtMs = reportedAtMs
     )
+
+    @Test
+    fun olderReportIsRefusedOnce_evenWhenReadsAreFarApart() = runTest {
+        signIn()
+        transport.reportMs = 2_000_000L
+        transport.lockCode = 2
+        repository.fetchVehicles()
+
+        // The tile and a dimmed watch read half a minute or more apart. The first older answer
+        // is still dropped: the wait counts from that answer, not from the last one taken.
+        elapsed += LucidCloudVehicleRepository.OLDER_REPORT_GRACE_MS * 20
+        transport.reportMs = 1_000_000L
+        transport.lockCode = 1
+        try {
+            repository.fetchVehicles()
+            org.junit.Assert.fail("expected the older report to be dropped")
+        } catch (_: com.droid.lucidgravitywatch.repository.SupersededRead) {
+        }
+        assertEquals(2_000_000L, tracker.current()?.reportedAtMs)
+        assertEquals(LockState.LOCKED, tracker.current()?.lockState)
+
+        // A newer report in between starts the wait again.
+        transport.reportMs = 2_000_500L
+        transport.lockCode = 2
+        repository.fetchVehicles()
+        elapsed += LucidCloudVehicleRepository.OLDER_REPORT_GRACE_MS * 20
+        transport.reportMs = 1_000_000L
+        try {
+            repository.fetchVehicles()
+            org.junit.Assert.fail("expected the older report to be dropped again")
+        } catch (_: com.droid.lucidgravitywatch.repository.SupersededRead) {
+        }
+
+        // The same older time half a minute later: the clock was set back, and it is taken.
+        elapsed += LucidCloudVehicleRepository.OLDER_REPORT_GRACE_MS
+        transport.lockCode = 1
+        repository.fetchVehicles()
+        assertEquals(1_000_000L, tracker.current()?.reportedAtMs)
+        assertEquals(LockState.UNLOCKED, tracker.current()?.lockState)
+    }
+
+    @Test
+    fun refreshWait_staysShortForACarWithACableIn_andNeverPassesOneTileDraw() {
+        val silentAllNight = summaryWith(reportedAtMs = 1_000_000_000L, updatedAtMs = 1_000_000_000L + 8 * 60 * 60_000L)
+
+        // A scheduled charge starts without anyone touching the car.
+        assertEquals(
+            VehicleSummaryTracker.REFRESH_AFTER_MS,
+            VehicleSummaryTracker.refreshAfterMs(silentAllNight.copy(isPluggedIn = true))
+        )
+        assertEquals(
+            VehicleSummaryTracker.REFRESH_AFTER_MS,
+            VehicleSummaryTracker.refreshAfterMs(silentAllNight.copy(isCharging = true))
+        )
+        // A tile is drawn every 30 minutes: the reading is asked for again at the next draw.
+        assertEquals(30 * 60_000L, VehicleSummaryTracker.refreshAfterMs(silentAllNight))
+    }
 }

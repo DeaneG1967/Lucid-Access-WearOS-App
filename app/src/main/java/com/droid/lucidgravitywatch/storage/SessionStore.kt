@@ -59,12 +59,20 @@ class SharedPreferencesSessionStore(
 
     override fun saveSession(session: LucidSession) {
         synchronized(lock) {
+            val sameAccount = cacheLoaded && cachedSession?.uid == session.uid
             cachedSession = session
             cacheLoaded = true
             val encrypted = cipher.encrypt(session.toJson())
             prefs.edit {
                 removeLegacyPlainTextSession()
-                if (encrypted != null) putString(KEY_SESSION_BLOB, encrypted) else remove(KEY_SESSION_BLOB)
+                when {
+                    encrypted != null -> putString(KEY_SESSION_BLOB, encrypted)
+                    // Renewed tokens of the account that is already stored could not be encrypted
+                    // this time. The stored sign-in stays: older tokens are never worse than none,
+                    // and the next save replaces them.
+                    sameAccount -> Unit
+                    else -> remove(KEY_SESSION_BLOB)
+                }
             }
         }
     }

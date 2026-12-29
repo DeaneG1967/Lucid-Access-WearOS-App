@@ -104,7 +104,7 @@ Tap the battery percentage at the top of the home screen to open the Details pag
 - **Tile** ("Lucid battery"): battery level with a ring, range, charging state, lock state and the time of the reading. Tap it to open the app. Add it from the watch's tile list.
 - **Complication** ("Car battery"): battery level as a gauge or as text, for watch faces that take a ranged-value or short-text complication. Add it when you customize a watch face.
 
-Both draw from the last car state the app has seen. When that is more than ten minutes old they ask Lucid's cloud for the car's latest report, at most about every 30 minutes. For a car that has been silent for hours (parked and asleep) they ask less often, down to once every two hours, because its numbers do not change and each request costs battery. This never wakes the car, so a sleeping car shows the state it reported before it went to sleep, with the date when that was not today. Signing out clears what they show.
+Both draw from the last car state the app has seen. When that is more than ten minutes old they ask Lucid's cloud for the car's latest report. The system redraws each of them about every 30 minutes, so with both in use that is at most about four requests an hour. For a car that has been silent for a while (parked and asleep, no cable in) a reading is kept for up to 30 minutes instead of ten, because its numbers do not change and each request costs battery. This never wakes the car, so a sleeping car shows the state it reported before it went to sleep, with the date when that was not today. Signing out clears what they show.
 
 ## Signing in and choosing a car
 
