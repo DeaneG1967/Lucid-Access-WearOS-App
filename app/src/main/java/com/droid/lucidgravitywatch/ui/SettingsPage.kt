@@ -67,7 +67,7 @@ import kotlin.math.roundToLong
 @Composable
 internal fun SettingsPage(
     uiState: GravityWatchUiState,
-    onToggleBatteryPrecon: () -> Unit,
+    onSetBatteryPrecon: (Boolean) -> Unit,
     onToggleTemperatureUnit: () -> Unit,
     onToggleDistanceUnit: () -> Unit,
     onToggleScreenLockRequired: () -> Unit,
@@ -111,7 +111,7 @@ internal fun SettingsPage(
                         label = stringResource(R.string.ui_battery_precondition),
                         isOn = vehicle.batteryPreconStatus.isEnabled,
                         enabled = !uiState.areControlsLocked,
-                        onClick = onToggleBatteryPrecon,
+                        onClick = { onSetBatteryPrecon(!vehicle.batteryPreconStatus.isEnabled) },
                         testTag = "details_battery_precon",
                         detail = stringResource(R.string.ui_warms_the_battery_for_fast_charging)
                     )

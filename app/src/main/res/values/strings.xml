@@ -62,6 +62,8 @@
     <string name="ui_seat_heat">Seat Heat</string>
     <string name="ui_seat_cooling">Seat Cooling</string>
     <string name="ui_crack_windows_prompt">Crack Windows?</string>
+    <string name="ui_close_windows_prompt">Close Windows?</string>
+    <string name="ui_stop_keep_climate_prompt">Stop Keep Climate?</string>
     <string name="ui_charge_limit">CHARGE LIMIT</string>
     <string name="ui_charge_rate">CHARGE RATE</string>
     <string name="ui_stop_charging_prompt">Stop Charging?</string>
@@ -109,6 +111,7 @@
     <string name="status_sending_command">Sending command…</string>
     <string name="status_car_updating">Car updating</string>
     <string name="status_car_moving">Car is moving</string>
+    <string name="status_keep_climate_on">Keep Climate is on</string>
     <string name="status_no_recent_report">No recent report</string>
     <string name="status_rate_limited_retrying">Rate limited, retrying</string>
     <string name="status_lucid_cloud_unavailable">Lucid cloud unavailable</string>

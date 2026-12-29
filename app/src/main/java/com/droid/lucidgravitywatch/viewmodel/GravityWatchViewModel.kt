@@ -11,6 +11,7 @@ import com.droid.lucidgravitywatch.storage.SecretUnavailableException
 import com.droid.lucidgravitywatch.model.DoorState
 import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
+import com.droid.lucidgravitywatch.model.HvacPower
 import com.droid.lucidgravitywatch.model.ClimateSeat
 import com.droid.lucidgravitywatch.model.LockState
 import com.droid.lucidgravitywatch.model.PollProfile
@@ -124,6 +125,12 @@ data class GravityWatchUiState(
      */
     val isReportOld: Boolean = false,
     /**
+     * Goes up each time the watch stops being looked at (screen off, app left). The screens tie
+     * their open questions and editors to it, so "Unlock Doors?" never waits for the next person
+     * who raises the wrist.
+     */
+    val promptEpoch: Int = 0,
+    /**
      * Seat levels tapped in on the seat diagram: held for [GravityWatchViewModel.SEAT_TAP_SETTLE_MS]
      * after the last tap, then sent, and shown until the car confirms them. Null when none.
      */
@@ -192,37 +199,6 @@ data class GravityWatchUiState(
             hasFreshTelemetry && !isVehicleReachable && !isWakingVehicle
 }
 
-/**
- * Whether climate was on before Max AC or Max Defrost was turned on from the watch. Both modes turn
- * climate on, and turning them off leaves it on (as the Lucid app does too); turning climate off
- * also turns off the seat cooling Max AC switched on.
- */
-private class ClimateRestorePoint(val climateWasOn: Boolean) {
-    /** The user turned climate on/off or set a temperature while the mode was on. */
-    var climateChangedByUser = false
-
-    /** The car has reported the mode on since this point was made. */
-    private var seenOn = false
-
-    /**
-     * True when this point no longer describes the mode that is on: the car reports the mode off
-     * after it had been on (someone ended it in the car), or the command that should have turned
-     * it on is over ([commandSettled]) and the mode never came on. Turning the mode off later
-     * must then not switch climate off as well.
-     */
-    fun isOver(modeOn: Boolean, commandSettled: Boolean): Boolean {
-        if (modeOn) {
-            seenOn = true
-            return false
-        }
-        return seenOn || commandSettled
-    }
-
-    /** Climate should go back off: it was off before and the user has not touched it since. */
-    fun turnsClimateOff(current: GravityVehicleSnapshot): Boolean =
-        !climateWasOn && !climateChangedByUser && current.hvacPower.isActive
-}
-
 /** A poll abandoned after [GravityWatchViewModel.POLL_TIMEOUT_MS] without an answer. */
 private class PollTimedOut : SocketTimeoutException(
     "No answer from Lucid Cloud within ${GravityWatchViewModel.POLL_TIMEOUT_MS / 1000}s"
@@ -267,6 +243,10 @@ class GravityWatchViewModel(
          */
         const val REPORT_SILENT_AFTER_MS = 5 * 60_000L
         const val CAR_MOVING_MESSAGE = "Car is moving"
+        const val KEEP_CLIMATE_ON_MESSAGE = "Keep Climate is on"
+
+        /** Away for longer than this, the app comes back on its home screen. */
+        const val RETURN_HOME_AFTER_MS = 60_000L
         const val NO_RECENT_REPORT_MESSAGE = "No recent report"
         const val FAST_POLL_INTERVAL_MS = 1_000L
         const val AMBIENT_POLL_INTERVAL_MS = 30_000L
@@ -434,12 +414,12 @@ class GravityWatchViewModel(
     private val wakeSettle = WakeSettleTracker()
     private var wakeSettleCapJob: Job? = null
     /** Sends the seat draft once taps settle. */
+    /** When the watch stopped being looked at ([elapsedRealtimeMs]); null while it is. */
+    private var leftAtMs: Long? = null
     private var seatSendJob: Job? = null
     /** True once the seat draft has been sent; it is then kept until the command settles. */
     private var seatDraftSent: Boolean = false
     /** Set when Max AC / Max Defrost is turned on from the watch; used when turning it off. */
-    private var maxAcRestore: ClimateRestorePoint? = null
-    private var defrostRestore: ClimateRestorePoint? = null
 
     private val reports = LiveReportTracker(elapsedRealtimeMs)
 
@@ -544,6 +524,7 @@ class GravityWatchViewModel(
         }
         if (interactive != wasInteractive) {
             AppLog.d(TAG) { "Watch power state -> ${if (interactive) "interactive" else "ambient"}" }
+            if (interactive) returnHomeAfterAbsence() else noteWatchLeft()
         }
 
         if (!_uiState.value.isAuthenticated) return
@@ -562,6 +543,23 @@ class GravityWatchViewModel(
         } else if (pollingJob?.isActive != true) {
             startPollingLoop(pollImmediately = interactive)
         }
+    }
+
+    /** The watch is no longer looked at: open questions close, the time is noted. */
+    private fun noteWatchLeft() {
+        leftAtMs = elapsedRealtimeMs()
+        _uiState.update { it.copy(promptEpoch = it.promptEpoch + 1) }
+    }
+
+    /**
+     * Back after more than [RETURN_HOME_AFTER_MS]: start on the home screen, not on the page that
+     * happened to be open (the horn is one tap away there).
+     */
+    private fun returnHomeAfterAbsence() {
+        val leftAt = leftAtMs ?: return
+        leftAtMs = null
+        if (elapsedRealtimeMs() - leftAt <= RETURN_HOME_AFTER_MS) return
+        if (_uiState.value.currentPage != WatchPage.HOME) openPage(WatchPage.HOME)
     }
 
     /** Freezes the controls until the next successful fetch when the shown car state is old. */
@@ -592,6 +590,7 @@ class GravityWatchViewModel(
      * Explicitly suspends polling when the app is completely closed or signed out.
      */
     fun suspendPolling() {
+        if (_uiState.value.isInteractive) noteWatchLeft()
         freshnessJob?.cancel()
         AppLog.d(TAG) { "Polling suspended" }
         confirmations.pause()
@@ -786,9 +785,6 @@ class GravityWatchViewModel(
                 if (!_uiState.value.isCommandPending && !wakeSettle.isSettling) {
                     reconcileExpectedChanges(polledVehicle)
                 }
-                val settled = !_uiState.value.isCommandPending && _uiState.value.awaitingVehicleStateLabel == null
-                if (maxAcRestore?.isOver(polledVehicle.maxAcEnabled, settled) == true) maxAcRestore = null
-                if (defrostRestore?.isOver(polledVehicle.defrostState.isEnabled, settled) == true) defrostRestore = null
                 if (fastPollUntil?.invoke(polledVehicle) == true) stopFastPollUntil("reached")
             }
             val liveReports = polledVehicle?.let { reports.observe(it.vehicleId, it.lastUpdatedMs) } ?: false
@@ -993,11 +989,6 @@ class GravityWatchViewModel(
         }
     }
 
-    private fun noteClimateChangedByUser() {
-        maxAcRestore?.climateChangedByUser = true
-        defrostRestore?.climateChangedByUser = true
-    }
-
     /** Unfreezes the controls once no command is in flight or awaiting confirmation from the car. */
     private fun releaseControlsIfSettled() {
         val state = _uiState.value
@@ -1082,6 +1073,12 @@ class GravityWatchViewModel(
 
     /** Shows [page]; [WatchPage.HOME] returns to the dashboard. */
     fun openPage(page: WatchPage) {
+        if (page != _uiState.value.currentPage && seatSendJob != null) {
+            // Seat taps not sent yet are given up with the page: leaving is the way to take back
+            // a tap that was not meant.
+            AppLog.i(TAG) { "Leaving the page: unsent seat changes dropped" }
+            discardSeatDraft()
+        }
         _uiState.update { it.copy(currentPage = page) }
     }
 
@@ -1265,8 +1262,6 @@ class GravityWatchViewModel(
         fastPollWindowJob?.cancel()
         clearExpectedChanges()
         discardSeatDraft()
-        maxAcRestore = null
-        defrostRestore = null
         stopFastPollUntil("vehicle changed")
         awaitingPostCommandPoll = false
         autoWakeAttempts = 0
@@ -1645,31 +1640,54 @@ class GravityWatchViewModel(
     }
 
     /** Turns cabin climate on at the car's current target temperature, or off. */
+    /** Climate on when it is off, off when it is on; for a caller that shows no state. */
     fun toggleClimatePrecondition() {
-        val current = controllableVehicle("toggle climate") ?: return
-        val turnOn = !current.hvacPower.isActive
-        if (turnOn && !current.hasCabinTarget) return
-        noteClimateChangedByUser()
+        val current = _uiState.value.activeVehicle ?: return
+        setClimate(!current.hvacPower.isActive)
+    }
+
+    /**
+     * Turns cabin climate on or off. The caller names what it wants, taken from what was on screen
+     * at the tap: a report that arrives a moment earlier can then not turn "on" into "off".
+     */
+    fun setClimate(on: Boolean) {
+        val action = if (on) "start climate" else "stop climate"
+        val current = controllableVehicle(action) ?: return
+        if (current.hvacPower.isActive == on) {
+            AppLog.i(TAG) { "Ignoring \"$action\": climate is already ${if (on) "on" else "off"}" }
+            return
+        }
+        if (on && !current.hasCabinTarget) return
+        // Not on a car that is being driven: its windows may fog. The driver has the car's controls.
+        if (!on && !maySendWhileDriven(action, current)) return
         executeConfirmedCommand(
             current,
-            actionLabel = if (turnOn) "Starting Climate" else "Stopping Climate",
-            expectation = "climate ${if (turnOn) "on" else "off"}",
-            isMet = { it.hvacPower.isActive == turnOn }
+            actionLabel = if (on) "Starting Climate" else "Stopping Climate",
+            expectation = "climate ${if (on) "on" else "off"}",
+            // "Off" is a report that says off, not one that says nothing.
+            isMet = { if (on) it.hvacPower.isActive else it.hvacPower.isKnownOff }
         ) { vehicle ->
             repository.setCabinTemperature(
                 vehicle = vehicle,
-                temperatureCelsius = if (turnOn) vehicle.targetTempCelsius else null
+                temperatureCelsius = if (on) vehicle.targetTempCelsius else null
             )
         }
     }
 
     /**
      * Sets the cabin target temperature. Lucid's SetCabinTemperature always carries a power mode,
-     * so this also turns cabin climate on.
+     * so this also turns cabin climate on, as preconditioning.
      */
     fun setCabinTargetTemperature(celsius: Double) {
+        if (!celsius.isFinite()) return
         val current = controllableVehicle("set cabin temperature") ?: return
-        noteClimateChangedByUser()
+        if (current.hvacPower == HvacPower.KEEP_TEMP) {
+            // Keep Climate holds the cabin for whoever is in the car. The only mode this command
+            // can carry is preconditioning, which ends by itself: do not swap one for the other.
+            AppLog.i(TAG) { "Ignoring \"set cabin temperature\": Keep Climate is on" }
+            showCommandError(KEEP_CLIMATE_ON_MESSAGE)
+            return
+        }
         val target = celsius.coerceIn(MIN_CABIN_TEMP_C, MAX_CABIN_TEMP_C)
         executeConfirmedCommand(
             current,
@@ -1682,11 +1700,29 @@ class GravityWatchViewModel(
         }
     }
 
-    /** Vents all windows, or closes them all ([vent] false). */
+    /**
+     * Vents all windows, or closes them all ([vent] false). Only from a known state and only when
+     * there is something to do: a window is never moved on a guess.
+     */
     fun setAllWindows(vent: Boolean) {
-        val current = controllableVehicle(if (vent) "crack windows" else "close windows") ?: return
+        val action = if (vent) "crack windows" else "close windows"
+        val current = controllableVehicle(action) ?: return
+        when (current.windowState) {
+            WindowState.OPEN, WindowState.PARTIAL -> if (vent) {
+                AppLog.i(TAG) { "Ignoring \"$action\": windows are already open" }
+                return
+            }
+            WindowState.CLOSED -> if (!vent) {
+                AppLog.i(TAG) { "Ignoring \"$action\": windows are already closed" }
+                return
+            }
+            else -> {
+                AppLog.i(TAG) { "Ignoring \"$action\": window state is not known" }
+                return
+            }
+        }
         // Both ways: a window going up meets an arm on the sill as surely as one going down.
-        if (!maySendWhileDriven(if (vent) "crack windows" else "close windows", current)) return
+        if (!maySendWhileDriven(action, current)) return
         if (vent && !mayOpenCar("crack windows")) return
         executeConfirmedCommand(
             current,
@@ -1698,88 +1734,57 @@ class GravityWatchViewModel(
         }
     }
 
-    /**
-     * Max AC on, or off. Turning it off also turns climate back off when Max AC turned it on (see
-     * [ClimateRestorePoint]).
-     */
+    /** Max AC on when it is off, off when it is on; for a caller that shows no state. */
     fun toggleMaxAc() {
-        val current = controllableVehicle("toggle max AC") ?: return
-        if (!current.maxAcEnabled) {
-            maxAcRestore = ClimateRestorePoint(climateWasOn = current.hvacPower.isActive)
-            executeConfirmedCommand(
-                current,
-                actionLabel = "Enabling Max AC",
-                expectation = "max AC on",
-                isMet = { it.maxAcEnabled }
-            ) { vehicle ->
-                repository.setMaxAc(vehicle, true)
-            }
-            return
-        }
-        val restore = maxAcRestore
-        maxAcRestore = null
-        disableClimateMode(
-            current,
-            actionLabel = "Disabling Max AC",
-            modeName = "max AC",
-            restore = restore,
-            isModeOff = { !it.maxAcEnabled }
-        ) { vehicle ->
-            repository.setMaxAc(vehicle, false)
-        }
-    }
-
-    /** Max Defrost on, or off; like [toggleMaxAc], turning it off turns climate back off. */
-    fun toggleDefrost() {
-        val current = controllableVehicle("toggle defrost") ?: return
-        if (!current.defrostState.isEnabled) {
-            defrostRestore = ClimateRestorePoint(climateWasOn = current.hvacPower.isActive)
-            executeConfirmedCommand(
-                current,
-                actionLabel = "Enabling Max Defrost",
-                expectation = DefrostState.ON.displayName,
-                isMet = { it.defrostState == DefrostState.ON }
-            ) { vehicle ->
-                repository.setDefrost(vehicle, DefrostState.ON)
-            }
-            return
-        }
-        val restore = defrostRestore
-        defrostRestore = null
-        disableClimateMode(
-            current,
-            actionLabel = "Disabling Defrost",
-            modeName = "defrost",
-            restore = restore,
-            isModeOff = { it.defrostState == DefrostState.OFF }
-        ) { vehicle ->
-            repository.setDefrost(vehicle, DefrostState.OFF)
-        }
+        val current = _uiState.value.activeVehicle ?: return
+        setMaxAc(!current.maxAcEnabled)
     }
 
     /**
-     * Turns a climate mode off with [turnOff], and climate off too when [restore] says the mode
-     * turned it on; one confirmed command.
+     * Max AC on, or off. Turning it off leaves climate as it is, as the Lucid app does: the watch
+     * cannot know who is in the car by then, so it never switches climate off by itself.
      */
-    private fun disableClimateMode(
-        current: GravityVehicleSnapshot,
-        actionLabel: String,
-        modeName: String,
-        restore: ClimateRestorePoint?,
-        isModeOff: (GravityVehicleSnapshot) -> Boolean,
-        turnOff: suspend (GravityVehicleSnapshot) -> Unit
-    ) {
-        val climateOff = restore?.turnsClimateOff(current) == true
+    fun setMaxAc(on: Boolean) {
+        val action = if (on) "max AC on" else "max AC off"
+        val current = controllableVehicle(action) ?: return
+        if (current.maxAcEnabled == on) {
+            AppLog.i(TAG) { "Ignoring \"$action\": already so" }
+            return
+        }
         executeConfirmedCommand(
             current,
-            actionLabel = actionLabel,
-            expectation = if (climateOff) "$modeName off; climate off" else "$modeName off",
-            isMet = { polled -> isModeOff(polled) && (!climateOff || !polled.hvacPower.isActive) }
+            actionLabel = if (on) "Enabling Max AC" else "Disabling Max AC",
+            expectation = action,
+            isMet = { it.maxAcEnabled == on }
         ) { vehicle ->
-            turnOff(vehicle)
-            if (climateOff) {
-                repository.setCabinTemperature(vehicle, temperatureCelsius = null)
-            }
+            repository.setMaxAc(vehicle, on)
+        }
+    }
+
+    /** Max Defrost on when it is off, off when it is on; for a caller that shows no state. */
+    fun toggleDefrost() {
+        val current = _uiState.value.activeVehicle ?: return
+        setDefrost(!current.defrostState.isEnabled)
+    }
+
+    /** Max Defrost on, or off; like [setMaxAc], turning it off leaves climate as it is. */
+    fun setDefrost(on: Boolean) {
+        val action = if (on) "defrost on" else "defrost off"
+        val current = controllableVehicle(action) ?: return
+        if (current.defrostState.isEnabled == on) {
+            AppLog.i(TAG) { "Ignoring \"$action\": already so" }
+            return
+        }
+        // The windscreen of a car that is being driven is not cleared less from a wrist.
+        if (!on && !maySendWhileDriven(action, current)) return
+        val target = if (on) DefrostState.ON else DefrostState.OFF
+        executeConfirmedCommand(
+            current,
+            actionLabel = if (on) "Enabling Max Defrost" else "Disabling Defrost",
+            expectation = if (on) DefrostState.ON.displayName else "defrost off",
+            isMet = { it.defrostState == target }
+        ) { vehicle ->
+            repository.setDefrost(vehicle, target)
         }
     }
 
@@ -1892,20 +1897,23 @@ class GravityWatchViewModel(
         }
     }
 
+    /** Battery preconditioning on when it is off, off when it is on. */
     fun toggleBatteryPreconditioning() {
-        val current = controllableVehicle("toggle battery precon") ?: return
-        val nextStatus = if (current.batteryPreconStatus.isEnabled) {
-            BatteryPreconStatus.OFF
-        } else {
-            BatteryPreconStatus.ON
+        val current = _uiState.value.activeVehicle ?: return
+        setBatteryPreconditioning(!current.batteryPreconStatus.isEnabled)
+    }
+
+    /** Battery preconditioning on, or off, as the caller saw it on screen. */
+    fun setBatteryPreconditioning(on: Boolean) {
+        val action = if (on) "start battery precon" else "stop battery precon"
+        val current = controllableVehicle(action) ?: return
+        if (current.batteryPreconStatus.isEnabled == on) {
+            AppLog.i(TAG) { "Ignoring \"$action\": already so" }
+            return
         }
-        val label = if (nextStatus == BatteryPreconStatus.ON) {
-            "Starting Battery Precon"
-        } else {
-            "Stopping Battery Precon"
-        }
+        val label = if (on) "Starting Battery Precon" else "Stopping Battery Precon"
         executeVehicleCommand(current, label) { vehicle ->
-            repository.setBatteryPreconditioning(vehicle, nextStatus)
+            repository.setBatteryPreconditioning(vehicle, if (on) BatteryPreconStatus.ON else BatteryPreconStatus.OFF)
         }
     }
 
@@ -1993,7 +2001,8 @@ class GravityWatchViewModel(
             current,
             actionLabel = "Stopping Charge",
             expectation = "charging stopped",
-            isMet = { !it.chargeState.isActivelyCharging }
+            // A report that names no charge state has not said the charge stopped.
+            isMet = { !it.chargeState.isActivelyCharging && it.chargeState != ChargeState.UNKNOWN }
         ) { vehicle ->
             repository.setChargingActive(vehicle, false)
         }
@@ -2065,8 +2074,6 @@ class GravityWatchViewModel(
         rateLimitBackoffJob?.cancel()
         clearExpectedChanges()
         discardSeatDraft()
-        maxAcRestore = null
-        defrostRestore = null
         stopFastPollUntil("signed out")
         awaitingPostCommandPoll = false
         errorHeldUntilMs = Long.MIN_VALUE

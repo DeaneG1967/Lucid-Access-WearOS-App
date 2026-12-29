@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.key
+import kotlinx.coroutines.delay
 import androidx.wear.compose.foundation.BasicSwipeToDismissBox
 import androidx.wear.compose.foundation.rememberSwipeToDismissBoxState
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
@@ -86,6 +87,7 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.Text
 import com.droid.lucidgravitywatch.R
 import com.droid.lucidgravitywatch.model.DoorState
+import com.droid.lucidgravitywatch.model.HvacPower
 import com.droid.lucidgravitywatch.model.ChargeState
 import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
@@ -137,17 +139,26 @@ private const val ROTARY_SPIN_CLICK_MS = 200L
 internal fun ClimatePage(
     uiState: GravityWatchUiState,
     vehicle: GravityVehicleSnapshot,
-    onToggleClimate: () -> Unit,
+    onSetClimate: (Boolean) -> Unit,
     onSetTargetTemperature: (Double) -> Unit,
-    onToggleDefrost: () -> Unit,
-    onToggleMaxAc: () -> Unit,
+    onSetDefrost: (Boolean) -> Unit,
+    onSetMaxAc: (Boolean) -> Unit,
     onSetAllWindows: (Boolean) -> Unit,
     onOpenPage: (WatchPage) -> Unit,
     onToggleTemperatureUnit: () -> Unit
 ) {
-    var editingTarget by rememberSaveable { mutableStateOf(false) }
-    var confirmVent by rememberSaveable { mutableStateOf(false) }
+    // Tied to promptEpoch: closed when the watch is no longer looked at, never restored.
+    var editingTarget by remember(uiState.promptEpoch) { mutableStateOf(false) }
+    var confirmVent by remember(uiState.promptEpoch) { mutableStateOf(false) }
+    var confirmCloseWindows by remember(uiState.promptEpoch) { mutableStateOf(false) }
+    var confirmStopKeepClimate by remember(uiState.promptEpoch) { mutableStateOf(false) }
     val controlsEnabled = uiState.controlsLockedReason == null
+    val windowsMayMove = controlsEnabled && uiState.drivingHazardReason == null
+    if (!windowsMayMove) {
+        confirmVent = false
+        confirmCloseWindows = false
+    }
+    if (!controlsEnabled || vehicle.hvacPower != HvacPower.KEEP_TEMP) confirmStopKeepClimate = false
     val useF = uiState.useFahrenheit
     val climateOn = vehicle.hvacPower.isActive
 
@@ -231,7 +242,12 @@ internal fun ClimatePage(
                         climateOn = climateOn,
                         enabled = controlsEnabled,
                         onTogglePower = {
-                            if (!climateOn && !vehicle.hasCabinTarget) editingTarget = true else onToggleClimate()
+                            when {
+                                !climateOn && !vehicle.hasCabinTarget -> editingTarget = true
+                                // Keep Climate holds the cabin for whoever is in the car: ask first.
+                                vehicle.hvacPower == HvacPower.KEEP_TEMP -> confirmStopKeepClimate = true
+                                else -> onSetClimate(!climateOn)
+                            }
                         },
                         onEditTarget = { editingTarget = true },
                         narrow = narrowScreen,
@@ -245,7 +261,7 @@ internal fun ClimatePage(
                                 contentDesc = stringResource(R.string.ui_max_defrost),
                                 isActive = vehicle.defrostState.isEnabled,
                                 accent = AuroraGreen,
-                                onClick = onToggleDefrost,
+                                onClick = { onSetDefrost(!vehicle.defrostState.isEnabled) },
                                 testTag = "climate_defrost_toggle"
                             ),
                             CapsuleHalf(
@@ -253,7 +269,7 @@ internal fun ClimatePage(
                                 contentDesc = stringResource(R.string.ui_max_ac),
                                 isActive = vehicle.maxAcEnabled,
                                 accent = SeatCoolBlue,
-                                onClick = onToggleMaxAc,
+                                onClick = { onSetMaxAc(!vehicle.maxAcEnabled) },
                                 testTag = "climate_max_ac_toggle"
                             )
                         )
@@ -284,13 +300,13 @@ internal fun ClimatePage(
                     )
                 )
 
-                // Windows stand apart: not climate, and opening them is a security risk. Like the
-                // lock, closing is one tap and venting asks first.
+                // Windows stand apart: not climate. Opening them is a security risk and closing
+                // them can catch a hand or a pet, so both ask first.
                 WindowsPill(
                     state = vehicle.windowState,
-                    enabled = controlsEnabled && uiState.drivingHazardReason == null &&
+                    enabled = windowsMayMove &&
                         vehicle.windowState in setOf(WindowState.OPEN, WindowState.PARTIAL, WindowState.CLOSED),
-                    onClick = { if (vehicle.windowsOpen) onSetAllWindows(false) else confirmVent = true }
+                    onClick = { if (vehicle.windowsOpen) confirmCloseWindows = true else confirmVent = true }
                 )
             }
         }
@@ -302,6 +318,28 @@ internal fun ClimatePage(
                 onConfirm = {
                     confirmVent = false
                     onSetAllWindows(true)
+                }
+            )
+        }
+        if (confirmCloseWindows) {
+            ConfirmationOverlay(
+                vehicleName = vehicle.nickname,
+                prompt = stringResource(R.string.ui_close_windows_prompt),
+                onCancel = { confirmCloseWindows = false },
+                onConfirm = {
+                    confirmCloseWindows = false
+                    onSetAllWindows(false)
+                }
+            )
+        }
+        if (confirmStopKeepClimate) {
+            ConfirmationOverlay(
+                vehicleName = vehicle.nickname,
+                prompt = stringResource(R.string.ui_stop_keep_climate_prompt),
+                onCancel = { confirmStopKeepClimate = false },
+                onConfirm = {
+                    confirmStopKeepClimate = false
+                    onSetClimate(false)
                 }
             )
         }
@@ -351,9 +389,9 @@ internal fun ChargingPage(
     onSetCharging: (Boolean) -> Unit,
     onSetChargePortOpen: (Boolean) -> Unit
 ) {
-    var editingLimit by rememberSaveable { mutableStateOf(false) }
-    var editingRate by rememberSaveable { mutableStateOf(false) }
-    var confirmStop by rememberSaveable { mutableStateOf(false) }
+    var editingLimit by remember(uiState.promptEpoch) { mutableStateOf(false) }
+    var editingRate by remember(uiState.promptEpoch) { mutableStateOf(false) }
+    var confirmStop by remember(uiState.promptEpoch) { mutableStateOf(false) }
     val controlsEnabled = uiState.controlsLockedReason == null
     if (!controlsEnabled && confirmStop) confirmStop = false
 
@@ -1529,7 +1567,16 @@ private fun RoundIconButton(
     }
 }
 
-/** Shared ✕ / ✓ confirmation pop-up used before consequential commands. */
+/** For this long after it appears, a question's ✓ does nothing: the tap that opened it, doubled, must not answer it. */
+internal const val CONFIRM_ARM_DELAY_MS = 500L
+
+/** A question nobody answers goes away after this long. */
+internal const val CONFIRM_TIMEOUT_MS = 10_000L
+
+/**
+ * Shared ✕ / ✓ confirmation pop-up used before consequential commands. The ✓ takes no tap for
+ * the first [CONFIRM_ARM_DELAY_MS], and the question cancels itself after [CONFIRM_TIMEOUT_MS].
+ */
 @Composable
 internal fun ConfirmationOverlay(
     prompt: String,
@@ -1538,6 +1585,14 @@ internal fun ConfirmationOverlay(
     onConfirm: () -> Unit
 ) {
     BackHandler(onBack = onCancel)
+    var armed by remember { mutableStateOf(false) }
+    val cancel by rememberUpdatedState(onCancel)
+    LaunchedEffect(Unit) {
+        delay(CONFIRM_ARM_DELAY_MS)
+        armed = true
+        delay(CONFIRM_TIMEOUT_MS - CONFIRM_ARM_DELAY_MS)
+        cancel()
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1594,9 +1649,9 @@ internal fun ConfirmationOverlay(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(EurekaGold)
+                        .background(EurekaGold.copy(alpha = if (armed) 1f else 0.45f))
                         .border(1.dp, EurekaGold, CircleShape)
-                        .clickable(onClick = onConfirm)
+                        .clickable(enabled = armed, onClick = onConfirm)
                         .testTag("confirmation_confirm_button"),
                     contentAlignment = Alignment.Center
                 ) {

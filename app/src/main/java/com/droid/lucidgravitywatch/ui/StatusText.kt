@@ -29,6 +29,7 @@ internal fun statusText(message: String): String {
         "Sending command" -> R.string.status_sending_command
         "Car updating" -> R.string.status_car_updating
         "Car is moving" -> R.string.status_car_moving
+        "Keep Climate is on" -> R.string.status_keep_climate_on
         "No recent report" -> R.string.status_no_recent_report
         "Rate limited, retrying" -> R.string.status_rate_limited_retrying
         "Lucid cloud unavailable" -> R.string.status_lucid_cloud_unavailable

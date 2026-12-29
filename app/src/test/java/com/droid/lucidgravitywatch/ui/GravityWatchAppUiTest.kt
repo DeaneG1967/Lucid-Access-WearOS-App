@@ -284,6 +284,7 @@ class GravityWatchAppUiTest {
         org.junit.Assert.assertFalse(frunkClicked)
         // Confirm (Checkmark icon button) sends command
         composeTestRule.onNodeWithTag("overview_frunk_button").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertTrue(frunkClicked)
         assertEquals(listOf(true), frunkTargets)
@@ -299,6 +300,7 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
         org.junit.Assert.assertFalse(lockClicked)
         composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertTrue(lockClicked)
         composeTestRule.onNodeWithContentDescription("Doors Unlocked - Tap to Lock").assertIsDisplayed()
@@ -314,6 +316,7 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("overview_trunk_button").performClick()
         org.junit.Assert.assertFalse(trunkClicked)
         composeTestRule.onNodeWithText("Open Trunk?").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertTrue(trunkClicked)
 
@@ -331,6 +334,7 @@ class GravityWatchAppUiTest {
         currentVehicle.value = currentVehicle.value.copy(rearTrunkState = DoorState.CLOSED)
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Close Trunk?").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertEquals(listOf(true, false), trunkTargets)
 
@@ -400,6 +404,7 @@ class GravityWatchAppUiTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("vehicle_status_text").assertDoesNotExist()
         composeTestRule.onNodeWithTag("overview_frunk_button").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertTrue(frunkClicked)
         composeTestRule.onNodeWithTag("nav_charging_button").performClick()
@@ -523,7 +528,7 @@ class GravityWatchAppUiTest {
                     uiState = dashboardState(WatchPage.CLIMATE),
                     onSelectRegion = {},
                     onLogin = { _, _, _ -> },
-                    onToggleClimatePrecondition = { climateToggled++ },
+                    onSetClimate = { climateToggled++ },
                     onSetTargetTemperature = { targets += it },
                     onOpenPage = { pages += it }
                 )
@@ -563,7 +568,7 @@ class GravityWatchAppUiTest {
     }
 
     @Test
-    fun climatePage_ventingWindowsAsksFirst_closingIsOneTap() {
+    fun climatePage_movingTheWindowsAsksFirst_bothWays() {
         val vehicle = mutableStateOf(sampleGravity)
         val choices = mutableListOf<Boolean>()
         composeTestRule.setContent {
@@ -583,15 +588,22 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
         assertTrue(choices.isEmpty())
         composeTestRule.onNodeWithTag("climate_windows_button").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertEquals(listOf(true), choices)
 
-        // Open: one tap closes, no pop-up
+        // Open: closing asks too (a window going up can catch a hand); cancel sends nothing
         vehicle.value = sampleGravity.copy(windowState = WindowState.OPEN)
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("climate_windows_button").performClick()
-        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Close Windows?").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        assertEquals(listOf(true), choices)
+        composeTestRule.onNodeWithTag("climate_windows_button").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertEquals(listOf(true, false), choices)
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
     }
 
     @Test
@@ -712,6 +724,7 @@ class GravityWatchAppUiTest {
         // The charge ends by itself while the question is up: "yes" still means stop, never start.
         vehicle.value = vehicle.value.copy(chargeState = ChargeState.CABLE_CONNECTED, chargeRateKw = 0.0)
         composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertEquals(2, chargingToggled)
         assertEquals(listOf(true, false), chargingTargets)
@@ -872,6 +885,7 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("settings_sign_out").performScrollTo().performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertEquals(1, signOuts)
     }
@@ -968,7 +982,7 @@ class GravityWatchAppUiTest {
                     uiState = state.value,
                     onSelectRegion = {},
                     onLogin = { _, _, _ -> },
-                    onToggleBatteryPrecon = { preconToggles++ }
+                    onSetBatteryPrecon = { preconToggles++ }
                 )
             }
         }
@@ -1448,5 +1462,85 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("flonk_horn_button").assertIsNotEnabled()
         composeTestRule.onNodeWithTag("flonk_lights_button").assertIsNotEnabled()
         composeTestRule.onNodeWithTag("page_status_text").assertTextEquals("Car is moving")
+    }
+
+    @Test
+    fun question_ignoresTheSecondHalfOfADoubleTap_andGoesAwayWhenNobodyAnswers() {
+        val lockTargets = mutableListOf<LockState>()
+        val state = mutableStateOf(dashboardState(WatchPage.HOME, sampleGravity.copy(lockState = LockState.LOCKED)))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetLock = { lockTargets += it }
+                )
+            }
+        }
+        // A double tap on the lock: the second tap lands where the tick appears. It does nothing.
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertTrue(lockTargets.isEmpty())
+        composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        // Half a second later the tick answers.
+        composeTestRule.mainClock.advanceTimeBy(CONFIRM_ARM_DELAY_MS + 50)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(LockState.UNLOCKED), lockTargets)
+
+        // A question nobody answers goes away by itself.
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(CONFIRM_TIMEOUT_MS + 100)
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+
+        // And one that is open when the watch is no longer looked at is closed.
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        state.value = state.value.copy(promptEpoch = state.value.promptEpoch + 1)
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(1, lockTargets.size)
+    }
+
+    @Test
+    fun climatePage_namesTheDirectionItShows_andAsksBeforeKeepClimateIsStopped() {
+        val climate = mutableListOf<Boolean>()
+        val defrost = mutableListOf<Boolean>()
+        val maxAc = mutableListOf<Boolean>()
+        val car = mutableStateOf(
+            sampleGravity.copy(hvacPower = HvacPower.KEEP_TEMP, defrostState = DefrostState.ON, maxAcEnabled = false)
+        )
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.CLIMATE, car.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetClimate = { climate += it },
+                    onSetDefrost = { defrost += it },
+                    onSetMaxAc = { maxAc += it }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("climate_defrost_toggle").performClick()
+        composeTestRule.onNodeWithTag("climate_max_ac_toggle").performClick()
+        assertEquals(listOf(false), defrost)
+        assertEquals(listOf(true), maxAc)
+
+        // Keep Climate holds the cabin for whoever is in the car: stopping it asks first.
+        composeTestRule.onNodeWithTag("climate_power_toggle").performClick()
+        assertTrue(climate.isEmpty())
+        composeTestRule.onNodeWithText("Stop Keep Climate?").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        assertTrue(climate.isEmpty())
+        composeTestRule.onNodeWithTag("climate_power_toggle").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(false), climate)
+
+        // Ordinary preconditioning stops on one tap, as before.
+        car.value = car.value.copy(hvacPower = HvacPower.PRECONDITION)
+        composeTestRule.onNodeWithTag("climate_power_toggle").performClick()
+        assertEquals(listOf(false, false), climate)
     }
 }

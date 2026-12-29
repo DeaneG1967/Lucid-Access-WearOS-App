@@ -77,6 +77,9 @@ class GravityWatchViewModelTest {
         var trunkCommandCount: Int = 0
         var chargePortCommandCount: Int = 0
         val windowCommandsSent = mutableListOf<Boolean>()
+        val defrostCommandsSent = mutableListOf<DefrostState>()
+        val maxAcCommandsSent = mutableListOf<Boolean>()
+        val batteryPreconCommandsSent = mutableListOf<BatteryPreconStatus>()
         var shouldFailRequests: Boolean = false
         var flashedLightsCount: Int = 0
         var honkedHornCount: Int = 0
@@ -134,6 +137,7 @@ class GravityWatchViewModelTest {
             interiorTempCelsius = 20.0,
             exteriorTempCelsius = 15.0,
             targetTempCelsius = 21.0,
+            windowState = WindowState.CLOSED,
             hvacPower = HvacPower.OFF,
             defrostState = DefrostState.OFF,
             maxAcEnabled = false,
@@ -332,6 +336,7 @@ class GravityWatchViewModelTest {
             vehicle: GravityVehicleSnapshot,
             defrostState: DefrostState
         ): GravityVehicleSnapshot {
+            defrostCommandsSent += defrostState
             snapshot = snapshot.copy(defrostState = defrostState)
             if (defrostState == DefrostState.ON && airClimateSideEffects) {
                 snapshot = snapshot.copy(hvacPower = HvacPower.PRECONDITION)
@@ -361,6 +366,7 @@ class GravityWatchViewModelTest {
             vehicle: GravityVehicleSnapshot,
             enabled: Boolean
         ): GravityVehicleSnapshot {
+            maxAcCommandsSent += enabled
             if (maxAcFailsOnce) {
                 maxAcFailsOnce = false
                 throw IllegalStateException("Max AC failed")
@@ -412,6 +418,7 @@ class GravityWatchViewModelTest {
             vehicle: GravityVehicleSnapshot,
             status: BatteryPreconStatus
         ): GravityVehicleSnapshot {
+            batteryPreconCommandsSent += status
             snapshot = snapshot.copy(batteryPreconStatus = status)
             return snapshot
         }
@@ -1419,7 +1426,7 @@ class GravityWatchViewModelTest {
     }
 
     @Test
-    fun maxAcOff_putsBackWhatMaxAcChanged() = runTest {
+    fun maxAcOff_leavesClimateAsItIs_andNeverSwitchesItOff() = runTest {
         val repo = airClimateRepo()
         val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
         viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
@@ -1432,13 +1439,15 @@ class GravityWatchViewModelTest {
         assertTrue(car.hvacPower.isActive)
         assertEquals(SeatClimateMode.HIGH, car.driverSeatVentMode)
 
-        // One tap off: Max AC off and climate back off, which also ends the seat cooling
+        // Off: only Max AC is told to stop. Climate stays as the car has it, as in Lucid's app:
+        // the watch cannot know who is in the car by now, so it never sends "climate off" itself.
+        val climateCommandsBefore = repo.climateCommandCount
         viewModel.toggleMaxAc()
         advanceUntilIdle()
         car = viewModel.uiState.value.activeVehicle!!
         assertFalse(car.maxAcEnabled)
-        assertEquals(SeatClimateMode.OFF, car.driverSeatVentMode)
-        assertFalse(car.hvacPower.isActive)
+        assertTrue(car.hvacPower.isActive)
+        assertEquals(climateCommandsBefore, repo.climateCommandCount)
         assertFalse(viewModel.uiState.value.areControlsLocked)
         assertNull(viewModel.uiState.value.errorMessage)
     }
@@ -1478,7 +1487,7 @@ class GravityWatchViewModelTest {
     }
 
     @Test
-    fun defrostOff_turnsClimateBackOff_unlessTheUserTurnedItOn() = runTest {
+    fun defrostOff_leavesClimateAsItIs_andNeverSwitchesItOff() = runTest {
         val repo = airClimateRepo()
         val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
         viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
@@ -1487,12 +1496,14 @@ class GravityWatchViewModelTest {
         viewModel.toggleDefrost()
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value.activeVehicle!!.hvacPower.isActive)
+        val climateCommandsBefore = repo.climateCommandCount
         viewModel.toggleDefrost()
         advanceUntilIdle()
         assertEquals(DefrostState.OFF, viewModel.uiState.value.activeVehicle!!.defrostState)
-        assertFalse(viewModel.uiState.value.activeVehicle!!.hvacPower.isActive)
+        assertTrue(viewModel.uiState.value.activeVehicle!!.hvacPower.isActive)
+        assertEquals(climateCommandsBefore, repo.climateCommandCount)
 
-        // Without a restore point (defrost turned on elsewhere) only defrost goes off
+        // The same when defrost was turned on elsewhere
         repo.snapshot = repo.snapshot.copy(defrostState = DefrostState.ON, hvacPower = HvacPower.PRECONDITION)
         viewModel.refreshVehicles()
         advanceUntilIdle()
@@ -3595,6 +3606,229 @@ class GravityWatchViewModelTest {
             viewModel.setLock(LockState.UNLOCKED)
             runCurrent()
             assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    private fun signedIn(repo: FakeLucidVehicleRepository): GravityWatchViewModel =
+        GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java).also {
+            it.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        }
+
+    @Test
+    fun climateButtons_sendWhatTheUserSaw_andNothingWhenTheCarIsAlreadyThere() = runTest {
+        // The watch showed everything off, the user goes to turn it on, and the car (someone in
+        // it) turned it on a moment earlier. "On" must not become "off".
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(
+                hvacPower = HvacPower.ON,
+                defrostState = DefrostState.ON,
+                maxAcEnabled = true,
+                batteryPreconStatus = BatteryPreconStatus.ON
+            )
+        }
+        val viewModel = signedIn(repo)
+        advanceUntilIdle()
+
+        viewModel.setClimate(true)
+        viewModel.setDefrost(true)
+        viewModel.setMaxAc(true)
+        viewModel.setBatteryPreconditioning(true)
+        advanceUntilIdle()
+        assertEquals(0, repo.climateCommandCount)
+        assertTrue(repo.defrostCommandsSent.isEmpty())
+        assertTrue(repo.maxAcCommandsSent.isEmpty())
+        assertTrue(repo.batteryPreconCommandsSent.isEmpty())
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+        assertNull(viewModel.uiState.value.errorMessage)
+
+        // Named "off", it is sent as off.
+        viewModel.setDefrost(false)
+        advanceUntilIdle()
+        viewModel.setMaxAc(false)
+        advanceUntilIdle()
+        viewModel.setBatteryPreconditioning(false)
+        advanceUntilIdle()
+        assertEquals(listOf(DefrostState.OFF), repo.defrostCommandsSent)
+        assertEquals(listOf(false), repo.maxAcCommandsSent)
+        assertEquals(listOf(BatteryPreconStatus.OFF), repo.batteryPreconCommandsSent)
+        // And off again does nothing.
+        viewModel.setDefrost(false)
+        viewModel.setMaxAc(false)
+        advanceUntilIdle()
+        assertEquals(1, repo.defrostCommandsSent.size)
+        assertEquals(1, repo.maxAcCommandsSent.size)
+    }
+
+    @Test
+    fun keepClimate_isNotSwappedForPreconditioning_byASetTemperature() = runTest {
+        val repo = awakeUnlockableRepo().apply { snapshot = snapshot.copy(hvacPower = HvacPower.KEEP_TEMP) }
+        val viewModel = signedIn(repo)
+        advanceUntilIdle()
+
+        viewModel.setCabinTargetTemperature(24.0)
+        advanceUntilIdle()
+        assertEquals(0, repo.climateCommandCount)
+        assertEquals(GravityWatchViewModel.KEEP_CLIMATE_ON_MESSAGE, viewModel.uiState.value.errorMessage)
+        assertEquals(HvacPower.KEEP_TEMP, viewModel.uiState.value.activeVehicle!!.hvacPower)
+
+        // A temperature that is not a number is never sent, whatever the mode.
+        repo.snapshot = repo.snapshot.copy(hvacPower = HvacPower.OFF)
+        viewModel.refreshVehicles()
+        advanceUntilIdle()
+        viewModel.setCabinTargetTemperature(Double.NaN)
+        viewModel.setCabinTargetTemperature(Double.POSITIVE_INFINITY)
+        advanceUntilIdle()
+        assertEquals(0, repo.climateCommandCount)
+    }
+
+    @Test
+    fun windows_areNeverMovedOnAGuess_orWhenTheyAreAlreadyThere() = runTest {
+        val repo = awakeUnlockableRepo().apply { snapshot = snapshot.copy(windowState = WindowState.UNKNOWN) }
+        val viewModel = signedIn(repo)
+        advanceUntilIdle()
+
+        viewModel.setAllWindows(true)
+        viewModel.setAllWindows(false)
+        advanceUntilIdle()
+        assertTrue(repo.windowCommandsSent.isEmpty())
+
+        for ((state, vent) in listOf(WindowState.OPEN to true, WindowState.PARTIAL to true, WindowState.CLOSED to false)) {
+            repo.snapshot = repo.snapshot.copy(windowState = state)
+            viewModel.refreshVehicles()
+            advanceUntilIdle()
+            viewModel.setAllWindows(vent)
+            advanceUntilIdle()
+            assertTrue("$state, vent=$vent", repo.windowCommandsSent.isEmpty())
+        }
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+    }
+
+    @Test
+    fun climateOff_isConfirmedByAReportThatSaysOff_notByOneThatSaysNothing() = runTest {
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(hvacPower = HvacPower.PRECONDITION)
+            deferCloudStateUpdateOnCommand = true
+        }
+        val viewModel = signedIn(repo)
+        runCurrent()
+        viewModel.setInteractivePowerState(true)
+        runCurrent()
+        try {
+            viewModel.setClimate(false)
+            runCurrent()
+            assertEquals(1, repo.climateCommandCount)
+            assertTrue(viewModel.uiState.value.areControlsLocked)
+
+            // The car names no climate state for a moment: that is not "off".
+            repo.snapshot = repo.snapshot.copy(hvacPower = HvacPower.UNKNOWN)
+            advanceTimeBy(GravityWatchViewModel.FAST_POLL_INTERVAL_MS * 3)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.areControlsLocked)
+
+            repo.snapshot = repo.snapshot.copy(hvacPower = HvacPower.OFF)
+            advanceTimeBy(GravityWatchViewModel.FAST_POLL_INTERVAL_MS * 2)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+            assertNull(viewModel.uiState.value.errorMessage)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun carThatIsDriven_keepsItsDefrostAndItsClimate() = runTest {
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(
+                powerState = PowerState.DRIVE,
+                gearPosition = GearPosition.DRIVE,
+                speedMps = 25.0,
+                hvacPower = HvacPower.ON,
+                defrostState = DefrostState.ON
+            )
+        }
+        val viewModel = signedIn(repo)
+        advanceUntilIdle()
+
+        viewModel.setDefrost(false)
+        advanceUntilIdle()
+        assertEquals(GravityWatchViewModel.CAR_MOVING_MESSAGE, viewModel.uiState.value.errorMessage)
+        viewModel.clearMessages()
+        viewModel.setClimate(false)
+        advanceUntilIdle()
+        assertEquals(GravityWatchViewModel.CAR_MOVING_MESSAGE, viewModel.uiState.value.errorMessage)
+        assertTrue(repo.defrostCommandsSent.isEmpty())
+        assertEquals(0, repo.climateCommandCount)
+
+        // Turning defrost or climate on is never held back.
+        repo.snapshot = repo.snapshot.copy(defrostState = DefrostState.OFF)
+        viewModel.refreshVehicles()
+        advanceUntilIdle()
+        viewModel.clearMessages()
+        viewModel.setDefrost(true)
+        advanceUntilIdle()
+        assertEquals(listOf(DefrostState.ON), repo.defrostCommandsSent)
+        assertNull(viewModel.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun leavingTheSeatPage_takesBackSeatTapsThatWereNotSentYet() = runTest {
+        val repo = seatTestRepo()
+        val viewModel = signedIn(repo)
+        runCurrent()
+        viewModel.openPage(WatchPage.SEAT_HEAT)
+        viewModel.tapSeat(ClimateSeat.DRIVER, SeatClimateKind.HEAT)
+        runCurrent()
+        assertNotNull(viewModel.uiState.value.seatDraft)
+
+        // Back before the taps are sent: nothing goes to the car, now or later.
+        advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS - 200)
+        viewModel.openPage(WatchPage.CLIMATE)
+        advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS * 3)
+        runCurrent()
+        assertNull(viewModel.uiState.value.seatDraft)
+        assertTrue(repo.rearHeatSent.isEmpty())
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+
+        // Staying on the page sends them, as before.
+        viewModel.openPage(WatchPage.SEAT_HEAT)
+        viewModel.tapSeat(ClimateSeat.DRIVER, SeatClimateKind.HEAT)
+        advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS + 100)
+        runCurrent()
+        assertEquals(1, repo.rearHeatSent.size)
+        viewModel.suspendPolling()
+    }
+
+    @Test
+    fun backAfterALongAbsence_theAppStartsOnItsHomeScreen_andOpenQuestionsAreClosed() = runTest {
+        val repo = awakeUnlockableRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo, elapsedRealtimeMs = { testScheduler.currentTime })
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        viewModel.setInteractivePowerState(true)
+        runCurrent()
+        try {
+            viewModel.openPage(WatchPage.FLONK)
+            val epoch = viewModel.uiState.value.promptEpoch
+
+            // A glance away: the page stays, questions that were open are closed.
+            viewModel.setInteractivePowerState(false)
+            assertEquals(epoch + 1, viewModel.uiState.value.promptEpoch)
+            advanceTimeBy(20_000)
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(WatchPage.FLONK, viewModel.uiState.value.currentPage)
+
+            // Away for minutes (screen off, or the app left): back on the home screen, where no
+            // single tap honks.
+            viewModel.suspendPolling()
+            assertEquals(epoch + 2, viewModel.uiState.value.promptEpoch)
+            advanceTimeBy(GravityWatchViewModel.RETURN_HOME_AFTER_MS + 1_000)
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(WatchPage.HOME, viewModel.uiState.value.currentPage)
         } finally {
             viewModel.suspendPolling()
         }

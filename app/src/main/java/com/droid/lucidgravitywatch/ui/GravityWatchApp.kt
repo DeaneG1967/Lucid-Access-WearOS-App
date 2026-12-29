@@ -152,14 +152,14 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         onSetFrunkOpen = viewModel::setFrunkOpen,
         onSetRearTrunkOpen = viewModel::setRearTrunkOpen,
         onSetChargePortOpen = viewModel::setChargePortOpen,
-        onToggleClimatePrecondition = viewModel::toggleClimatePrecondition,
+        onSetClimate = viewModel::setClimate,
         onSetTargetTemperature = viewModel::setCabinTargetTemperature,
-        onToggleDefrost = viewModel::toggleDefrost,
-        onToggleMaxAc = viewModel::toggleMaxAc,
+        onSetDefrost = viewModel::setDefrost,
+        onSetMaxAc = viewModel::setMaxAc,
         onSetAllWindows = viewModel::setAllWindows,
         onTapSeat = viewModel::tapSeat,
         onTapSteeringWheel = viewModel::tapSteeringWheel,
-        onToggleBatteryPrecon = viewModel::toggleBatteryPreconditioning,
+        onSetBatteryPrecon = viewModel::setBatteryPreconditioning,
         onSetChargeLimit = viewModel::setChargeLimit,
         onSetChargeCurrentLimit = viewModel::setChargeCurrentLimit,
         onSetCharging = viewModel::setCharging,
@@ -192,14 +192,14 @@ fun GravityWatchScreen(
     onSetFrunkOpen: (Boolean) -> Unit = {},
     onSetRearTrunkOpen: (Boolean) -> Unit = {},
     onSetChargePortOpen: (Boolean) -> Unit = {},
-    onToggleClimatePrecondition: () -> Unit = {},
+    onSetClimate: (Boolean) -> Unit = {},
     onSetTargetTemperature: (Double) -> Unit = {},
-    onToggleDefrost: () -> Unit = {},
-    onToggleMaxAc: () -> Unit = {},
+    onSetDefrost: (Boolean) -> Unit = {},
+    onSetMaxAc: (Boolean) -> Unit = {},
     onSetAllWindows: (Boolean) -> Unit = {},
     onTapSeat: (ClimateSeat, SeatClimateKind) -> Unit = { _, _ -> },
     onTapSteeringWheel: () -> Unit = {},
-    onToggleBatteryPrecon: () -> Unit = {},
+    onSetBatteryPrecon: (Boolean) -> Unit = {},
     onSetChargeLimit: (Int) -> Unit = {},
     onSetChargeCurrentLimit: (Int) -> Unit = {},
     onSetCharging: (Boolean) -> Unit = {},
@@ -305,10 +305,10 @@ fun GravityWatchScreen(
                         ClimatePage(
                             uiState = uiState,
                             vehicle = activeVehicle!!,
-                            onToggleClimate = onToggleClimatePrecondition,
+                            onSetClimate = onSetClimate,
                             onSetTargetTemperature = onSetTargetTemperature,
-                            onToggleDefrost = onToggleDefrost,
-                            onToggleMaxAc = onToggleMaxAc,
+                            onSetDefrost = onSetDefrost,
+                            onSetMaxAc = onSetMaxAc,
                             onSetAllWindows = onSetAllWindows,
                             onOpenPage = onOpenPage,
                             onToggleTemperatureUnit = onToggleTemperatureUnit
@@ -346,7 +346,7 @@ fun GravityWatchScreen(
                                 )
                                 WatchPage.SETTINGS -> SettingsPage(
                                     uiState = uiState,
-                                    onToggleBatteryPrecon = onToggleBatteryPrecon,
+                                    onSetBatteryPrecon = onSetBatteryPrecon,
                                     onToggleTemperatureUnit = onToggleTemperatureUnit,
                                     onToggleDistanceUnit = onToggleDistanceUnit,
                                     onToggleScreenLockRequired = onToggleScreenLockRequired,
@@ -797,7 +797,9 @@ private fun SimplifiedWatchDashboard(
         return
     }
 
-    var pendingConfirmation by rememberSaveable { mutableStateOf<PendingConfirmationAction?>(null) }
+    // Not saved state, and gone when the watch is no longer looked at: a question left open must
+    // not be there for whoever raises the wrist next, or after the app was restarted.
+    var pendingConfirmation by remember(uiState.promptEpoch) { mutableStateOf<PendingConfirmationAction?>(null) }
 
     val isLocked = vehicle.lockState == LockState.LOCKED
     val chargePercent = vehicle.batteryPercent.roundToInt().coerceIn(0, 100)

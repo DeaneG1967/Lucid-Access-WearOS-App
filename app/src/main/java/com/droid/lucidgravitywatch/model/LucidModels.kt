@@ -213,6 +213,10 @@ enum class HvacPower(val protoValue: Int, val displayName: String) {
     val isActive: Boolean
         get() = this == ON || this == PRECONDITION || this == KEEP_TEMP
 
+    /** The car says climate is not running; false for [UNKNOWN], which says nothing. */
+    val isKnownOff: Boolean
+        get() = this != UNKNOWN && !isActive
+
     companion object {
         fun fromProto(value: Int): HvacPower =
             entries.firstOrNull { it.protoValue == value } ?: UNKNOWN
