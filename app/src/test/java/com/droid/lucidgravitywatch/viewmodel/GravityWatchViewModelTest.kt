@@ -391,6 +391,10 @@ class GravityWatchViewModelTest {
 
         /** The front seat levels of each seat request, in order: driver heat, driver vent, passenger heat. */
         val frontSeatsSent = mutableListOf<List<SeatClimateMode?>>()
+        /** Thrown by the next setSeatClimate call, then cleared: the car's seats stay as they are. */
+        var nextSeatError: Throwable? = null
+        /** Thrown by the next setSteeringWheelHeater call, then cleared: the heater stays as it is. */
+        var nextSteeringError: Throwable? = null
 
         override suspend fun setSeatClimate(
             vehicle: GravityVehicleSnapshot,
@@ -403,6 +407,10 @@ class GravityWatchViewModelTest {
             frontSeatsSent += listOf(listOf(driverHeat, driverVent, passengerHeat))
             rearHeatSent += listOf(rearHeat)
             passengerVentSent += listOf(passengerVent)
+            nextSeatError?.let {
+                nextSeatError = null
+                throw it
+            }
             snapshot = snapshot.copy(
                 driverSeatHeatMode = driverHeat ?: snapshot.driverSeatHeatMode,
                 driverSeatVentMode = driverVent ?: snapshot.driverSeatVentMode,
@@ -418,6 +426,10 @@ class GravityWatchViewModelTest {
             level: SteeringWheelHeaterLevel
         ): GravityVehicleSnapshot {
             steeringLevelsSent += level
+            nextSteeringError?.let {
+                nextSteeringError = null
+                throw it
+            }
             snapshot = snapshot.copy(
                 steeringHeaterLevel = if (snapshot.hasOnOffSteeringHeater) snapshot.steeringHeaterLevel else level,
                 steeringHeaterStatus = if (level == SteeringWheelHeaterLevel.OFF) {
@@ -4872,5 +4884,112 @@ class GravityWatchViewModelTest {
         assertEquals(SeatClimateMode.HIGH, car.driverSeatHeatMode)
         assertEquals(SeatClimateMode.OFF, car.driverSeatVentMode)
         assertFalse(viewModel.uiState.value.areControlsLocked)
+    }
+
+    @Test
+    fun seatsSetButSteeringWheelRefused_theMessageNamesTheSteeringWheel_notTheWholeAction() = runTest {
+        val repo = seatTestRepo()
+        val viewModel = signedIn(repo)
+        runCurrent()
+        repo.nextSteeringError = LucidApiException(7, "permission denied")
+        viewModel.tapSeat(ClimateSeat.DRIVER, SeatClimateKind.HEAT)
+        viewModel.tapSteeringWheel()
+        assertEquals(SteeringWheelHeaterLevel.LEVEL_3, viewModel.uiState.value.steeringDraft)
+        advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS + 100)
+        runCurrent()
+
+        // Each request went out once; the seats were taken, the steering wheel refused.
+        assertEquals(listOf(listOf(SeatClimateMode.HIGH, null, null)), repo.frontSeatsSent)
+        assertEquals(listOf(SteeringWheelHeaterLevel.LEVEL_3), repo.steeringLevelsSent)
+        assertEquals("Steering Heat On failed: Not permitted", viewModel.uiState.value.errorMessage)
+        assertEquals(
+            CommandOutcome("Steering Heat On", CommandResult.FAILED),
+            viewModel.uiState.value.recentCommands.first()
+        )
+        // Nothing is left waiting: the controls are free and the taps are gone.
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+        assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
+        assertNull(viewModel.uiState.value.seatDraft)
+        assertNull(viewModel.uiState.value.steeringDraft)
+
+        // The seat that was set shows with the next read, and the steering wheel can be tried again.
+        viewModel.refreshVehicles()
+        runCurrent()
+        assertEquals(SeatClimateMode.HIGH, viewModel.uiState.value.activeVehicle!!.driverSeatHeatMode)
+        viewModel.tapSteeringWheel()
+        advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS + 100)
+        runCurrent()
+        assertEquals(2, repo.steeringLevelsSent.size)
+        assertEquals(1, repo.frontSeatsSent.size)
+        assertEquals(
+            CommandOutcome("Steering Heat On", CommandResult.CONFIRMED),
+            viewModel.uiState.value.recentCommands.first()
+        )
+    }
+
+    @Test
+    fun seatRequestRefused_theWholeActionIsReportedFailed_andTheSteeringWheelIsNotSent() = runTest {
+        val repo = seatTestRepo()
+        val viewModel = signedIn(repo)
+        runCurrent()
+        repo.nextSeatError = LucidApiException(7, "permission denied")
+        viewModel.tapSeat(ClimateSeat.DRIVER, SeatClimateKind.HEAT)
+        viewModel.tapSteeringWheel()
+        advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS + 100)
+        runCurrent()
+
+        assertEquals(1, repo.frontSeatsSent.size)
+        assertTrue(repo.steeringLevelsSent.isEmpty())
+        assertEquals("Setting Seats & Wheel failed: Not permitted", viewModel.uiState.value.errorMessage)
+        assertEquals(
+            CommandOutcome("Setting Seats & Wheel", CommandResult.FAILED),
+            viewModel.uiState.value.recentCommands.first()
+        )
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+        assertNull(viewModel.uiState.value.seatDraft)
+        assertNull(viewModel.uiState.value.steeringDraft)
+
+        // The steering wheel alone, refused: named as before.
+        repo.nextSteeringError = LucidApiException(7, "permission denied")
+        viewModel.tapSteeringWheel()
+        advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS + 100)
+        runCurrent()
+        assertEquals("Steering Heat On failed: Not permitted", viewModel.uiState.value.errorMessage)
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+    }
+
+    @Test
+    fun seatsSetAndSteeringWheelRequestUnanswered_theCarIsWatched_andNothingStaysFrozen() = runTest {
+        val repo = seatTestRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo, elapsedRealtimeMs = { testScheduler.currentTime })
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        viewModel.setInteractivePowerState(true)
+        runCurrent()
+        try {
+            repo.nextSteeringError = java.net.SocketTimeoutException("timeout")
+            viewModel.tapSeat(ClimateSeat.DRIVER, SeatClimateKind.HEAT)
+            viewModel.tapSteeringWheel()
+            advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS + 100)
+            runCurrent()
+
+            // No answer is not a refusal: the car is watched, as for any command.
+            assertEquals(1, repo.frontSeatsSent.size)
+            assertEquals(1, repo.steeringLevelsSent.size)
+            assertNull(viewModel.uiState.value.errorMessage)
+            assertTrue(viewModel.uiState.value.areControlsLocked)
+
+            advanceTimeBy(GravityWatchViewModel.UNANSWERED_COMMAND_CONFIRMATION_MS + 2_000)
+            runCurrent()
+            assertEquals("Setting Seats & Wheel not confirmed by car", viewModel.uiState.value.errorMessage)
+            assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
+            assertNull(viewModel.uiState.value.seatDraft)
+            assertNull(viewModel.uiState.value.steeringDraft)
+            // The seat is shown as the car reports it: set.
+            assertEquals(SeatClimateMode.HIGH, viewModel.uiState.value.activeVehicle!!.driverSeatHeatMode)
+        } finally {
+            viewModel.suspendPolling()
+        }
     }
 }

@@ -76,7 +76,7 @@ Swipe right, or press the watch's back button, to go back from a page. In a valu
 - The other buttons are defrost, Max A/C, seat heat, seat cooling (on cars with cooled seats) and windows. Venting and closing the windows both ask first, and neither is sent while the window state is unknown.
 - Turning Max A/C or defrost off leaves climate as it is, as in Lucid's app. Turn climate off with its own button.
 - While the car reports Keep Climate, stopping climate asks first, and the target temperature cannot be changed from the watch: the only mode that request can carry is preconditioning, which ends by itself.
-- On the seat pages, tap a seat or the steering wheel to step through its levels. The app waits a moment after the last tap and then sends the result: one request for the seats and one for the steering wheel, whichever changed. The seat request carries only the seats you changed, so a seat somebody has set in the car in the meantime is left as it is. Leaving the page before that drops the taps, which is the way to take back a tap that was not meant.
+- On the seat pages, tap a seat or the steering wheel to step through its levels. The app waits a moment after the last tap and then sends the result: one request for the seats and one for the steering wheel, whichever changed. The seat request carries only the seats you changed, so a seat somebody has set in the car in the meantime is left as it is. If the seats are set and the steering wheel request is then refused, the message names the steering wheel ("Steering Heat On failed"), and the seats stay as set. Leaving the page before that drops the taps, which is the way to take back a tap that was not meant.
 
 ## Lights and horn
 

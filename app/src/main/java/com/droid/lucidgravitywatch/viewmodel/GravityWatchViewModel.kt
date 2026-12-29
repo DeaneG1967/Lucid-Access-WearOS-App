@@ -234,6 +234,13 @@ private class PollTimedOut : SocketTimeoutException(
     "No answer from Lucid Cloud within ${GravityWatchViewModel.POLL_TIMEOUT_MS / 1000}s"
 )
 
+/**
+ * The second request of a two-request action failed after the first one went through. Carries
+ * the label of the request that failed, so that the message names it and not the action as a
+ * whole ("Steering Heat On failed", when the seats were set). [cause] is the failure itself.
+ */
+private class CommandStepFailed(val stepLabel: String, override val cause: Throwable) : Exception(cause)
+
 /** A state change a command should produce, described for the log. */
 private class ExpectedCondition(
     val description: String,
@@ -1618,7 +1625,10 @@ class GravityWatchViewModel(
                     awaitingPostCommandPoll = false
                 }
                 releaseControlsIfSettled()
-            }.onFailure { err ->
+            }.onFailure { thrown ->
+                // What follows goes by the failure itself; only the message names the step.
+                val failedStep = (thrown as? CommandStepFailed)?.stepLabel
+                val err = (thrown as? CommandStepFailed)?.cause ?: thrown
                 if (err is CancellationException) throw err
                 if (generation != selectionGeneration) return@launch
                 if (err is LucidSessionExpiredException) {
@@ -1654,13 +1664,20 @@ class GravityWatchViewModel(
                 if ((limited || awaitsStateChange) && waitingForPoll && pollingJob?.isActive == true) {
                     startPollingLoop(pollImmediately = false)
                 }
-                _uiState.update { it.copy(isCommandPending = false, statusBanner = null) }
+                _uiState.update {
+                    it.copy(
+                        isCommandPending = false,
+                        statusBanner = null,
+                        // The first request went through: it is the step that is recorded as failed.
+                        awaitingVehicleStateLabel = it.awaitingVehicleStateLabel?.let { whole -> failedStep ?: whole }
+                    )
+                }
                 if (!awaitsStateChange && err.mayHaveBeenSent()) {
                     commandResult = CommandResult.UNCONFIRMED
                     showCommandError("$actionLabel not confirmed by car")
                 } else {
                     commandResult = CommandResult.FAILED
-                    showCommandError("$actionLabel failed: ${userFacingError(err)}")
+                    showCommandError("${failedStep ?: actionLabel} failed: ${userFacingError(err)}")
                 }
                 releaseControlsIfSettled()
             }
@@ -2098,6 +2115,8 @@ class GravityWatchViewModel(
             wheel!!.bars > 0 -> "Steering Heat On"
             else -> "Steering Heat Off"
         }
+        // The steering wheel request by its own name, for when it fails after the seats were set.
+        val wheelStep = if ((wheel?.bars ?: 0) > 0) "Steering Heat On" else "Steering Heat Off"
         executeConfirmedCommand(
             vehicle,
             actionLabel = label,
@@ -2128,7 +2147,14 @@ class GravityWatchViewModel(
                 )
             }
             if (wheel != null) {
-                repository.setSteeringWheelHeater(target, wheel)
+                try {
+                    repository.setSteeringWheelHeater(target, wheel)
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (err: Throwable) {
+                    // With the seats set, "Setting Seats & Wheel failed" would be wrong by half.
+                    throw if (seats != null) CommandStepFailed(wheelStep, err) else err
+                }
             }
         }
     }
