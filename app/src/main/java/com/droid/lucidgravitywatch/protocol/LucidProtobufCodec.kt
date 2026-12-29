@@ -85,9 +85,10 @@ object LucidProtobufCodec {
             return parseRawFields(bytes)
         }
 
-        fun getSubMessages(fieldNumber: Int): List<ProtoFieldMap> {
+        /** The first [limit] entries of a repeated message field. */
+        fun getSubMessages(fieldNumber: Int, limit: Int = Int.MAX_VALUE): List<ProtoFieldMap> {
             val list = bytesList[fieldNumber] ?: return emptyList()
-            return list.map { parseRawFields(it) }
+            return list.take(limit).map { parseRawFields(it) }
         }
     }
 
@@ -164,6 +165,13 @@ object LucidProtobufCodec {
 
     /** Largest message accepted after decompression. Real messages are a few kilobytes. */
     const val MAX_MESSAGE_BYTES = 1024 * 1024
+
+    /**
+     * Most cars taken from one account's list; the rest of a longer list is left out. An account
+     * has a handful. A reply of [MAX_MESSAGE_BYTES] could name hundreds of thousands, each one
+     * decoded and kept in memory, on a watch.
+     */
+    const val MAX_VEHICLES = 64
 
     /**
      * The message inside a gRPC frame. Throws [IllegalArgumentException] when the frame is cut
@@ -323,7 +331,7 @@ object LucidProtobufCodec {
         val firstName = profileSub?.getString(5).orEmpty()
         val lastName = profileSub?.getString(6).orEmpty()
 
-        val vehicles = root.getSubMessages(4).map { decodeVehicleMessage(it) }
+        val vehicles = root.getSubMessages(4, limit = MAX_VEHICLES).map { decodeVehicleMessage(it) }
 
         return DecodedLoginResult(
             session = LucidSession(
@@ -387,7 +395,7 @@ object LucidProtobufCodec {
         previous: (vehicleId: String) -> GravityVehicleSnapshot? = { null }
     ): List<GravityVehicleSnapshot> {
         val root = parseRawFields(bytes)
-        return root.getSubMessages(1).map { entry ->
+        return root.getSubMessages(1, limit = MAX_VEHICLES).map { entry ->
             val decoded = decodeVehicleMessage(entry)
             val known = previous(decoded.vehicleId) ?: return@map decoded
             val state = entry.getSubMessage(4)

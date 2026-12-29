@@ -909,4 +909,46 @@ class LucidProtobufCodecTest {
         }
         assertEquals(open, windows(3, 5, 5, 5, 5).windowState)
     }
+
+    @Test
+    fun vehicleLists_keepTheFirstSixtyFourCars_ofAReplyThatNamesMore() {
+        fun listOfOne(n: Int) = LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+            vehicleId = "veh-$n",
+            vin = "50EA1GBA7RA000001",
+            nickname = "Car $n"
+        )
+        // A repeated field is its entries one after the other: 70 lists of one car are one list of 70.
+        val seventy = (1..70).fold(ByteArray(0)) { all, n -> all + listOfOne(n) }
+
+        val listed = LucidProtobufCodec.decodeGetUserVehiclesResponse(seventy)
+
+        assertEquals(LucidProtobufCodec.MAX_VEHICLES, listed.size)
+        assertEquals((1..64).map { "veh-$it" }, listed.map { it.vehicleId })
+        // A list of exactly 64 is complete.
+        val sixtyFour = (1..64).fold(ByteArray(0)) { all, n -> all + listOfOne(n) }
+        assertEquals(64, LucidProtobufCodec.decodeGetUserVehiclesResponse(sixtyFour).size)
+
+        val login = LucidProtobufCodec.buildLoginResponseBytesForTest(
+            uid = "uid-1",
+            idToken = "token",
+            refreshToken = "refresh",
+            gigyaJwt = "jwt",
+            expiryTimeSec = 0,
+            email = "owner@lucidmotors.com",
+            firstName = "A",
+            lastName = "B",
+            vehicleId = "veh-1",
+            vin = "50EA1GBA7RA000001",
+            nickname = "Car 1"
+        )
+        val moreCars = (2..70).fold(ByteArray(0)) { all, n ->
+            val car = LucidProtobufCodec.parseRawFields(listOfOne(n)).bytesList.getValue(1).single()
+            all + LucidProtobufCodec.ProtoWriter().apply { writeBytesField(4, car) }.toByteArray()
+        }
+
+        val signedIn = LucidProtobufCodec.decodeLoginResponse(login + moreCars, LucidRegion.US)
+
+        assertEquals("token", signedIn.session.idToken)
+        assertEquals((1..64).map { "veh-$it" }, signedIn.vehicles.map { it.vehicleId })
+    }
 }
