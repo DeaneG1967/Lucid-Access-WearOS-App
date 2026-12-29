@@ -24,6 +24,7 @@ internal fun statusText(message: String): String {
     if (action.startsWith("Open: ")) return stringResource(R.string.ready_doors, action.removePrefix("Open: "))
     val key = when (action) {
         "Car asleep" -> R.string.status_car_asleep
+        "Status unknown" -> R.string.status_car_status_unknown
         "Reading car status" -> R.string.status_reading_car_status
         "Waking car" -> R.string.status_waking_car
         "Sending command" -> R.string.status_sending_command

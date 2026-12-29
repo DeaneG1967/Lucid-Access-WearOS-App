@@ -172,7 +172,10 @@ data class GravityWatchUiState(
                 !isVehicleReachable -> when {
                     isWakingVehicle -> "Waking car…"
                     vehicle.powerState == PowerState.SLEEP_UPDATE -> "Car updating"
-                    else -> "Car asleep"
+                    vehicle.powerState.isSleeping -> "Car asleep"
+                    // No power state in the report, or one this app does not know: that is not
+                    // "asleep". The line can be tapped to wake the car all the same.
+                    else -> "Status unknown"
                 }
                 else -> null
             }
@@ -196,7 +199,7 @@ data class GravityWatchUiState(
             }
         }
 
-    /** The car is asleep and nothing is trying to wake it: the user can ask for a wake-up. */
+    /** The car is asleep (or says nothing of its power state) and nothing is trying to wake it: the user can ask for a wake-up. */
     val canWakeManually: Boolean
         get() = activeVehicle != null && awaitingVehicleStateLabel == null && !isCommandPending &&
             hasFreshTelemetry && !isVehicleReachable && !isWakingVehicle

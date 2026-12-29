@@ -4090,4 +4090,62 @@ class GravityWatchViewModelTest {
             collector.cancel()
         }
     }
+
+    @Test
+    fun carThatReportsNoPowerState_isNotCalledAsleep_andCanStillBeWoken() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.UNKNOWN)
+            wakeOnOpenPref = false
+            wakeHasNoEffect = true
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            advanceTimeBy(10_000L)
+            runCurrent()
+
+            // Nothing says the car sleeps: the line does not claim it, and the controls stay frozen.
+            assertEquals("Status unknown", viewModel.uiState.value.controlsLockedReason)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+            assertEquals(0, repo.wakeCount)
+
+            // The tap-to-wake offer works as for a sleeping car.
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
+
+            // A car that does report a sleep state is still "asleep".
+            repo.snapshot = repo.snapshot.copy(powerState = PowerState.SLEEP)
+            advanceTimeBy(120_000L)
+            runCurrent()
+            assertEquals("Car asleep", viewModel.uiState.value.controlsLockedReason)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun carThatReportsNoPowerState_isWokenOnOpenLikeASleepingCar() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.UNKNOWN)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            advanceTimeBy(5_000L)
+            runCurrent()
+            assertEquals(PowerState.CLOUD_1, viewModel.uiState.value.activeVehicle?.powerState)
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
 }

@@ -1626,4 +1626,23 @@ class GravityWatchAppUiTest {
         car.value = car.value.copy(lockState = LockState.LOCKED)
         composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
     }
+
+    @Test
+    fun carWithUnknownPowerState_isNotShownAsAsleep_andTheLineStillWakesIt() {
+        val silent = sampleGravity.copy(powerState = PowerState.UNKNOWN)
+        var wakeRequests = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.HOME, silent),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onWakeVehicle = { wakeRequests++ }
+                )
+            }
+        }
+        composeTestRule.onNodeWithText("Car asleep · tap to wake").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Status unknown · tap to wake").assertIsDisplayed().performClick()
+        assertEquals(1, wakeRequests)
+    }
 }

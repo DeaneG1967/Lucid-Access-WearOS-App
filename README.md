@@ -163,7 +163,7 @@ The watch vibrates when the car confirms a command, and with a different pattern
 
 ### Sleeping cars
 
-A sleeping car does not take commands. With **Wake car on open** on, the app wakes the car when you open it, and tries up to three times. After that, or with the setting off, the status line reads "Car asleep · tap to wake". Tapping it sends a wake request, and with the setting on the app may follow it with up to three more of its own. A car that is installing a software update is not woken automatically: the status line reads "Car updating · tap to wake".
+A sleeping car does not take commands. With **Wake car on open** on, the app wakes the car when you open it, and tries up to three times. After that, or with the setting off, the status line reads "Car asleep · tap to wake". Tapping it sends a wake request, and with the setting on the app may follow it with up to three more of its own. A car that is installing a software update is not woken automatically: the status line reads "Car updating · tap to wake". A car that reports no power state at all is not called asleep: the line reads "Status unknown · tap to wake", and the app tries to wake it like a sleeping car.
 
 ## Security
 

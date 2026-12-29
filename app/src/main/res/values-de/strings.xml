@@ -106,6 +106,7 @@
     <string name="failed">Fehler</string>
     <string name="unconfirmed">Unbestätigt</string>
     <string name="status_car_asleep">Auto schläft</string>
+    <string name="status_car_status_unknown">Status unbekannt</string>
     <string name="status_reading_car_status">Status wird gelesen…</string>
     <string name="status_waking_car">Aufwecken…</string>
     <string name="status_sending_command">Senden…</string>
