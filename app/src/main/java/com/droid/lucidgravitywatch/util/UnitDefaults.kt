@@ -13,5 +13,9 @@ object UnitDefaults {
     fun usesMiles(locale: Locale = Locale.getDefault()): Boolean =
         locale.country.uppercase(Locale.ROOT) in MILES_REGIONS
 
+    fun usesPsi(locale: Locale = Locale.getDefault()): Boolean =
+        usesMiles(locale)
+
     const val KM_TO_MILES = 0.621371
+    const val BAR_TO_PSI = 14.503773773
 }

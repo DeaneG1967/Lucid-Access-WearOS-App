@@ -27,6 +27,10 @@ interface SessionStore {
     fun isMilesPreferred(): Boolean
     fun setMilesPreferred(miles: Boolean)
 
+    /** Tire pressure in PSI (else Bar). Until chosen, follows the watch's region. */
+    fun isPsiPreferred(): Boolean = UnitDefaults.usesPsi()
+    fun setPsiPreferred(psi: Boolean) {}
+
     /**
      * Whether commands that open the car up (unlock, frunk, trunk, vent windows, charge port)
      * need the watch to have a screen lock. On by default.
@@ -198,6 +202,17 @@ class SharedPreferencesSessionStore(
         prefs.edit { putBoolean(KEY_USE_MILES, miles) }
     }
 
+    override fun isPsiPreferred(): Boolean =
+        if (prefs.contains(KEY_USE_PSI)) {
+            prefs.getBoolean(KEY_USE_PSI, true)
+        } else {
+            UnitDefaults.usesPsi(locale())
+        }
+
+    override fun setPsiPreferred(psi: Boolean) {
+        prefs.edit { putBoolean(KEY_USE_PSI, psi) }
+    }
+
     override fun isScreenLockRequired(): Boolean = prefs.getBoolean(KEY_REQUIRE_SCREEN_LOCK, true)
 
     override fun setScreenLockRequired(required: Boolean) {
@@ -259,6 +274,7 @@ class SharedPreferencesSessionStore(
         private const val KEY_SELECTED_VEHICLE_ID = "selected_vehicle_id"
         private const val KEY_USE_FAHRENHEIT = "use_fahrenheit"
         private const val KEY_USE_MILES = "use_miles"
+        private const val KEY_USE_PSI = "use_psi"
         private const val KEY_REQUIRE_SCREEN_LOCK = "require_screen_lock"
         private const val KEY_SEEN_WITHOUT_SCREEN_LOCK = "seen_without_screen_lock"
         private const val KEY_WAKE_ON_OPEN = "wake_on_open"
@@ -336,6 +352,14 @@ class InMemorySessionStore : SessionStore {
 
     override fun setMilesPreferred(miles: Boolean) {
         useMiles = miles
+    }
+
+    private var usePsi: Boolean = true
+
+    override fun isPsiPreferred(): Boolean = usePsi
+
+    override fun setPsiPreferred(psi: Boolean) {
+        usePsi = psi
     }
 
     override fun isScreenLockRequired(): Boolean = requireScreenLock

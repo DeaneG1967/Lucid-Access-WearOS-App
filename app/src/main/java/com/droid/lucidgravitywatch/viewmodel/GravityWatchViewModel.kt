@@ -87,6 +87,8 @@ data class GravityWatchUiState(
     val useFahrenheit: Boolean = true,
     /** Distances in miles, else kilometres. */
     val useMiles: Boolean = true,
+    /** Tire pressure in PSI, else Bar. */
+    val usePsi: Boolean = true,
     /** Opening commands (unlock, frunk, trunk, vent windows, charge port) need a watch screen lock. */
     val requireScreenLock: Boolean = true,
     /** Newest first, for this vehicle and this session only. Never persisted or logged. */
@@ -564,11 +566,13 @@ class GravityWatchViewModel(
         val wakeOnOpen = repository.isWakeOnOpenEnabled()
         _uiState.update { it.copy(privateSurfaces = repository.privateSurfaces()) }
         val useMiles = repository.isMilesPreferred()
+        val usePsi = repository.isPsiPreferred()
         if (session == null) {
             _uiState.update {
                 it.copy(
                     useFahrenheit = useF,
                     useMiles = useMiles,
+                    usePsi = usePsi,
                     requireScreenLock = requireLock,
                     wakeOnOpen = wakeOnOpen
                 )
@@ -583,6 +587,7 @@ class GravityWatchViewModel(
                 selectedRegion = session.region,
                 useFahrenheit = useF,
                 useMiles = useMiles,
+                usePsi = usePsi,
                 requireScreenLock = requireLock,
                 wakeOnOpen = wakeOnOpen,
                 userEmail = session.userEmail,
@@ -1220,6 +1225,13 @@ class GravityWatchViewModel(
         val next = !_uiState.value.useMiles
         repository.setMilesPreferred(next)
         _uiState.update { it.copy(useMiles = next) }
+    }
+
+    /** Switches tire pressure between PSI and Bar. */
+    fun togglePressureUnit() {
+        val next = !_uiState.value.usePsi
+        repository.setPsiPreferred(next)
+        _uiState.update { it.copy(usePsi = next) }
     }
 
     /** Turns privacy mode (nothing about the car on the tile or the complication) on or off. */
@@ -2267,6 +2279,7 @@ class GravityWatchViewModel(
             selectedRegion = _uiState.value.selectedRegion,
             useFahrenheit = repository.isFahrenheitPreferred(),
             useMiles = repository.isMilesPreferred(),
+            usePsi = repository.isPsiPreferred(),
             requireScreenLock = repository.isScreenLockRequired(),
             privateSurfaces = repository.privateSurfaces(),
             wakeOnOpen = repository.isWakeOnOpenEnabled()

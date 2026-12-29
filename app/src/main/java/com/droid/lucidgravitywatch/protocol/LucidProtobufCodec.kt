@@ -41,6 +41,9 @@ object LucidProtobufCodec {
     /** Cabin/outside temperatures outside this range are placeholders, not readings. */
     private val PLAUSIBLE_TEMP_C = -50.0..80.0
 
+    /** Tire pressures (in bar) outside this range are zero/placeholders, not readings. */
+    private val PLAUSIBLE_TIRE_PRESSURE_BAR = 0.1..10.0
+
     /**
      * WindowPositionStatus values that count as open: below the short drop (the small drop
      * frameless windows make when a door opens), vent drop, long drop, fully open, hard stop down,
@@ -73,6 +76,17 @@ object LucidProtobufCodec {
         fun getDouble(fieldNumber: Int, default: Double = 0.0, ifNotFinite: Double = default): Double {
             val bits = fixed64s[fieldNumber]?.lastOrNull() ?: return default
             return Double.fromBits(bits).takeIf { it.isFinite() } ?: ifNotFinite
+        }
+
+        /** Reads a floating-point field encoded as either proto `double` (fixed64) or `float` (fixed32). */
+        fun getFloatOrDouble(fieldNumber: Int, default: Double = Double.NaN, ifNotFinite: Double = default): Double {
+            fixed64s[fieldNumber]?.lastOrNull()?.let { bits ->
+                return Double.fromBits(bits).takeIf { it.isFinite() } ?: ifNotFinite
+            }
+            fixed32s[fieldNumber]?.lastOrNull()?.let { bits ->
+                return Float.fromBits(bits).toDouble().takeIf { it.isFinite() } ?: ifNotFinite
+            }
+            return default
         }
 
         fun getString(fieldNumber: Int, default: String = ""): String {
@@ -132,6 +146,14 @@ object LucidProtobufCodec {
             writeTag(fieldNumber, WIRE_FIXED64)
             val buf = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
             buf.putLong(value.toRawBits())
+            out.write(buf.array())
+        }
+
+        fun writeFloatField(fieldNumber: Int, value: Float) {
+            if (value == 0f) return
+            writeTag(fieldNumber, WIRE_FIXED32)
+            val buf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(value.toRawBits())
             out.write(buf.array())
         }
 
@@ -497,7 +519,14 @@ object LucidProtobufCodec {
             )
         }
         if (missing(6)) {
-            merged = merged.copy(odometerKm = previous.odometerKm, softwareVersion = previous.softwareVersion)
+            merged = merged.copy(
+                odometerKm = previous.odometerKm,
+                softwareVersion = previous.softwareVersion,
+                frontLeftTirePressureBar = previous.frontLeftTirePressureBar,
+                frontRightTirePressureBar = previous.frontRightTirePressureBar,
+                rearLeftTirePressureBar = previous.rearLeftTirePressureBar,
+                rearRightTirePressureBar = previous.rearRightTirePressureBar
+            )
         }
         if (missing(8)) {
             merged = merged.copy(
@@ -626,6 +655,13 @@ object LucidProtobufCodec {
         }
 
         val odometerKm = chassis?.getDouble(1) ?: 0.0
+        fun ProtoFieldMap?.tirePressureBar(field: Int): Double =
+            (this?.getFloatOrDouble(field, default = Double.NaN) ?: Double.NaN)
+                .takeIf { it in PLAUSIBLE_TIRE_PRESSURE_BAR } ?: Double.NaN
+        val frontLeftTirePressureBar = chassis.tirePressureBar(2)
+        val frontRightTirePressureBar = chassis.tirePressureBar(3)
+        val rearLeftTirePressureBar = chassis.tirePressureBar(4)
+        val rearRightTirePressureBar = chassis.tirePressureBar(5)
         // Gear and speed say whether the car is being driven. Both are read from this report
         // alone: an old gear must never vouch for a car that has since driven off.
         val gearPosition = GearPosition.fromProto(state?.getInt(20) ?: 0)
@@ -720,6 +756,10 @@ object LucidProtobufCodec {
             softwareVersion = softwareVersion,
             gearPosition = gearPosition,
             speedMps = speedMps,
+            frontLeftTirePressureBar = frontLeftTirePressureBar,
+            frontRightTirePressureBar = frontRightTirePressureBar,
+            rearLeftTirePressureBar = rearLeftTirePressureBar,
+            rearRightTirePressureBar = rearRightTirePressureBar,
             lastUpdatedMs = lastUpdatedMs,
             hasBatteryReading = hasBatteryReading,
             // The same test keepSectionsMissingFrom uses for a section that was left out.

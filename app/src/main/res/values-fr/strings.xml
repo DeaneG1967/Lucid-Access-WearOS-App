@@ -17,6 +17,7 @@
     <string name="ui_settings">RÉGLAGES</string>
     <string name="ui_temperature">Température</string>
     <string name="ui_distance">Distance</string>
+    <string name="ui_pressure">Pression</string>
     <string name="ui_polling">Suivi</string>
     <string name="ui_watch_lock_needed">Exiger un code</string>
     <string name="ui_to_unlock_or_open_the_car">pour déverrouiller ou ouvrir</string>
@@ -171,6 +172,7 @@
     <string name="fully_closed">Fermée</string>
     <string name="reversed">Inversion</string>
     <string name="window_position">VITRES</string>
+    <string name="tire_pressure">PRESSION DES PNEUS</string>
     <string name="part_open">Partielle</string>
     <string name="privacy">Mode privé</string>
     <string name="privacy_detail">masquer les données sur la tuile et le cadran</string>

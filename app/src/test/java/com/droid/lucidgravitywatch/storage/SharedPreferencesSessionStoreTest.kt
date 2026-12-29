@@ -225,20 +225,26 @@ class SharedPreferencesSessionStoreTest {
 
         assertTrue(storeIn(java.util.Locale.US).isFahrenheitPreferred())
         assertTrue(storeIn(java.util.Locale.US).isMilesPreferred())
-        // United Kingdom: miles and Celsius
+        assertTrue(storeIn(java.util.Locale.US).isPsiPreferred())
+        // United Kingdom: miles, PSI, and Celsius
         assertFalse(storeIn(java.util.Locale.UK).isFahrenheitPreferred())
         assertTrue(storeIn(java.util.Locale.UK).isMilesPreferred())
+        assertTrue(storeIn(java.util.Locale.UK).isPsiPreferred())
         assertFalse(storeIn(java.util.Locale.GERMANY).isFahrenheitPreferred())
         assertFalse(storeIn(java.util.Locale.GERMANY).isMilesPreferred())
+        assertFalse(storeIn(java.util.Locale.GERMANY).isPsiPreferred())
 
         val german = storeIn(java.util.Locale.GERMANY)
         german.setMilesPreferred(true)
         german.setFahrenheitPreferred(true)
+        german.setPsiPreferred(true)
         assertTrue(storeIn(java.util.Locale.GERMANY).isMilesPreferred())
         assertTrue(storeIn(java.util.Locale.GERMANY).isFahrenheitPreferred())
+        assertTrue(storeIn(java.util.Locale.GERMANY).isPsiPreferred())
         // ...and it survives a sign-out.
         german.clearSession()
         assertTrue(german.isMilesPreferred())
+        assertTrue(german.isPsiPreferred())
     }
 
     @Test

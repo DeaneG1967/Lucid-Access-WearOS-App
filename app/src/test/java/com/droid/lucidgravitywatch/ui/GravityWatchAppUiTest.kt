@@ -976,6 +976,46 @@ class GravityWatchAppUiTest {
     }
 
     @Test
+    fun detailsPage_displaysTirePressuresInPsiOrBar_andShowsDashesWhenUnknown() {
+        val vehicle = sampleGravity.copy(
+            frontLeftTirePressureBar = 3.45,
+            frontRightTirePressureBar = 3.52,
+            rearLeftTirePressureBar = Double.NaN,
+            rearRightTirePressureBar = 0.0
+        )
+        val state = mutableStateOf(dashboardState(WatchPage.SETTINGS, vehicle).copy(usePsi = true))
+        var pressureToggles = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onTogglePressureUnit = { pressureToggles++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("tire_fl").performScrollTo().assertTextEquals("Front left", "50 PSI")
+        composeTestRule.onNodeWithTag("tire_fr").performScrollTo().assertTextEquals("Front right", "51 PSI")
+        composeTestRule.onNodeWithTag("tire_rl").performScrollTo().assertTextEquals("Rear left", "--")
+        composeTestRule.onNodeWithTag("tire_rr").performScrollTo().assertTextEquals("Rear right", "--")
+
+        composeTestRule.onNodeWithTag("settings_pressure_unit").performScrollTo()
+            .assertTextEquals("Pressure", "PSI")
+            .performClick()
+        assertEquals(1, pressureToggles)
+
+        state.value = state.value.copy(usePsi = false)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_pressure_unit").performScrollTo().assertTextEquals("Pressure", "Bar")
+        composeTestRule.onNodeWithTag("tire_fl").performScrollTo().assertTextEquals("Front left", "3.45 Bar")
+        composeTestRule.onNodeWithTag("tire_fr").performScrollTo().assertTextEquals("Front right", "3.52 Bar")
+        composeTestRule.onNodeWithTag("tire_rl").performScrollTo().assertTextEquals("Rear left", "--")
+        composeTestRule.onNodeWithTag("tire_rr").performScrollTo().assertTextEquals("Rear right", "--")
+    }
+
+    @Test
     fun detailsPage_batteryPreconditioning_isAControlOnlyWhileTheCarCanBeControlled() {
         val state = mutableStateOf(dashboardState(WatchPage.SETTINGS))
         var preconToggles = 0

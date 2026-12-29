@@ -58,6 +58,10 @@ interface LucidVehicleRepository {
     fun isMilesPreferred(): Boolean = true
     fun setMilesPreferred(miles: Boolean) {}
 
+    /** See [SessionStore.isPsiPreferred]. */
+    fun isPsiPreferred(): Boolean = true
+    fun setPsiPreferred(psi: Boolean) {}
+
     /** See [SessionStore.isScreenLockRequired]. */
     fun isScreenLockRequired(): Boolean = true
     fun setScreenLockRequired(required: Boolean) {}
@@ -314,6 +318,12 @@ class LucidCloudVehicleRepository(
         sessionStore.setMilesPreferred(miles)
         // The tile shows the range in this unit.
         vehicleStateObserver?.onDisplayPreferenceChanged()
+    }
+
+    override fun isPsiPreferred(): Boolean = sessionStore.isPsiPreferred()
+
+    override fun setPsiPreferred(psi: Boolean) {
+        sessionStore.setPsiPreferred(psi)
     }
 
     override fun isScreenLockRequired(): Boolean = sessionStore.isScreenLockRequired()
@@ -1064,6 +1074,10 @@ class LucidCloudVehicleRepository(
             steeringHeaterLevel = SteeringWheelHeaterLevel.OFF,
             odometerKm = 2400.0,
             softwareVersion = "2.5.12",
+            frontLeftTirePressureBar = 3.45,
+            frontRightTirePressureBar = 3.45,
+            rearLeftTirePressureBar = 3.52,
+            rearRightTirePressureBar = 3.52,
             lastUpdatedMs = System.currentTimeMillis()
         )
 

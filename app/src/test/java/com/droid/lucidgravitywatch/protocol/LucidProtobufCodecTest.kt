@@ -951,4 +951,66 @@ class LucidProtobufCodecTest {
         assertEquals("token", signedIn.session.idToken)
         assertEquals((1..64).map { "veh-$it" }, signedIn.vehicles.map { it.vehicleId })
     }
+
+    @Test
+    fun chassisTirePressures_decodeBothDoubleAndFloat_ignoreInvalid_andCarryOverWhenChassisMissing() {
+        val base = LucidProtobufCodec.decodeGetUserVehiclesResponse(
+            LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+                vehicleId = "v-1", vin = "50EA1GBA7RA000001", nickname = "GT", modelCode = 2, powerCode = 9, lockCode = 2
+            )
+        ).single()
+
+        fun decodeWithChassis(chassisBytes: ByteArray?): GravityVehicleSnapshot {
+            val state = LucidProtobufCodec.ProtoWriter().apply {
+                writeIntField(2, 9)
+                writeVarintField(5, 1792113060000L)
+                if (chassisBytes != null) writeBytesField(6, chassisBytes)
+            }.toByteArray()
+            val reply = LucidProtobufCodec.ProtoWriter().apply {
+                writeStringField(1, "v-1")
+                writeBytesField(2, state)
+            }.toByteArray()
+            return LucidProtobufCodec.decodeGetVehicleStateResponse(reply, base)
+        }
+
+        // Proto double (fixed64) readings, plus 0.0 and out-of-range placeholder
+        val doubleChassis = LucidProtobufCodec.ProtoWriter().apply {
+            writeDoubleField(1, 1500.0)
+            writeDoubleField(2, 3.45)
+            writeDoubleField(3, 3.52)
+            writeDoubleField(5, 255.0) // invalid placeholder
+        }.toByteArray()
+        val fromDouble = decodeWithChassis(doubleChassis)
+        assertEquals(3.45, fromDouble.frontLeftTirePressureBar, 0.001)
+        assertEquals(3.52, fromDouble.frontRightTirePressureBar, 0.001)
+        assertTrue(fromDouble.rearLeftTirePressureBar.isNaN())
+        assertTrue(fromDouble.rearRightTirePressureBar.isNaN())
+
+        // Proto float (fixed32) readings
+        val floatChassis = LucidProtobufCodec.ProtoWriter().apply {
+            writeDoubleField(1, 1500.0)
+            writeFloatField(2, 3.40f)
+            writeFloatField(3, 3.42f)
+            writeFloatField(4, 3.50f)
+            writeFloatField(5, 3.55f)
+        }.toByteArray()
+        val fromFloat = decodeWithChassis(floatChassis)
+        assertEquals(3.40, fromFloat.frontLeftTirePressureBar, 0.001)
+        assertEquals(3.42, fromFloat.frontRightTirePressureBar, 0.001)
+        assertEquals(3.50, fromFloat.rearLeftTirePressureBar, 0.001)
+        assertEquals(3.55, fromFloat.rearRightTirePressureBar, 0.001)
+
+        // Missing ChassisState section preserves previous readings
+        val partialState = LucidProtobufCodec.ProtoWriter().apply {
+            writeIntField(2, 9)
+            writeVarintField(5, 1792113090000L)
+        }.toByteArray()
+        val partialReply = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "v-1")
+            writeBytesField(2, partialState)
+        }.toByteArray()
+        val carried = LucidProtobufCodec.decodeGetVehicleStateResponse(partialReply, fromFloat)
+        assertEquals(3.40, carried.frontLeftTirePressureBar, 0.001)
+        assertEquals(3.55, carried.rearRightTirePressureBar, 0.001)
+    }
 }

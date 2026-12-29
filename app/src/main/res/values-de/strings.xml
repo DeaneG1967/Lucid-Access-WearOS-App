@@ -17,6 +17,7 @@
     <string name="ui_settings">OPTIONEN</string>
     <string name="ui_temperature">Temperatur</string>
     <string name="ui_distance">Distanz</string>
+    <string name="ui_pressure">Druck</string>
     <string name="ui_polling">Abfrage</string>
     <string name="ui_watch_lock_needed">Sperre nötig</string>
     <string name="ui_to_unlock_or_open_the_car">zum Entriegeln oder Öffnen</string>
@@ -171,6 +172,7 @@
     <string name="fully_closed">Zu</string>
     <string name="reversed">Umkehr</string>
     <string name="window_position">FENSTER</string>
+    <string name="tire_pressure">REIFENDRUCK</string>
     <string name="part_open">Teiloffen</string>
     <string name="privacy">Privatmodus</string>
     <string name="privacy_detail">Daten auf Kachel und Zifferblatt ausblenden</string>

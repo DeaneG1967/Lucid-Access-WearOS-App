@@ -509,7 +509,12 @@ data class GravityVehicleSnapshot(
     /** The gear this report names; never carried over from an earlier report. */
     val gearPosition: GearPosition = GearPosition.UNKNOWN,
     /** Speed in metres per second, NaN when this report has none (a car at rest sends none). */
-    val speedMps: Double = Double.NaN
+    val speedMps: Double = Double.NaN,
+    /** Tire pressures in bar as reported by ChassisState; NaN when unknown or not reported. */
+    val frontLeftTirePressureBar: Double = Double.NaN,
+    val frontRightTirePressureBar: Double = Double.NaN,
+    val rearLeftTirePressureBar: Double = Double.NaN,
+    val rearRightTirePressureBar: Double = Double.NaN
 ) {
     /**
      * The car is being driven, or may be: it reports a speed, a gear other than Park, or it is

@@ -57,6 +57,7 @@ import com.droid.lucidgravitywatch.viewmodel.GravityWatchUiState
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /**
@@ -71,6 +72,7 @@ internal fun SettingsPage(
     onSetBatteryPrecon: (Boolean) -> Unit,
     onToggleTemperatureUnit: () -> Unit,
     onToggleDistanceUnit: () -> Unit,
+    onTogglePressureUnit: () -> Unit = {},
     onToggleScreenLockRequired: () -> Unit,
     onTogglePrivacy: () -> Unit = {},
     onToggleWakeOnOpen: () -> Unit,
@@ -108,6 +110,11 @@ internal fun SettingsPage(
                     }
                     InfoRow(stringResource(labels[index]), stringResource(value), "window_$index")
                 }
+                SectionLabel(stringResource(R.string.tire_pressure))
+                InfoRow(stringResource(R.string.window_fl), formatTirePressure(vehicle.frontLeftTirePressureBar, uiState.usePsi), "tire_fl")
+                InfoRow(stringResource(R.string.window_fr), formatTirePressure(vehicle.frontRightTirePressureBar, uiState.usePsi), "tire_fr")
+                InfoRow(stringResource(R.string.window_rl), formatTirePressure(vehicle.rearLeftTirePressureBar, uiState.usePsi), "tire_rl")
+                InfoRow(stringResource(R.string.window_rr), formatTirePressure(vehicle.rearRightTirePressureBar, uiState.usePsi), "tire_rr")
                 if (vehicle.softwareVersion.isNotBlank()) {
                     InfoRow(stringResource(R.string.ui_software), vehicle.softwareVersion, "details_software")
                 }
@@ -147,6 +154,13 @@ internal fun SettingsPage(
                 enabled = true,
                 onClick = onToggleDistanceUnit,
                 testTag = "settings_distance_unit"
+            )
+            ValueRow(
+                label = stringResource(R.string.ui_pressure),
+                value = if (uiState.usePsi) "PSI" else "Bar",
+                enabled = true,
+                onClick = onTogglePressureUnit,
+                testTag = "settings_pressure_unit"
             )
             ToggleRow(
                 label = stringResource(R.string.ui_watch_lock_needed),
@@ -240,6 +254,16 @@ internal fun formatDistance(km: Double, useMiles: Boolean): String {
     if (!km.isFinite() || km <= 0.0) return "--"
     val value = if (useMiles) km * UnitDefaults.KM_TO_MILES else km
     return "%,d %s".format(Locale.getDefault(), value.roundToLong(), if (useMiles) "mi" else "km")
+}
+
+/** A tire pressure the car reports in bar, in the user's unit. Non-positive or non-finite means unknown. */
+internal fun formatTirePressure(bar: Double, usePsi: Boolean): String {
+    if (!bar.isFinite() || bar <= 0.0) return "--"
+    return if (usePsi) {
+        "%d PSI".format(Locale.getDefault(), (bar * UnitDefaults.BAR_TO_PSI).roundToInt())
+    } else {
+        "%.2f Bar".format(Locale.getDefault(), bar)
+    }
 }
 
 /**

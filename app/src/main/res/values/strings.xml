@@ -17,6 +17,7 @@
     <string name="ui_settings">SETTINGS</string>
     <string name="ui_temperature">Temperature</string>
     <string name="ui_distance">Distance</string>
+    <string name="ui_pressure">Pressure</string>
     <string name="ui_polling">Polling</string>
     <string name="ui_watch_lock_needed">Watch lock needed</string>
     <string name="ui_to_unlock_or_open_the_car">to unlock or open the car</string>
@@ -171,6 +172,7 @@
     <string name="fully_closed">Closed</string>
     <string name="reversed">Reversing</string>
     <string name="window_position">WINDOWS</string>
+    <string name="tire_pressure">TIRE PRESSURE</string>
     <string name="part_open">Partly open</string>
     <string name="privacy">Privacy mode</string>
     <string name="privacy_detail">hide Tile and watch face data</string>
