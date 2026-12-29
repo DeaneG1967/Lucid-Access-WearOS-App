@@ -390,6 +390,10 @@ data class LucidSession(
     }
 }
 
+enum class WindowState(val label: String) {
+    UNKNOWN("Unknown"), OPEN("Open"), CLOSED("Closed"), PARTIAL("Partial"), ERROR("Error")
+}
+
 data class GravityVehicleSnapshot(
     val vehicleId: String,
     val vin: String,
@@ -441,8 +445,9 @@ data class GravityVehicleSnapshot(
     val passengerSeatVentMode: SeatClimateMode = SeatClimateMode.OFF,
     /** From the vehicle config: the front seats are ventilated (cooled). */
     val hasVentilatedFrontSeats: Boolean = false,
-    /** Any side window is open (vented or lower); see LucidProtobufCodec for the positions counted. */
-    val windowsOpen: Boolean = false,
+    val windowState: WindowState = WindowState.UNKNOWN,
+    /** Left front, left rear, right front, right rear. Empty if individual readings are absent. */
+    val windowPositions: List<WindowState> = emptyList(),
     /**
      * The most AC current available, in amps (0 when not reported): on an Air with an 80 A charger
      * this stayed 80 while the charge rate was set lower.
@@ -451,6 +456,8 @@ data class GravityVehicleSnapshot(
     /** The charge rate: the active session's AC current limit in amps, as set (0 when not reported). */
     val sessionAcCurrentLimitAmps: Int = 0
 ) {
+    val windowsOpen: Boolean get() = windowState == WindowState.OPEN || windowState == WindowState.PARTIAL
+
     val seatClimate: SeatClimateSettings
         get() = SeatClimateSettings(
             driverHeat = driverSeatHeatMode,

@@ -8,6 +8,7 @@ import com.droid.lucidgravitywatch.model.BatteryPreconStatus
 import com.droid.lucidgravitywatch.model.ChargeState
 import com.droid.lucidgravitywatch.model.DefrostState
 import com.droid.lucidgravitywatch.model.DoorState
+import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.model.ClimateSeat
 import com.droid.lucidgravitywatch.model.LockState
@@ -1485,7 +1486,7 @@ class GravityWatchViewModel(
             current,
             actionLabel = if (vent) "Cracking Windows" else "Closing Windows",
             expectation = "windows ${if (vent) "open" else "closed"}",
-            isMet = { it.windowsOpen == vent }
+            isMet = { it.windowState == (if (vent) WindowState.OPEN else WindowState.CLOSED) }
         ) { vehicle ->
             repository.setAllWindows(vehicle, vent)
         }

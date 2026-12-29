@@ -15,6 +15,7 @@ import com.droid.lucidgravitywatch.model.PowerState
 import com.droid.lucidgravitywatch.model.SeatClimateMode
 import com.droid.lucidgravitywatch.model.SteeringHeaterStatus
 import com.droid.lucidgravitywatch.model.SteeringWheelHeaterLevel
+import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.model.VehicleModel
 import com.droid.lucidgravitywatch.model.WalkawayState
 import com.droid.lucidgravitywatch.network.GRPC_UNAUTHENTICATED
@@ -670,7 +671,7 @@ class LucidCloudVehicleRepository(
             )
         )
         val updated = vehicle.copy(
-            windowsOpen = vent,
+            windowState = if (vent) WindowState.OPEN else WindowState.CLOSED,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,
             lastUpdatedMs = System.currentTimeMillis()
         )

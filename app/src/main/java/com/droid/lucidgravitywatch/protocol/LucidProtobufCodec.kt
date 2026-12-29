@@ -15,6 +15,7 @@ import com.droid.lucidgravitywatch.model.PowerState
 import com.droid.lucidgravitywatch.model.SeatClimateMode
 import com.droid.lucidgravitywatch.model.SteeringHeaterStatus
 import com.droid.lucidgravitywatch.model.SteeringWheelHeaterLevel
+import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.model.VehicleModel
 import com.droid.lucidgravitywatch.model.WalkawayState
 import java.io.ByteArrayInputStream
@@ -452,8 +453,7 @@ object LucidProtobufCodec {
                 frontLeftDoor = previous.frontLeftDoor,
                 frontRightDoor = previous.frontRightDoor,
                 rearLeftDoor = previous.rearLeftDoor,
-                rearRightDoor = previous.rearRightDoor,
-                windowsOpen = previous.windowsOpen
+                rearRightDoor = previous.rearRightDoor
             )
         }
         if (missing(6)) {
@@ -563,8 +563,24 @@ object LucidProtobufCodec {
         val chargePortState = DoorState.fromProto(body?.getInt(8) ?: 0)
         val walkawayState = WalkawayState.fromProto(body?.getInt(9) ?: 0)
         val windowPositions = body?.getSubMessage(16)
-        val windowsOpen = (body?.getInt(14) ?: 0) == 2 || // ALL_WINDOW_POSITION_OPEN
-            (1..4).any { (windowPositions?.getInt(it) ?: 0) in OPEN_WINDOW_STATUSES }
+        val positions = windowPositions?.let { fields ->
+            (1..4).map { index ->
+                when (fields.getInt(index)) {
+                    1 -> WindowState.CLOSED
+                    in OPEN_WINDOW_STATUSES -> WindowState.OPEN
+                    else -> WindowState.UNKNOWN
+                }
+            }
+        }.orEmpty()
+        // Never inherit confirmation evidence from a previous report.
+        val aggregate = body?.getInt(14)
+        val windowState = when {
+            aggregate == 4 -> WindowState.ERROR
+            positions.contains(WindowState.OPEN) && positions.any { it != WindowState.OPEN } -> WindowState.PARTIAL
+            positions.contains(WindowState.OPEN) || aggregate == 2 -> WindowState.OPEN
+            aggregate == 3 || positions.count { it == WindowState.CLOSED } == 4 -> WindowState.CLOSED
+            else -> WindowState.UNKNOWN
+        }
 
         val odometerKm = chassis?.getDouble(1) ?: 0.0
         val softwareVersion = chassis?.getString(16).orEmpty()
@@ -648,7 +664,8 @@ object LucidProtobufCodec {
             hasHeatedRearSeats = hasHeatedRearSeats,
             passengerSeatVentMode = passengerSeatVentMode,
             hasVentilatedFrontSeats = hasVentilatedFrontSeats,
-            windowsOpen = windowsOpen,
+            windowState = windowState,
+            windowPositions = positions,
             odometerKm = odometerKm,
             softwareVersion = softwareVersion,
             lastUpdatedMs = lastUpdatedMs

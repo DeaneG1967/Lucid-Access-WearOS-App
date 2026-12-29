@@ -73,7 +73,7 @@ internal fun SettingsPage(
                 InfoRow("Range", formatDistance(vehicle.remainingRangeKm, uiState.useMiles), "details_range")
                 InfoRow("Odometer", formatDistance(vehicle.odometerKm, uiState.useMiles), "details_odometer")
                 InfoRow("Doors", describeDoors(vehicle), "details_doors")
-                InfoRow("Windows", if (vehicle.windowsOpen) "Open" else "Closed", "details_windows")
+                InfoRow("Windows", vehicle.windowState.label, "details_windows")
                 if (vehicle.softwareVersion.isNotBlank()) {
                     InfoRow("Software", vehicle.softwareVersion, "details_software")
                 }

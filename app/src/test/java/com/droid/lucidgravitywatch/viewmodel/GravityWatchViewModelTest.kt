@@ -15,6 +15,7 @@ import com.droid.lucidgravitywatch.model.SeatClimateKind
 import com.droid.lucidgravitywatch.model.SeatClimateMode
 import com.droid.lucidgravitywatch.model.SteeringHeaterStatus
 import com.droid.lucidgravitywatch.model.SteeringWheelHeaterLevel
+import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.model.VehicleModel
 import com.droid.lucidgravitywatch.model.WalkawayState
 import com.droid.lucidgravitywatch.network.LucidApiException
@@ -302,12 +303,13 @@ class GravityWatchViewModelTest {
             return snapshot
         }
 
+        var windowReply: GravityVehicleSnapshot? = null
         override suspend fun setAllWindows(
             vehicle: GravityVehicleSnapshot,
             vent: Boolean
         ): GravityVehicleSnapshot {
             windowCommandsSent += vent
-            snapshot = snapshot.copy(windowsOpen = vent)
+            snapshot = windowReply ?: snapshot.copy(windowState = if (vent) WindowState.OPEN else WindowState.CLOSED)
             return snapshot
         }
 
@@ -1845,7 +1847,7 @@ class GravityWatchViewModelTest {
         repo.snapshot = repo.snapshot.copy(
             lockState = LockState.UNLOCKED,
             frunkState = DoorState.OPEN,
-            windowsOpen = true
+            windowState = WindowState.OPEN
         )
         viewModel.refreshVehicles()
         advanceUntilIdle()
@@ -2717,5 +2719,22 @@ class GravityWatchViewModelTest {
         assertEquals(48, GravityWatchViewModel.maxChargeCurrentAmps(car.copy(acCurrentLimitAmps = 48)))
         assertEquals(80, GravityWatchViewModel.maxChargeCurrentAmps(car.copy(acCurrentLimitAmps = 0)))
         assertEquals(80, GravityWatchViewModel.maxChargeCurrentAmps(car.copy(acCurrentLimitAmps = 96)))
+    }
+
+    @Test fun missingWindowPositionsCannotConfirmClose() = runTest {
+        val repo = awakeUnlockableRepo()
+        repo.snapshot = repo.snapshot.copy(windowState = WindowState.OPEN)
+        val vm = GravityWatchViewModel(repo)
+        vm.login("test@example.com", "fake")
+        runCurrent()
+        val codec = com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
+        val response = codec.buildGetVehicleStateResponseBytesForTest(repo.snapshot.vehicleId)
+        val decoded = codec.decodeGetVehicleStateResponse(response, repo.snapshot)
+        repo.windowReply = decoded
+        vm.setAllWindows(false)
+        runCurrent()
+        assertEquals(WindowState.UNKNOWN, decoded.windowState)
+        assertEquals(listOf(false), repo.windowCommandsSent)
+        assertNotNull("await explicit window evidence", vm.uiState.value.awaitingVehicleStateLabel)
     }
 }

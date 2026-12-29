@@ -84,6 +84,7 @@ import androidx.wear.compose.material3.Text
 import com.droid.lucidgravitywatch.R
 import com.droid.lucidgravitywatch.model.DoorState
 import com.droid.lucidgravitywatch.model.ChargeState
+import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.model.ClimateSeat
 import com.droid.lucidgravitywatch.model.SeatClimateKind
@@ -276,8 +277,8 @@ internal fun ClimatePage(
                 // Windows stand apart: not climate, and opening them is a security risk. Like the
                 // lock, closing is one tap and venting asks first.
                 WindowsPill(
-                    open = vehicle.windowsOpen,
-                    enabled = controlsEnabled,
+                    state = vehicle.windowState,
+                    enabled = controlsEnabled && vehicle.windowState in setOf(WindowState.OPEN, WindowState.PARTIAL, WindowState.CLOSED),
                     onClick = { if (vehicle.windowsOpen) onSetAllWindows(false) else confirmVent = true }
                 )
             }
@@ -1040,7 +1041,8 @@ private fun SplitCapsule(halves: List<CapsuleHalf>, enabled: Boolean) =
  * amber with "Open" while any window is open.
  */
 @Composable
-private fun WindowsPill(open: Boolean, enabled: Boolean, onClick: () -> Unit) = key(enabled, open) {
+private fun WindowsPill(state: WindowState, enabled: Boolean, onClick: () -> Unit) = key(enabled, state) {
+    val open = state == WindowState.OPEN || state == WindowState.PARTIAL
     val shape = RoundedCornerShape(18.dp)
     val color = (if (open) StatusYellow else LucidPlatinum).dimmedUnless(enabled)
     Row(
@@ -1050,7 +1052,7 @@ private fun WindowsPill(open: Boolean, enabled: Boolean, onClick: () -> Unit) = 
             .border(1.dp, (if (open) StatusYellow else StealthBorder).dimmedUnless(enabled), shape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp)
-            .semantics { contentDescription = if (open) "Windows open" else "Windows closed" }
+            .semantics { contentDescription = "Windows ${state.label.lowercase()}" }
             .testTag("climate_windows_button"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1062,7 +1064,7 @@ private fun WindowsPill(open: Boolean, enabled: Boolean, onClick: () -> Unit) = 
             modifier = Modifier.size(18.dp)
         )
         Text(
-            text = if (open) "Open" else "Windows",
+            text = if (state == WindowState.CLOSED) "Windows" else state.label,
             color = color,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,

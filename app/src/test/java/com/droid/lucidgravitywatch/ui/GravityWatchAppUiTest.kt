@@ -34,6 +34,7 @@ import com.droid.lucidgravitywatch.model.PowerState
 import com.droid.lucidgravitywatch.model.SeatClimateKind
 import com.droid.lucidgravitywatch.model.SeatClimateMode
 import com.droid.lucidgravitywatch.model.SteeringWheelHeaterLevel
+import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.model.VehicleModel
 import com.droid.lucidgravitywatch.model.WalkawayState
 import com.droid.lucidgravitywatch.theme.AuroraGreen
@@ -75,6 +76,7 @@ class GravityWatchAppUiTest {
     }
 
     private val sampleGravity = GravityVehicleSnapshot(
+        windowState = WindowState.CLOSED,
         vehicleId = "veh-gravity-gt",
         vin = "50EA1GBA7RA000888",
         nickname = "Gravity GT",
@@ -581,7 +583,7 @@ class GravityWatchAppUiTest {
         assertEquals(listOf(true), choices)
 
         // Open: one tap closes, no pop-up
-        vehicle.value = sampleGravity.copy(windowsOpen = true)
+        vehicle.value = sampleGravity.copy(windowState = WindowState.OPEN)
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("climate_windows_button").performClick()
         composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
