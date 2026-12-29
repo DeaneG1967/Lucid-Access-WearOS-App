@@ -857,4 +857,56 @@ class LucidProtobufCodecTest {
         assertFalse(merged.hasBodyReading)
         assertEquals(LockState.LOCKED, merged.lockState)
     }
+
+    @Test
+    fun aWindowReportedOpen_isNeverShownClosed_whateverTheSummaryFieldSays() {
+        val known = LucidProtobufCodec.decodeGetUserVehiclesResponse(
+            LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+                vehicleId = "v-1", vin = "50EA1GBA7RA000001", nickname = "GT", modelCode = 1, powerCode = 9, lockCode = 2
+            )
+        ).single()
+
+        /** Decodes a report whose all-windows summary (body field 14) is [summary], with these positions. */
+        fun windows(summary: Int, vararg positions: Int): GravityVehicleSnapshot {
+            val body = LucidProtobufCodec.ProtoWriter().apply {
+                writeIntField(1, 2)
+                writeIntField(14, summary)
+                if (positions.isNotEmpty()) {
+                    writeBytesField(
+                        16,
+                        LucidProtobufCodec.ProtoWriter().apply {
+                            positions.forEachIndexed { index, code -> writeIntField(index + 1, code) }
+                        }.toByteArray()
+                    )
+                }
+            }.toByteArray()
+            val state = LucidProtobufCodec.ProtoWriter().apply {
+                writeIntField(2, 9)
+                writeBytesField(4, body)
+                writeVarintField(5, 1792113060000L)
+            }.toByteArray()
+            val reply = LucidProtobufCodec.ProtoWriter().apply {
+                writeStringField(1, "v-1")
+                writeBytesField(2, state)
+            }.toByteArray()
+            return LucidProtobufCodec.decodeGetVehicleStateResponse(reply, known)
+        }
+
+        val closed = com.droid.lucidgravitywatch.model.WindowState.CLOSED
+        val partial = com.droid.lucidgravitywatch.model.WindowState.PARTIAL
+        val open = com.droid.lucidgravitywatch.model.WindowState.OPEN
+
+        // The summary says "closed" (3) and every window agrees, or no window is reported.
+        assertEquals(closed, windows(3, 1, 1, 1, 1).windowState)
+        assertEquals(closed, windows(3).windowState)
+
+        // The summary says "closed" but one window is vented (12), fully open (5), part open (4)
+        // or stopped on an obstruction (7): the window is believed.
+        for (code in listOf(12, 5, 4, 7, 10, 11, 14)) {
+            val oneOpen = windows(3, 1, 1, code, 1)
+            assertEquals("position $code", partial, oneOpen.windowState)
+            assertTrue("position $code", oneOpen.windowsOpen)
+        }
+        assertEquals(open, windows(3, 5, 5, 5, 5).windowState)
+    }
 }
