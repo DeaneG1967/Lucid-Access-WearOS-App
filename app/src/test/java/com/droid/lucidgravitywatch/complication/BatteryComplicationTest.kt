@@ -40,7 +40,8 @@ class BatteryComplicationTest {
         lockState = LockState.LOCKED,
         isCharging = true,
         isPluggedIn = true,
-        updatedAtMs = System.currentTimeMillis()
+        updatedAtMs = System.currentTimeMillis(),
+        reportedAtMs = System.currentTimeMillis()
     )
 
     @After
@@ -166,4 +167,18 @@ class BatteryComplicationTest {
         assertTrue(service.getPreviewData(ComplicationType.RANGED_VALUE) is RangedValueComplicationData)
         assertTrue(service.getPreviewData(ComplicationType.SHORT_TEXT) is ShortTextComplicationData)
     }
+
+    @Test
+    fun freshCacheCannotExtendTheCarReadingLifetime() {
+        val now = 9_000_000L
+        for (age in listOf(-1L, 0L, 3_599_999L, 3_600_000L, now)) {
+            val cached = summary.copy(updatedAtMs = now, reportedAtMs = now - age)
+            assertEquals(age in 0L..3_599_999L, BatteryComplication.isCurrent(cached, now))
+        }
+        for (type in listOf(ComplicationType.RANGED_VALUE, ComplicationType.SHORT_TEXT)) {
+            val data = BatteryComplication.dataFor(summary, type, null, null)!!
+            assertEquals(summary.reportedAtMs + 3_600_000L, data.validTimeRange.endDateTimeMillis.toEpochMilli())
+        }
+    }
+
 }

@@ -1395,4 +1395,19 @@ class GravityWatchAppUiTest {
         }
     }
 
+
+    @Test
+    fun chargingHidesPlaceholdersButShowsAnActualZero() {
+        val state = mutableStateOf(sampleGravity.copy(hasBatteryReading = false, batteryPercent = 0.0))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = dashboardState(WatchPage.CHARGING, state.value),
+                    onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("charging_battery").assertTextEquals("--")
+        state.value = state.value.copy(hasBatteryReading = true)
+        composeTestRule.onNodeWithTag("charging_battery").assertTextEquals("0%")
+    }
+
 }

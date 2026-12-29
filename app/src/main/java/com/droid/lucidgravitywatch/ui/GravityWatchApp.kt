@@ -811,6 +811,7 @@ private fun SimplifiedWatchDashboard(
         val dialTextScale = if (shortScreen) 1f else 1.1f
 
         val batteryIconTint = when {
+            !vehicle.hasBatteryReading -> LucidSilver
             chargePercent <= 20 -> Color(0xFFFFEA00)
             chargePercent >= 80 -> AuroraGreen
             else -> Color.White
@@ -859,7 +860,7 @@ private fun SimplifiedWatchDashboard(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "$chargePercent%",
+                    text = if (vehicle.hasBatteryReading) "$chargePercent%" else "--",
                     color = Color.White,
                     fontSize = 28.8.sp.atMostScaled(dialTextScale),
                     lineHeight = 28.8.sp.atMostScaled(dialTextScale),
@@ -1421,7 +1422,7 @@ private fun vehicleLastSeenText(
     vehicle: GravityVehicleSnapshot,
     nowMs: Long = System.currentTimeMillis()
 ): String {
-    val battery = "${vehicle.batteryPercent.roundToInt()}%"
+    val battery = if (vehicle.hasBatteryReading) "${vehicle.batteryPercent.roundToInt()}%" else "--"
     if (vehicle.lastUpdatedMs <= 0L) return battery
     val ageMinutes = ((nowMs - vehicle.lastUpdatedMs) / 60_000L).coerceAtLeast(0L)
     val age = when {

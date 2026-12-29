@@ -416,7 +416,7 @@ internal fun ChargingPage(
     val batteryPercent = vehicle.batteryPercent.roundToInt().coerceIn(0, 100)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        BatteryRing(
+        if (vehicle.hasBatteryReading) BatteryRing(
             percent = batteryPercent,
             limitPercent = vehicle.chargeLimitPercent.takeIf { vehicle.hasChargeLimit }
         )
@@ -434,7 +434,7 @@ internal fun ChargingPage(
             ) {
                 PageStatusLine(uiState, atScreenTop = true)
                 Text(
-                    text = "$batteryPercent%",
+                    text = if (vehicle.hasBatteryReading) "$batteryPercent%" else "--",
                     color = Color.White,
                     fontSize = 34.sp,
                     lineHeight = 34.sp,

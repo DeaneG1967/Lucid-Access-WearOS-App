@@ -83,7 +83,7 @@ internal fun SettingsPage(
             uiState.activeVehicle?.let { vehicle ->
                 SectionLabel(stringResource(R.string.ui_car))
                 InfoRow(stringResource(R.string.ui_vehicle), vehicle.nickname, "details_car")
-                InfoRow(stringResource(R.string.ui_range), formatDistance(vehicle.remainingRangeKm, uiState.useMiles), "details_range")
+                InfoRow(stringResource(R.string.ui_range), if (vehicle.hasBatteryReading) formatDistance(vehicle.remainingRangeKm, uiState.useMiles) else "--", "details_range")
                 InfoRow(stringResource(R.string.ui_odometer), formatDistance(vehicle.odometerKm, uiState.useMiles), "details_odometer")
                 InfoRow(stringResource(R.string.ui_doors), statusText(describeDoors(vehicle)), "details_doors")
                 InfoRow(stringResource(R.string.ui_windows), vehicle.windowState.localizedLabel(), "details_windows")

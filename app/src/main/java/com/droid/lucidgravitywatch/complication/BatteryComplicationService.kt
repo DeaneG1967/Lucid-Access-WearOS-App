@@ -2,6 +2,8 @@ package com.droid.lucidgravitywatch.complication
 
 import android.app.PendingIntent
 import android.content.Context
+import androidx.wear.watchface.complications.data.TimeRange
+import java.time.Instant
 import android.content.Intent
 import android.graphics.drawable.Icon
 import androidx.wear.watchface.complications.data.ComplicationData
@@ -34,7 +36,9 @@ class BatteryComplicationService : SuspendingComplicationDataSourceService() {
             val services = LucidServices.get(applicationContext)
             services.summaryTracker.currentOrRefreshed(services.repository)
         }
-        return BatteryComplication.dataFor(summary, request.complicationType, icon(), openAppIntent(this), this)
+        val now = System.currentTimeMillis()
+        val fresh = summary?.takeIf { BatteryComplication.isCurrent(it, now) }
+        return BatteryComplication.dataFor(fresh, request.complicationType, icon(), openAppIntent(this), this)
     }
 
     private fun icon(): MonochromaticImage =
@@ -63,6 +67,18 @@ class BatteryComplicationService : SuspendingComplicationDataSourceService() {
 
 /** Builds the complication's data, apart from the service so it can be tested. */
 object BatteryComplication {
+    // Two scheduled updates. A recent cloud check alone cannot renew an old reading.
+    private const val MAX_AGE_MS = 60L * 60_000L
+
+    internal fun isCurrent(summary: VehicleSummary, now: Long): Boolean =
+        summary.reportedAtMs > 0 && now - summary.reportedAtMs in 0 until MAX_AGE_MS
+
+    private fun validity(summary: VehicleSummary?): TimeRange {
+        val stamp = summary?.reportedAtMs ?: 0L
+        if (stamp <= 0) return TimeRange.ALWAYS // preview or no-data placeholder
+        return TimeRange.between(Instant.ofEpochMilli(stamp), Instant.ofEpochMilli(stamp + MAX_AGE_MS))
+    }
+
 
     /** What a screen reader says; also the only place the lock state appears. */
     fun description(summary: VehicleSummary?, context: android.content.Context? = null): String {
@@ -94,6 +110,7 @@ object BatteryComplication {
                     max = 100f,
                     contentDescription = description
                 )
+                    .setValidTimeRange(validity(summary))
                     .setText(PlainComplicationText.Builder("${summary.batteryPercent}%").build())
                     .setMonochromaticImage(icon)
                     .setTapAction(tapAction)
@@ -114,6 +131,7 @@ object BatteryComplication {
             text = PlainComplicationText.Builder(summary?.let { "${it.batteryPercent}%" } ?: "--").build(),
             contentDescription = description
         )
+            .setValidTimeRange(validity(summary))
             .setMonochromaticImage(icon)
             .setTapAction(tapAction)
             .build()
