@@ -804,9 +804,11 @@ private fun SimplifiedWatchDashboard(
     val isLocked = vehicle.lockState == LockState.LOCKED
     val chargePercent = vehicle.batteryPercent.roundToInt().coerceIn(0, 100)
     val isCharging = vehicle.chargeState.isActivelyCharging
-    // Controls stay frozen until the car is awake and its state is confirmed by Lucid Cloud
+    // Controls stay frozen until the car is awake, its state is confirmed by Lucid Cloud,
+    // and both frunk and trunk have reported known states.
     val controlsLockedReason = uiState.controlsLockedReason
-    val controlsEnabled = controlsLockedReason == null
+    val hatchesUnknown = vehicle.frunkState == DoorState.UNKNOWN || vehicle.rearTrunkState == DoorState.UNKNOWN
+    val controlsEnabled = controlsLockedReason == null && !hatchesUnknown
     // The car is being driven, or has gone silent and may be: nothing that opens it is offered.
     val drivingHazard = uiState.drivingHazardReason
     val mayOpen = controlsEnabled && drivingHazard == null
@@ -1031,7 +1033,6 @@ private fun SimplifiedWatchDashboard(
             // 1. Frunk Icon Button (matches lock/unlock icon color/line weight and yellow ring when open; original when closed)
             ControlIconButton(
                 drawableRes = frunkIconRes(vehicle.model, vehicle.frunkState.isOpen),
-                unknown = vehicle.frunkState == DoorState.UNKNOWN,
                 contentDesc = if (vehicle.frunkState == DoorState.UNKNOWN) stringResource(R.string.ready_unknown_frunk)
                     else if (vehicle.frunkState.isOpen) stringResource(R.string.ui_frunk_open_tap_to_close) else stringResource(R.string.ui_frunk_closed_tap_to_open),
                 isActive = vehicle.frunkState.isOpen,
@@ -1073,7 +1074,6 @@ private fun SimplifiedWatchDashboard(
             // 3. Trunk Icon Button (matches lock/unlock icon color/line weight and yellow ring when open; original when closed)
             ControlIconButton(
                 drawableRes = trunkIconRes(vehicle.model, vehicle.rearTrunkState.isOpen),
-                unknown = vehicle.rearTrunkState == DoorState.UNKNOWN,
                 contentDesc = if (vehicle.rearTrunkState == DoorState.UNKNOWN) stringResource(R.string.ready_unknown_trunk)
                     else if (vehicle.rearTrunkState.isOpen) stringResource(R.string.ui_trunk_open_tap_to_close) else stringResource(R.string.ui_trunk_closed_tap_to_open),
                 isActive = vehicle.rearTrunkState.isOpen,
@@ -1508,7 +1508,7 @@ internal fun ControlIconButton(
                         Modifier
                     }
                 )
-                .alpha(if (enabled || unknown) 1f else 0.35f)
+                .alpha(if (enabled) 1f else 0.35f)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = contentDesc }
                 .testTag(testTag)

@@ -1401,15 +1401,26 @@ class GravityWatchAppUiTest {
     @Test
     fun unknownClosuresDoNotSuggestActions() {
         val state = dashboardState(WatchPage.HOME, sampleGravity.copy(
-            frunkState = DoorState.UNKNOWN, rearTrunkState = DoorState.UNKNOWN, lockState = LockState.UNKNOWN
+            frunkState = DoorState.UNKNOWN, rearTrunkState = DoorState.UNKNOWN, lockState = LockState.LOCKED
         ))
         composeTestRule.setContent {
             LucidGravityWatchTheme {
                 GravityWatchScreen(uiState = state, onSelectRegion = {}, onLogin = { _, _, _ -> })
             }
         }
+        composeTestRule.onNodeWithText("?").assertDoesNotExist()
         listOf("Frunk state unknown", "Trunk state unknown").forEach {
             composeTestRule.onNodeWithContentDescription(it).assertIsDisplayed().assertIsNotEnabled()
+        }
+        listOf(
+            "overview_frunk_button",
+            "primary_lock_toggle_button",
+            "overview_trunk_button",
+            "nav_charging_button",
+            "nav_climate_button",
+            "nav_flonk_button"
+        ).forEach { tag ->
+            composeTestRule.onNodeWithTag(tag).assertIsNotEnabled()
         }
     }
 
