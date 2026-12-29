@@ -708,11 +708,12 @@ class LucidProtobufCodecTest {
             assertEquals(0.0, alone.batteryPercent, 0.0)
             assertEquals(PowerState.UNDOCUMENTED_12, alone.powerState)
 
-            // With an earlier report the sections left out keep their values, as in GetVehicleState.
+            // With an earlier report the sections left out keep their values, as in GetVehicleState,
+            // and the snapshot still says that this entry brought no battery reading.
             val merged = LucidProtobufCodec.decodeGetUserVehiclesResponse(wakingListEntry(placeholder)) { id ->
                 known.takeIf { it.vehicleId == id }
             }.single()
-            assertTrue(merged.hasBatteryReading)
+            assertFalse(merged.hasBatteryReading)
             assertEquals(known.batteryPercent, merged.batteryPercent, 0.0)
             assertEquals(known.remainingRangeKm, merged.remainingRangeKm, 0.0)
             assertEquals(known.chargeState, merged.chargeState)
@@ -726,9 +727,14 @@ class LucidProtobufCodecTest {
         val other = LucidProtobufCodec.decodeGetUserVehiclesResponse(wakingListEntry()) { null }.single()
         assertFalse(other.hasBatteryReading)
 
-        // A report without a reading does not turn into one by being merged with itself.
-        val alone = LucidProtobufCodec.decodeGetUserVehiclesResponse(wakingListEntry()).single()
-        val again = LucidProtobufCodec.decodeGetUserVehiclesResponse(wakingListEntry()) { alone }.single()
-        assertFalse(again.hasBatteryReading)
+        // GetVehicleState marks a reply without a battery reading the same way.
+        val partialState = LucidProtobufCodec.ProtoWriter().apply { writeIntField(2, 11) }.toByteArray()
+        val partialReply = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "veh-1")
+            writeBytesField(2, partialState)
+        }.toByteArray()
+        val partial = LucidProtobufCodec.decodeGetVehicleStateResponse(partialReply, known)
+        assertFalse(partial.hasBatteryReading)
+        assertEquals(known.batteryPercent, partial.batteryPercent, 0.0)
     }
 }

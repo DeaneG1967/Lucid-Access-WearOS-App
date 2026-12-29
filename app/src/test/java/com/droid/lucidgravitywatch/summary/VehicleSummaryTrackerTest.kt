@@ -591,6 +591,24 @@ class VehicleSummaryTrackerTest {
     }
 
     @Test
+    fun partialReportOfACarAlreadyAwake_doesNotStampOldNumbersWithTheTimeOfNow() = runTest {
+        signIn()
+        repository.fetchVehicles()
+        val stored = tracker.current()
+        assertNotNull(stored)
+
+        // An hour later the tile is drawn as the owner wakes the car: awake by its state, but
+        // with no battery block yet. The repository can fill the gaps from what it read an hour
+        // ago, but that is not a new reading.
+        now += 60 * 60_000L
+        transport.reply = wakingReply(powerCode = 11)
+        val shown = tracker.currentOrRefreshed(repository)
+
+        assertEquals(stored, shown)
+        assertEquals(stored!!.updatedAtMs, shown?.updatedAtMs)
+    }
+
+    @Test
     fun wakingCarReadInANewProcess_doesNotPutZeroPercentOnTheTile() = runTest {
         signIn()
         // Nothing is known about the car yet, and its first answer has no battery reading: awake

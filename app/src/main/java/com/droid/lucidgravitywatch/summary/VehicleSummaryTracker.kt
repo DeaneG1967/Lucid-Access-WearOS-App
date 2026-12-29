@@ -73,11 +73,12 @@ class VehicleSummaryTracker(
     }
 
     override fun onVehicleState(vehicle: GravityVehicleSnapshot) {
-        // A waking car's first reports are placeholders: no battery reading (it would be stored
-        // as 0 % and 0 km), and on a Gravity the first awake report (power state 12) is wrong
-        // about more than that. The app polls on and replaces them within seconds; the tile and
-        // the complication read once and would show them until their next read, ten minutes or
-        // more away. Keep what is stored and let the next draw ask again.
+        // A waking car's first reports are partial: no battery reading (stored as it comes, that
+        // is 0 % and 0 km, or the last known level stamped with the present time), and on a
+        // Gravity the first awake report (power state 12) is wrong about more than that. The app
+        // polls on and replaces them within seconds; the tile and the complication read once and
+        // would show them until their next read, ten minutes or more away. Keep what is stored,
+        // with its own time, and let the next draw ask again.
         lastReportSkipped = !vehicle.hasBatteryReading || vehicle.powerState == PowerState.UNDOCUMENTED_12
         if (lastReportSkipped) {
             AppLog.d(TAG) { "Waking car's placeholder report not stored" }

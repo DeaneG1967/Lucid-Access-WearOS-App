@@ -373,8 +373,8 @@ object LucidProtobufCodec {
     /**
      * The account's cars. A waking car's entry is as incomplete here as in GetVehicleState (it is
      * the same VehicleState message), so sections it leaves out are taken from [previous]'s
-     * snapshot of that car when there is one, as [decodeGetVehicleStateResponse] does. With
-     * nothing to take them from, [GravityVehicleSnapshot.hasBatteryReading] says so.
+     * snapshot of that car when there is one, as [decodeGetVehicleStateResponse] does. Either
+     * way [GravityVehicleSnapshot.hasBatteryReading] says that the entry had no battery reading.
      */
     fun decodeGetUserVehiclesResponse(
         bytes: ByteArray,
@@ -449,7 +449,8 @@ object LucidProtobufCodec {
                 batteryKwh = previous.batteryKwh,
                 batteryCapacityKwh = previous.batteryCapacityKwh,
                 batteryPreconStatus = previous.batteryPreconStatus,
-                hasBatteryReading = previous.hasBatteryReading
+                // The values are the previous report's; this one had none.
+                hasBatteryReading = false
             )
         }
         if (missing(3)) {
