@@ -215,7 +215,10 @@ private class ExpectedCondition(
 
 /** How a command ended, for feedback the user can feel without looking at the watch. */
 enum class CommandFeedback {
-    /** The car did what was asked. */
+    /**
+     * The car did what was asked: it reported the new state. For flash and honk, which change no
+     * state the car reports, Lucid Cloud accepted the command.
+     */
     CONFIRMED,
     /** The command failed, was refused, or the car never confirmed it. */
     FAILED
@@ -353,6 +356,10 @@ class GravityWatchViewModel(
         const val SCREEN_LOCK_NEEDED_MESSAGE = "Watch screen lock needed"
         /** Shown on the sign-in screen after the session could not be refreshed. */
         const val SESSION_EXPIRED_MESSAGE = "Sign-in expired. Sign in again."
+        private const val FLASH_LABEL = "Flashing headlights"
+        private const val HONK_LABEL = "Honking horn"
+        /** Commands that change nothing the car reports: Lucid Cloud taking them is all there is to know. */
+        private val COMMANDS_WITHOUT_STATE = setOf(FLASH_LABEL, HONK_LABEL)
         private const val TAG = "LucidVM"
     }
 
@@ -1034,7 +1041,11 @@ class GravityWatchViewModel(
         _uiState.update {
             it.copy(awaitingVehicleStateLabel = null, recentCommands = listOf(outcome) + it.recentCommands.take(4))
         }
-        if (!settlingCommandFailed) _commandFeedback.tryEmit(CommandFeedback.CONFIRMED)
+        // The "done" vibration is the car's word: it goes with a state the car reported. A command
+        // Lucid Cloud merely accepted gets none, unless there is no state to wait for.
+        val done = commandResult == CommandResult.CONFIRMED ||
+            (commandResult == CommandResult.ACCEPTED && state.awaitingVehicleStateLabel in COMMANDS_WITHOUT_STATE)
+        if (!settlingCommandFailed && done) _commandFeedback.tryEmit(CommandFeedback.CONFIRMED)
         if (seatDraftSent) discardSeatDraft()
     }
 
@@ -2050,7 +2061,7 @@ class GravityWatchViewModel(
     fun flashLights() {
         val current = controllableVehicle("flash lights") ?: return
         if (!maySendWhileDriven("flash lights", current)) return
-        executeVehicleCommand(current, "Flashing headlights", refreshAfter = false) { vehicle ->
+        executeVehicleCommand(current, FLASH_LABEL, refreshAfter = false) { vehicle ->
             repository.flashLights(vehicle)
         }
     }
@@ -2058,7 +2069,7 @@ class GravityWatchViewModel(
     fun honkHorn() {
         val current = controllableVehicle("honk horn") ?: return
         if (!maySendWhileDriven("honk horn", current)) return
-        executeVehicleCommand(current, "Honking horn", refreshAfter = false) { vehicle ->
+        executeVehicleCommand(current, HONK_LABEL, refreshAfter = false) { vehicle ->
             repository.honkHorn(vehicle)
         }
     }

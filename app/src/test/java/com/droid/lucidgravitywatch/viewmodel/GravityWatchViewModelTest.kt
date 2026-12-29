@@ -3998,4 +3998,47 @@ class GravityWatchViewModelTest {
             collector.cancel()
         }
     }
+
+    @Test
+    fun doneVibration_comesWithTheCarsOwnConfirmation_orForFlashAndHonk_notForMereAcceptance() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+
+            // Battery preconditioning is done with once Lucid Cloud takes it: the watch does not
+            // wait for the car to report it. That is "accepted", and not the car's confirmation.
+            viewModel.toggleBatteryPreconditioning()
+            runCurrent()
+            assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
+            assertEquals(
+                CommandOutcome("Starting Battery Precon", CommandResult.ACCEPTED),
+                viewModel.uiState.value.recentCommands.first()
+            )
+            assertTrue(feedback.isEmpty())
+
+            // Flash and honk change nothing the car reports: accepted is all there is.
+            viewModel.honkHorn()
+            runCurrent()
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+            viewModel.flashLights()
+            runCurrent()
+            assertEquals(listOf(CommandFeedback.CONFIRMED, CommandFeedback.CONFIRMED), feedback)
+
+            // A command the car confirms by reporting the new state.
+            viewModel.setFrunkOpen(true)
+            runCurrent()
+            assertEquals(List(3) { CommandFeedback.CONFIRMED }, feedback)
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
+        }
+    }
 }
