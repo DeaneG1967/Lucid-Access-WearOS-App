@@ -169,6 +169,11 @@ class ReadmeScreenshots {
         shot("seat-heat", state(WatchPage.SEAT_HEAT, warm))
         shot("flonk", state(WatchPage.FLONK))
         shot("details", state(WatchPage.SETTINGS))
+        shot("reports", state(WatchPage.SETTINGS, gravity.copy(
+            lastUpdatedMs = System.currentTimeMillis() - 720_000L
+        )).copy(readAtElapsedMs = android.os.SystemClock.elapsedRealtime())) {
+            composeTestRule.onNodeWithTag("details_software").performScrollTo()
+        }
         shot("settings") { composeTestRule.onNodeWithTag("settings_wake_on_open").performScrollTo() }
         shot(
             "vehicle-picker",

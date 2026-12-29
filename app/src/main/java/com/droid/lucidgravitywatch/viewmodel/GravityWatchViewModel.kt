@@ -97,6 +97,8 @@ data class GravityWatchUiState(
     val errorMessage: String? = null,
     /** True when the most recent Lucid Cloud fetch succeeded, i.e. [vehicles] reflects the car. */
     val hasFreshTelemetry: Boolean = false,
+    /** Monotonic time of the accepted cloud read for this vehicle. */
+    val readAtElapsedMs: Long? = null,
     val isWakingVehicle: Boolean = false,
     /** Label of the command whose effect on the car has not been confirmed yet. */
     val awaitingVehicleStateLabel: String? = null,
@@ -698,6 +700,7 @@ class GravityWatchViewModel(
                     vehicles = vehicles,
                     selectedVehicleId = selectedId,
                     hasFreshTelemetry = true,
+                    readAtElapsedMs = lastFetchSuccessAtMs,
                     hasLiveReports = liveReports,
                     isWakingVehicle = it.isWakingVehicle && !reachable,
                     isRateLimited = false,
@@ -1070,6 +1073,7 @@ class GravityWatchViewModel(
                         vehicles = vehicles,
                         selectedVehicleId = preferredId,
                         hasFreshTelemetry = true,
+                        readAtElapsedMs = lastFetchSuccessAtMs,
                         statusBanner = if (vehicles.isEmpty()) {
                             "Signed in, but no vehicles were found on this Lucid account."
                         } else if (preferredVehicle == null) {
@@ -1184,7 +1188,10 @@ class GravityWatchViewModel(
             }
         }
         _uiState.update {
-            it.copy(selectedVehicleId = vehicleId, isSelectingVehicle = false, errorMessage = null)
+            it.copy(
+                selectedVehicleId = vehicleId, isSelectingVehicle = false, errorMessage = null,
+                readAtElapsedMs = lastFetchSuccessAtMs
+            )
         }
         scheduleExpiry()
         if (_uiState.value.hasFreshTelemetry) {

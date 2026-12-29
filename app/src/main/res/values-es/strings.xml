@@ -142,4 +142,13 @@
     <string name="failed_action">%1$s falló: %2$s</string>
     <string name="outside_temp">%1$s ext.</string>
     <string name="time_left">Quedan %1$s</string>
+    <string name="report_time">Informe</string>
+    <string name="read_age">Consulta</string>
+    <string name="old_data">Antiguo</string>
+    <string name="time_unknown">Sin datos</string>
+    <string name="age_seconds">Hace %1$d s</string>
+    <string name="age_minutes">Hace %1$d min</string>
+    <string name="age_hours">Hace %1$d h</string>
+    <string name="age_days">Hace %1$d d</string>
+    <string name="report_age">Antigüedad</string>
 </resources>

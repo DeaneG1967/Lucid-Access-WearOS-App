@@ -1,5 +1,9 @@
 package com.droid.lucidgravitywatch.ui
 
+import android.os.SystemClock
+import com.droid.lucidgravitywatch.tile.formatReadingTime
+import java.util.TimeZone
+import kotlinx.coroutines.delay
 import com.droid.lucidgravitywatch.R
 import com.droid.lucidgravitywatch.model.PollProfile
 import com.droid.lucidgravitywatch.viewmodel.CommandResult
@@ -80,6 +84,7 @@ internal fun SettingsPage(
                 InfoRow(stringResource(R.string.ui_odometer), formatDistance(vehicle.odometerKm, uiState.useMiles), "details_odometer")
                 InfoRow(stringResource(R.string.ui_doors), statusText(describeDoors(vehicle)), "details_doors")
                 InfoRow(stringResource(R.string.ui_windows), vehicle.windowState.localizedLabel(), "details_windows")
+                TelemetryRows(uiState, vehicle.lastUpdatedMs)
                 if (vehicle.softwareVersion.isNotBlank()) {
                     InfoRow(stringResource(R.string.ui_software), vehicle.softwareVersion, "details_software")
                 }
@@ -291,4 +296,39 @@ internal fun ScrollablePage(
         PageStatusLine(uiState)
         content()
     }
+}
+
+/** Compare the two clocks only with timestamps from their own clock domain. */
+internal fun readingAge(now: Long, then: Long?): Long? =
+    then?.takeIf { it >= 0L && it <= now }?.let { (now - it) / 1000L }
+
+@Composable
+private fun ageText(seconds: Long?): String = when {
+    seconds == null -> stringResource(R.string.time_unknown)
+    seconds < 60 -> stringResource(R.string.age_seconds, seconds)
+    seconds < 3600 -> stringResource(R.string.age_minutes, seconds / 60)
+    seconds < 86400 -> stringResource(R.string.age_hours, seconds / 3600)
+    else -> stringResource(R.string.age_days, seconds / 86400)
+}
+
+@Composable
+private fun TelemetryRows(state: GravityWatchUiState, reported: Long) {
+    var tick by remember { androidx.compose.runtime.mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(state.isInteractive) {
+        while (state.isInteractive) {
+            tick = SystemClock.elapsedRealtime()
+            delay(5_000L)
+        }
+    }
+    val now = System.currentTimeMillis()
+    val reportAge = readingAge(now, reported.takeIf { it > 0 })
+    val timestamp = remember(reported, now / 60_000L) {
+        if (reported > 0) formatReadingTime(reported, now, Locale.getDefault(), TimeZone.getDefault()) else "--"
+    }
+    InfoRow(stringResource(R.string.report_time), timestamp, "report_time")
+    InfoRow(stringResource(R.string.report_age), ageText(reportAge), "report_age")
+    val cloudAge = readingAge(maxOf(tick, SystemClock.elapsedRealtime()), state.readAtElapsedMs)
+    InfoRow(stringResource(R.string.read_age),
+        if (state.hasFreshTelemetry) ageText(cloudAge) else stringResource(R.string.old_data),
+        "read_age")
 }

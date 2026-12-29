@@ -1347,4 +1347,11 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithText("¿Desbloquear?").assertIsDisplayed()
         composeTestRule.onNodeWithTag("confirmation_vehicle", useUnmergedTree = true).assertIsDisplayed()
     }
+
+    @Test
+    fun ageRejectsMissingAndFutureReadings() {
+        assertEquals(null, readingAge(1000L, null))
+        assertEquals(null, readingAge(1000L, 1001L))
+        assertEquals(60L, readingAge(61_000L, 1000L))
+    }
 }
