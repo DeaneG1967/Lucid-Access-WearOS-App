@@ -1461,7 +1461,7 @@ class GravityWatchAppUiTest {
             speedMps = 20.0
         )
         composeTestRule.onNodeWithTag("confirmation_confirm_button").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car is moving")
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car is in gear")
         composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
         composeTestRule.onNodeWithTag("overview_frunk_button").assertIsNotEnabled()
         composeTestRule.onNodeWithTag("overview_trunk_button").assertIsNotEnabled()
@@ -1477,7 +1477,7 @@ class GravityWatchAppUiTest {
         page.value = WatchPage.FLONK
         composeTestRule.onNodeWithTag("flonk_horn_button").assertIsNotEnabled()
         composeTestRule.onNodeWithTag("flonk_lights_button").assertIsNotEnabled()
-        composeTestRule.onNodeWithTag("page_status_text").assertTextEquals("Car is moving")
+        composeTestRule.onNodeWithTag("page_status_text").assertTextEquals("Car is in gear")
     }
 
     @Test

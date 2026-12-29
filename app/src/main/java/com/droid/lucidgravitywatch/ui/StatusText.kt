@@ -39,7 +39,7 @@ internal fun statusText(message: String): String {
         "Waking car" -> R.string.status_waking_car
         "Sending command" -> R.string.status_sending_command
         "Car updating" -> R.string.status_car_updating
-        "Car is moving" -> R.string.status_car_moving
+        "Car is in gear" -> R.string.status_car_moving
         "Keep Climate is on" -> R.string.status_keep_climate_on
         "No recent report" -> R.string.status_no_recent_report
         "Rate limited, retrying" -> R.string.status_rate_limited_retrying

@@ -271,7 +271,7 @@ class GravityWatchViewModel(
          * few seconds and is recognised by that, whatever the clocks say.
          */
         const val REPORT_SILENT_AFTER_MS = 5 * 60_000L
-        const val CAR_MOVING_MESSAGE = "Car is moving"
+        const val CAR_MOVING_MESSAGE = "Car is in gear"
         const val KEEP_CLIMATE_ON_MESSAGE = "Keep Climate is on"
 
         /** Away for longer than this, the app comes back on its home screen. */
