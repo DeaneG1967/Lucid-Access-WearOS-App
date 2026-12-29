@@ -78,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material3.CircularProgressIndicator
@@ -436,7 +437,7 @@ private fun LucidWatchLoginView(
             pageKey = "login_password",
             onBack = backToEmail,
             background = {
-                LoginForm(uiState, false, email, localError, onSelectRegion, {}, {}, {})
+                LoginForm(uiState, false, email, localError, onSelectRegion, {}, {}, {}, scrollsWithCrown = false)
             }
         ) {
             LoginForm(
@@ -492,12 +493,17 @@ private fun LoginForm(
     onSelectRegion: (LucidRegion) -> Unit,
     onEmailEntered: (String) -> Unit,
     onPasswordEntered: (String) -> Unit,
-    onEditEmail: () -> Unit
+    onEditEmail: () -> Unit,
+    /** False for the copy drawn behind a swipe: only the page in front takes the crown. */
+    scrollsWithCrown: Boolean = true
 ) {
+    val scrollState = rememberScrollState()
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            // On a small screen the notice is below the fold: the crown or bezel reaches it too.
+            .then(if (scrollsWithCrown) Modifier.rotaryScroll(scrollState) else Modifier)
+            .verticalScroll(scrollState)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -546,6 +552,7 @@ private fun LoginForm(
                     text = displayedError,
                     color = CrimsonAlert,
                     fontSize = 10.sp,
+                    lineHeight = 12.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.testTag("login_error_text")
                 )
@@ -587,6 +594,7 @@ private fun LoginForm(
                     text = displayedError,
                     color = CrimsonAlert,
                     fontSize = 10.sp,
+                    lineHeight = 12.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.testTag("login_error_text")
                 )
@@ -604,10 +612,25 @@ private fun LoginForm(
                 // Room below, so the last line can be scrolled clear of the round corner when an
                 // error message has pushed the notice down.
                 .testTag("login_notice")
-                .padding(bottom = 16.dp)
+                .padding(bottom = 30.dp)
                 .widthIn(max = 150.dp)
         )
     }
+}
+
+/**
+ * This text size with the system's text scaling limited to [maxScale]. For text inside fixed
+ * geometry (the home dial, the pills): there larger text cannot reflow, it is cut or hidden.
+ * Scrolling pages keep the full system text size.
+ */
+@Composable
+internal fun TextUnit.atMostScaled(maxScale: Float): TextUnit {
+    val density = LocalDensity.current
+    if (density.fontScale <= maxScale) return this
+    // Through pixels, not by dividing: Android scales large text less than small text.
+    val limitPx = value * density.density * maxScale
+    val size = this
+    return with(density) { if (size.toPx() <= limitPx) size else limitPx.toSp() }
 }
 
 /** Shown before sign-in, so nobody signs in without having been told. See the README Disclaimer. */
@@ -772,6 +795,10 @@ private fun SimplifiedWatchDashboard(
     ) {
         val twentyPixelsInDp = with(LocalDensity.current) { 20f.toDp() }
         val topHeaderPadding = maxHeight * 0.05f
+        // The dial is fixed geometry. On a 192 dp screen there are about 21 dp between the charge
+        // level and the buttons, so text there may not grow, and a two-line error is set smaller.
+        val shortScreen = maxHeight < 210.dp
+        val dialTextScale = if (shortScreen) 1f else 1.1f
 
         val batteryIconTint = when {
             chargePercent <= 20 -> Color(0xFFFFEA00)
@@ -823,8 +850,8 @@ private fun SimplifiedWatchDashboard(
                 Text(
                     text = "$chargePercent%",
                     color = Color.White,
-                    fontSize = 28.8.sp,
-                    lineHeight = 28.8.sp,
+                    fontSize = 28.8.sp.atMostScaled(dialTextScale),
+                    lineHeight = 28.8.sp.atMostScaled(dialTextScale),
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.testTag("charge_level_text")
                 )
@@ -855,6 +882,7 @@ private fun SimplifiedWatchDashboard(
                 if (statusLine != null) {
                     // "Car asleep" with nothing waking the car is a button: tap to wake it.
                     val offerWake = uiState.errorMessage == null && uiState.canWakeManually
+                    val smallError = shortScreen && uiState.errorMessage != null
                     Text(
                         text = if (offerWake) "$statusLine · tap to wake" else statusLine,
                         color = if (uiState.errorMessage != null && !uiState.isRateLimited) {
@@ -862,15 +890,15 @@ private fun SimplifiedWatchDashboard(
                         } else {
                             Color(0xFFFFEA00)
                         },
-                        fontSize = 11.sp,
-                        lineHeight = 12.sp,
+                        fontSize = (if (smallError) 9.5.sp else 11.sp).atMostScaled(dialTextScale),
+                        lineHeight = (if (smallError) 9.5.sp else 12.sp).atMostScaled(dialTextScale),
                         fontWeight = FontWeight.SemiBold,
                         // An error needs its cause, which is at the end: give it a second line.
                         maxLines = if (uiState.errorMessage != null) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
-                            .offset(y = 2.dp)
+                            .offset(y = if (smallError) (-2).dp else 2.dp)
                             .widthIn(max = 150.dp)
                             .semantics { liveRegion = LiveRegionMode.Polite }
                             .then(
@@ -900,8 +928,8 @@ private fun SimplifiedWatchDashboard(
                         Text(
                             text = formatMainScreenChargingPower(vehicle),
                             color = powerColor,
-                            fontSize = 12.sp,
-                            lineHeight = 12.sp,
+                            fontSize = 12.sp.atMostScaled(dialTextScale),
+                            lineHeight = 12.sp.atMostScaled(dialTextScale),
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -914,8 +942,8 @@ private fun SimplifiedWatchDashboard(
                     Text(
                         text = vehicle.nickname.uppercase(),
                         color = LucidSilver,
-                        fontSize = 12.sp,
-                        lineHeight = 12.sp,
+                        fontSize = 12.sp.atMostScaled(dialTextScale),
+                        lineHeight = 12.sp.atMostScaled(dialTextScale),
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

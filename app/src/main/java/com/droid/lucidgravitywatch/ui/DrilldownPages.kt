@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -173,6 +174,7 @@ internal fun ClimatePage(
     Box(modifier = Modifier.fillMaxSize()) {
         // One screen, centred vertically; it scrolls only if a status message makes it too tall.
         BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("climate_page")) {
+            val narrowScreen = maxWidth < 210.dp
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -221,6 +223,7 @@ internal fun ClimatePage(
                         enabled = controlsEnabled,
                         onTogglePower = onToggleClimate,
                         onEditTarget = { editingTarget = true },
+                        narrow = narrowScreen,
                         modifier = Modifier.weight(1f)
                     )
                     SplitCapsule(
@@ -1079,9 +1082,15 @@ private fun ClimateTargetPill(
     enabled: Boolean,
     onTogglePower: () -> Unit,
     onEditTarget: () -> Unit,
+    /** On a small screen the power button is drawn smaller, to leave room for the value. */
+    narrow: Boolean = false,
     modifier: Modifier = Modifier
 ) = key(enabled, climateOn) {
     val shape = RoundedCornerShape(26.dp)
+    // The value must never be cut to a different number ("70" drawn as "7"). When it does not
+    // fit, first the unit letter goes (the page heading above shows it), then the text shrinks.
+    var fitStep by remember(target) { mutableIntStateOf(0) }
+    val shownTarget = if (fitStep == 0) target else target.substringBefore('°') + "°"
     Row(
         modifier = modifier
             .height(46.dp)
@@ -1097,7 +1106,7 @@ private fun ClimateTargetPill(
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(if (narrow) 32.dp else 38.dp)
                 .clip(CircleShape)
                 .background((if (climateOn) AuroraGreen.copy(alpha = 0.25f) else StealthSurface).dimmedUnless(enabled))
                 .clickable(enabled = enabled, onClick = onTogglePower)
@@ -1117,8 +1126,10 @@ private fun ClimateTargetPill(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(if (narrow) 12.dp else 22.dp))
                 .clickable(enabled = enabled, onClick = onEditTarget)
+                // Keeps the text out of the pill's rounded end, which would cut it.
+                .padding(end = if (narrow) 3.dp else 0.dp)
                 .testTag("climate_target_row"),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -1130,15 +1141,25 @@ private fun ClimateTargetPill(
                 lineHeight = 8.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false
             )
             Text(
-                text = target,
+                text = shownTarget,
                 color = Color.White.dimmedUnless(enabled),
-                fontSize = 17.sp,
+                fontSize = when (fitStep) {
+                    0, 1 -> 17.sp
+                    2 -> 15.sp.atMostScaled(1f)
+                    3 -> 13.sp.atMostScaled(1f)
+                    4 -> 11.sp.atMostScaled(1f)
+                    else -> 9.5.sp.atMostScaled(1f)
+                },
                 lineHeight = 18.sp,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                onTextLayout = { if (it.hasVisualOverflow && fitStep < 5) fitStep++ },
+                modifier = Modifier.testTag("climate_target_value")
             )
         }
     }
@@ -1180,10 +1201,17 @@ internal fun ToggleRow(
             color = (if (isOn) Color.White else LucidPlatinum).dimmedUnless(enabled),
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            maxLines = 1
+            textAlign = TextAlign.Center,
+            maxLines = 2
         )
         if (detail != null) {
-            Text(text = detail, color = LucidSilver.dimmedUnless(enabled), fontSize = 9.sp, maxLines = 1)
+            Text(
+                text = detail,
+                color = LucidSilver.dimmedUnless(enabled),
+                fontSize = 9.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 2
+            )
         }
     }
 }
