@@ -41,7 +41,7 @@ class ControlRingRenderTest {
 
     private val air = GravityVehicleSnapshot(
         vehicleId = "veh-air",
-        vin = "50EA1GBA5NA005210",
+        vin = "50EA1GBA7RA000002",
         nickname = "PE GT",
         model = VehicleModel.AIR,
         variantName = "Grand Touring",

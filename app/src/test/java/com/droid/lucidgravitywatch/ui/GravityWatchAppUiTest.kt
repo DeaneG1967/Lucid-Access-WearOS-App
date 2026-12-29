@@ -414,7 +414,7 @@ class GravityWatchAppUiTest {
 
     @Test
     fun vehicleSelector_shownWhenNoVehicleChosen_andSwapButtonOpensIt() {
-        val secondCar = sampleGravity.copy(vehicleId = "veh-air-pe", nickname = "PE GT", vin = "50EA1GBA5NA005210")
+        val secondCar = sampleGravity.copy(vehicleId = "veh-air-pe", nickname = "PE GT", vin = "50EA1GBA7RA000002")
         val uiState = mutableStateOf(
             GravityWatchUiState(
                 isAuthenticated = true,
@@ -445,7 +445,7 @@ class GravityWatchAppUiTest {
 
         // No vehicle chosen yet -> selector lists both cars, no Cancel
         composeTestRule.onNodeWithTag("vehicle_selector").assertIsDisplayed()
-        composeTestRule.onNodeWithText("VIN …005210", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("VIN …000002", substring = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("vehicle_selector_cancel").assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("vehicle_option_veh-air-pe").performClick()
@@ -1286,7 +1286,7 @@ class GravityWatchAppUiTest {
 
     @Test
     fun nickname_opensTheCarList_onlyWhenThereIsMoreThanOneCar() {
-        val secondCar = sampleGravity.copy(vehicleId = "veh-air-pe", nickname = "PE GT", vin = "50EA1GBA5NA005210")
+        val secondCar = sampleGravity.copy(vehicleId = "veh-air-pe", nickname = "PE GT", vin = "50EA1GBA7RA000002")
         val oneCar = dashboardState(
             WatchPage.HOME,
             sampleGravity.copy(chargeState = ChargeState.NOT_CONNECTED, chargeRateKw = 0.0)

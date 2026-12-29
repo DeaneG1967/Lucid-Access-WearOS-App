@@ -108,7 +108,7 @@ class ReadmeScreenshots {
 
     private val air = gravity.copy(
         vehicleId = "veh-air",
-        vin = "50EA1GBA5NA005210",
+        vin = "50EA1GBA7RA000002",
         nickname = "Air Touring",
         model = VehicleModel.AIR,
         variantName = "Touring"

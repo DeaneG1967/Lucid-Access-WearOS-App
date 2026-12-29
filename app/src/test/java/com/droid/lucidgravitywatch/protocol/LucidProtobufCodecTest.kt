@@ -170,7 +170,7 @@ class LucidProtobufCodecTest {
             firstName = "A",
             lastName = "B",
             vehicleId = "veh-air",
-            vin = "50EA1GBA5NA005210",
+            vin = "50EA1GBA7RA000002",
             nickname = "PE GT",
             modelCode = 1,
             steeringHeaterLevelCode = 0, // the Air never reports a level
@@ -194,7 +194,7 @@ class LucidProtobufCodecTest {
             firstName = "A",
             lastName = "B",
             vehicleId = "veh-air",
-            vin = "50EA1GBA5NA005210",
+            vin = "50EA1GBA7RA000002",
             nickname = "PE GT",
             rearSeatHeatCode = 4, // SEAT_CLIMATE_MODE_MEDIUM
             rearHeatedSeatsAvailabilityCode = 2 // SECOND_ROW_HEATED_SEATS_AVAILABLE
@@ -239,7 +239,7 @@ class LucidProtobufCodecTest {
             firstName = "A",
             lastName = "B",
             vehicleId = "veh-air",
-            vin = "50EA1GBA5NA005210",
+            vin = "50EA1GBA7RA000002",
             nickname = "PE GT",
             passengerSeatVentCode = 5, // SEAT_CLIMATE_MODE_HIGH
             frontVentilationAvailabilityCode = 2 // FRONT_SEATS_VENTILATION_AVAILABLE
@@ -384,7 +384,7 @@ class LucidProtobufCodecTest {
         val known = LucidProtobufCodec.decodeGetUserVehiclesResponse(
             LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
                 vehicleId = "v-1",
-                vin = "50EA1GBA5NA005210",
+                vin = "50EA1GBA7RA000002",
                 nickname = "PE GT",
                 modelCode = 1,
                 powerCode = 1,
@@ -409,7 +409,7 @@ class LucidProtobufCodecTest {
         )
 
         assertEquals("PE GT", decoded.nickname)
-        assertEquals("50EA1GBA5NA005210", decoded.vin)
+        assertEquals("50EA1GBA7RA000002", decoded.vin)
         assertEquals(VehicleModel.AIR, decoded.model)
         assertEquals(PowerState.CLOUD_1, decoded.powerState)
         assertEquals(LockState.UNLOCKED, decoded.lockState)
