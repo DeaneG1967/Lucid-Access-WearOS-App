@@ -2755,4 +2755,11 @@ class GravityWatchViewModelTest {
         vm.suspendPolling()
         assertEquals("commands after 21 seconds without accepted reads", 0, repo.honkedHornCount)
     }
+
+    @Test(expected = java.io.IOException::class)
+    fun mismatchedVehicleReplyIsRejected() {
+        val car = awakeUnlockableRepo().snapshot
+        val codec = com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
+        codec.decodeGetVehicleStateResponse(codec.buildGetVehicleStateResponseBytesForTest("other"), car)
+    }
 }
