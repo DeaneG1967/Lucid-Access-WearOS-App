@@ -22,6 +22,7 @@ import com.droid.lucidgravitywatch.model.WalkawayState
 import com.droid.lucidgravitywatch.network.GRPC_UNAUTHENTICATED
 import com.droid.lucidgravitywatch.network.GrpcStatus
 import com.droid.lucidgravitywatch.network.LucidApiException
+import com.droid.lucidgravitywatch.network.checkSendDeadline
 import com.droid.lucidgravitywatch.network.LucidGrpcTransport
 import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
@@ -513,7 +514,11 @@ class LucidCloudVehicleRepository(
     ): Boolean = withSession { session ->
         val demo = isDemoSession(session)
         if (!demo) {
+            // The sign-in may just have been renewed and the car woken: each takes time. A
+            // command that is late by now is given up, not sent (see SendDeadline).
+            checkSendDeadline()
             ensureAwakeIfRequired(session, vehicle)
+            checkSendDeadline()
             transport.unaryCall(
                 region = session.region,
                 serviceMethod = serviceMethod,

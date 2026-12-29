@@ -41,6 +41,12 @@ internal class CommandConfirmationTimer(
         }
     }
 
+    /** A paused wait has nothing left: the next [resume] reports it expired at once. */
+    fun expirePaused() {
+        val current = pending ?: return
+        if (current.job == null) current.left = 0L
+    }
+
     fun clear() {
         pending?.job?.cancel()
         pending = null

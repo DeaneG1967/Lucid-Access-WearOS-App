@@ -338,4 +338,58 @@ class OkHttpLucidGrpcTransportTest {
         assertEquals(4, server.requestCount)
     }
 
+    @Test
+    fun commandWhoseTimeToLeaveTheWatchHasPassed_isNotStarted() {
+        server.enqueue(okReply())
+        val transport = OkHttpLucidGrpcTransport(baseUrlOverride = server.url("/").toString())
+        runBlocking(SendDeadline { true }) {
+            try {
+                transport.unaryCall(LucidRegion.US, "/mobilegateway.protos.VehicleStateService/DoorLocksControl", ByteArray(0), "token")
+                throw AssertionError("expected CommandNotSentException")
+            } catch (expected: CommandNotSentException) {
+                // Nothing went out.
+            }
+        }
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun commandWhoseTimePassesWhileTheConnectionIsMade_isGivenUp_notSentLate() {
+        // The name lookup stands for everything slow before the request goes out: a stalled
+        // network, a watch that slept with the call in flight. When the connection is finally
+        // there, the command's time is over.
+        server.enqueue(okReply())
+        val over = java.util.concurrent.atomic.AtomicBoolean(false)
+        val client = OkHttpLucidGrpcTransport.defaultOkHttpClient().newBuilder()
+            .dns { host ->
+                over.set(true)
+                okhttp3.Dns.SYSTEM.lookup(host)
+            }
+            .build()
+        val transport = OkHttpLucidGrpcTransport(client, baseUrlOverride = server.url("/").toString())
+        runBlocking(SendDeadline { over.get() }) {
+            try {
+                transport.unaryCall(LucidRegion.US, "/mobilegateway.protos.VehicleStateService/RearCargoControl", byteArrayOf(8, 2), "token")
+                throw AssertionError("expected CommandNotSentException")
+            } catch (expected: CommandNotSentException) {
+                // Given up at the last point before the bytes go out.
+            }
+        }
+        // The server never received the command.
+        assertNull(server.takeRequest(500, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun commandWithinItsTime_andCallsWithoutADeadline_goOutAsBefore() {
+        server.enqueue(okReply())
+        server.enqueue(okReply())
+        val transport = OkHttpLucidGrpcTransport(baseUrlOverride = server.url("/").toString())
+        runBlocking(SendDeadline { false }) {
+            transport.unaryCall(LucidRegion.US, "/mobilegateway.protos.VehicleStateService/DoorLocksControl", ByteArray(0), "token")
+        }
+        runBlocking {
+            transport.unaryCall(LucidRegion.US, "/mobilegateway.protos.VehicleStateService/GetVehicleState", ByteArray(0), "token")
+        }
+        assertEquals(2, server.requestCount)
+    }
 }

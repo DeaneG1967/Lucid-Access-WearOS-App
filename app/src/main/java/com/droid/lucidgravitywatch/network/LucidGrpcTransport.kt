@@ -1,5 +1,7 @@
 package com.droid.lucidgravitywatch.network
 
+import kotlin.coroutines.coroutineContext
+import java.util.concurrent.atomic.AtomicBoolean
 import com.droid.lucidgravitywatch.model.LucidRegion
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.util.AppLog
@@ -131,6 +133,11 @@ class OkHttpLucidGrpcTransport(
             "https://${region.apiHost}$normalizedMethod"
         }
 
+        // A command whose time to leave the watch has passed is not started...
+        checkSendDeadline()
+        val sendDeadline = coroutineContext[SendDeadline]
+        val gaveUp = AtomicBoolean(false)
+
         val framedPayload = LucidProtobufCodec.encodeGrpcFrame(requestProtobuf)
         val sendOnce = !isRepeatableRead(normalizedMethod)
         val requestBody = object : RequestBody() {
@@ -144,6 +151,13 @@ class OkHttpLucidGrpcTransport(
             // the failure goes to the caller, which watches the car for the command's effect.
             override fun isOneShot(): Boolean = sendOnce
             override fun writeTo(sink: BufferedSink) {
+                // ...and not sent when that time passed while the connection was being made (a
+                // slow network, the watch asleep with the call in flight). This is the last
+                // point before the command's bytes go out.
+                if (sendDeadline?.isOver?.invoke() == true) {
+                    gaveUp.set(true)
+                    throw CommandNotSentException()
+                }
                 sink.write(framedPayload)
             }
         }
@@ -179,7 +193,8 @@ class OkHttpLucidGrpcTransport(
                     AppLog.w(TAG) {
                         "✕ $normalizedMethod network failure after ${elapsedMs}ms: ${e.javaClass.simpleName}"
                     }
-                    continuation.resumeWith(Result.failure(e))
+                    // Whatever OkHttp made of it: the command was given up, not sent.
+                    continuation.resumeWith(Result.failure(if (gaveUp.get()) CommandNotSentException() else e))
                 }
 
                 override fun onResponse(call: Call, response: Response) {

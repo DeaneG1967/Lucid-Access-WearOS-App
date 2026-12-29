@@ -122,6 +122,7 @@
     <string name="status_no_internet">Kein Internet</string>
     <string name="status_network_timed_out">Netz zu langsam</string>
     <string name="status_network_error">Netzfehler</string>
+    <string name="status_not_sent_in_time">Nicht rechtzeitig gesendet</string>
     <string name="status_wrong_email_or_password">Zugangsdaten falsch</string>
     <string name="status_watch_screen_lock_needed">Uhrensperre nötig</string>
     <string name="status_sign_in_expired_sign_in_again">Sitzung abgelaufen. Neu anmelden.</string>

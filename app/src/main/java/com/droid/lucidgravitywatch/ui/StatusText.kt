@@ -40,6 +40,7 @@ internal fun statusText(message: String): String {
         "No internet" -> R.string.status_no_internet
         "Network timed out" -> R.string.status_network_timed_out
         "Network error" -> R.string.status_network_error
+        "Not sent in time" -> R.string.status_not_sent_in_time
         "Wrong email or password" -> R.string.status_wrong_email_or_password
         "Watch screen lock needed" -> R.string.status_watch_screen_lock_needed
         "Sign-in expired. Sign in again." -> R.string.status_sign_in_expired_sign_in_again

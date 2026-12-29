@@ -21,7 +21,9 @@ import com.droid.lucidgravitywatch.model.SeatClimateKind
 import com.droid.lucidgravitywatch.model.SeatClimateMode
 import com.droid.lucidgravitywatch.model.SeatClimateSettings
 import com.droid.lucidgravitywatch.model.SteeringWheelHeaterLevel
+import com.droid.lucidgravitywatch.network.CommandNotSentException
 import com.droid.lucidgravitywatch.network.LucidApiException
+import com.droid.lucidgravitywatch.network.SendDeadline
 import com.droid.lucidgravitywatch.network.GrpcStatus
 import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
 import com.droid.lucidgravitywatch.repository.LucidVehicleRepository
@@ -39,6 +41,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -247,6 +250,23 @@ class GravityWatchViewModel(
 
         /** Away for longer than this, the app comes back on its home screen. */
         const val RETURN_HOME_AFTER_MS = 60_000L
+
+        /**
+         * A command must leave the watch within this long of the tap, or it is given up and
+         * reported as not sent (see [SendDeadline]). Calls normally take well under a second; a
+         * renewed sign-in and a wake-up ahead of the command take a few.
+         */
+        const val COMMAND_SEND_WINDOW_MS = 20_000L
+        const val NOT_SENT_IN_TIME_MESSAGE = "Not sent in time"
+
+        /**
+         * Back after longer than this, a command still waiting for the car's confirmation is
+         * settled with one fresh read instead of the rest of its waiting time.
+         */
+        const val STALE_CONFIRMATION_AFTER_MS = 2 * 60_000L
+        private const val GRPC_CANCELLED = 1
+        private const val GRPC_ABORTED = 10
+        private const val GRPC_DATA_LOSS = 15
         const val NO_RECENT_REPORT_MESSAGE = "No recent report"
         const val FAST_POLL_INTERVAL_MS = 1_000L
         const val AMBIENT_POLL_INTERVAL_MS = 30_000L
@@ -558,7 +578,14 @@ class GravityWatchViewModel(
     private fun returnHomeAfterAbsence() {
         val leftAt = leftAtMs ?: return
         leftAtMs = null
-        if (elapsedRealtimeMs() - leftAt <= RETURN_HOME_AFTER_MS) return
+        val away = elapsedRealtimeMs() - leftAt
+        if (away > STALE_CONFIRMATION_AFTER_MS) {
+            // A command from before is not "in progress" any more. Without this the screen would
+            // say "Locking doors…" and hold the controls for the rest of the waiting time, hours
+            // after the tap: read the car once, then say what became of it.
+            confirmations.expirePaused()
+        }
+        if (away <= RETURN_HOME_AFTER_MS) return
         if (_uiState.value.currentPage != WatchPage.HOME) openPage(WatchPage.HOME)
     }
 
@@ -887,10 +914,14 @@ class GravityWatchViewModel(
      * watch, are plain failures.
      */
     private fun Throwable.mayHaveBeenSent(): Boolean = when (this) {
+        // Given up on the watch before its bytes went out.
+        is CommandNotSentException -> false
+        // CANCELLED, ABORTED and DATA_LOSS say the call ended, not what became of the command.
         is LucidApiException -> grpcStatus == GrpcStatus.DEADLINE_EXCEEDED ||
             grpcStatus == GrpcStatus.UNAVAILABLE ||
             grpcStatus == GrpcStatus.UNKNOWN ||
             grpcStatus == GrpcStatus.INTERNAL ||
+            grpcStatus == GRPC_CANCELLED || grpcStatus == GRPC_ABORTED || grpcStatus == GRPC_DATA_LOSS ||
             httpStatus?.let { it in 500..599 } == true
         is UnknownHostException, is ConnectException -> false
         is SSLHandshakeException, is SSLPeerUnverifiedException -> false
@@ -911,6 +942,7 @@ class GravityWatchViewModel(
             GrpcStatus.UNIMPLEMENTED -> "Not supported by cloud"
             else -> err.httpStatus?.let { "Cloud error HTTP $it" } ?: "Cloud error ${err.grpcStatus}"
         }
+        is CommandNotSentException -> NOT_SENT_IN_TIME_MESSAGE
         is UnknownHostException, is ConnectException -> "No internet"
         is InterruptedIOException -> "Network timed out" // includes SocketTimeoutException
         is IOException -> "Network error"
@@ -1390,9 +1422,11 @@ class GravityWatchViewModel(
         if (awaitsStateChange) {
             activateFastPolling()
         }
+        // Counted from the tap, on a clock that runs while the watch sleeps.
+        val sendBy = elapsedRealtimeMs() + COMMAND_SEND_WINDOW_MS
         commandJob = viewModelScope.launch {
             runCatching {
-                block(vehicle)
+                withContext(SendDeadline { elapsedRealtimeMs() > sendBy }) { block(vehicle) }
             }.onSuccess {
                 if (generation != selectionGeneration) return@launch
                 invalidateReads()

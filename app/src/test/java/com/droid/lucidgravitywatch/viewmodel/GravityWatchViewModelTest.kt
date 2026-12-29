@@ -40,6 +40,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import com.droid.lucidgravitywatch.model.GearPosition
+import com.droid.lucidgravitywatch.network.checkSendDeadline
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -267,6 +268,8 @@ class GravityWatchViewModelTest {
             lockState: LockState
         ): GravityVehicleSnapshot {
             lockGate?.await()
+            // As the real transport does, at the last point before the command goes out.
+            checkSendDeadline()
             lockStatesSent += lockState
             nextLockError?.let {
                 nextLockError = null
@@ -1719,7 +1722,7 @@ class GravityWatchViewModelTest {
             // Stop partway through a second and repeat the stop after the app has gone idle.
             advanceTimeBy(30_375L)
             viewModel.suspendPolling()
-            advanceTimeBy(10 * 60_000L)
+            advanceTimeBy(90_000L)
             viewModel.suspendPolling()
             runCurrent()
             assertTrue(viewModel.uiState.value.areControlsLocked)
@@ -3831,6 +3834,93 @@ class GravityWatchViewModelTest {
             assertEquals(WatchPage.HOME, viewModel.uiState.value.currentPage)
         } finally {
             viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun commandThatCouldNotLeaveTheWatchInTime_isGivenUp_andNeverSentLate() = runTest {
+        // "Unlock" is confirmed, the network stalls, the user looks away. A minute later the
+        // connection comes back. The command must not go out then.
+        val repo = awakeUnlockableRepo()
+        val gate = CompletableDeferred<Unit>()
+        repo.lockGate = gate
+        val viewModel = GravityWatchViewModel.Factory(repo, elapsedRealtimeMs = { testScheduler.currentTime })
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        viewModel.setLock(LockState.UNLOCKED)
+        runCurrent()
+        assertTrue(viewModel.uiState.value.areControlsLocked)
+
+        advanceTimeBy(GravityWatchViewModel.COMMAND_SEND_WINDOW_MS + 40_000L)
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(repo.lockStatesSent.isEmpty())
+        assertEquals("Unlocking doors failed: Not sent in time", viewModel.uiState.value.errorMessage)
+        // A plain failure: nothing was sent, so there is nothing to watch the car for.
+        assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
+        assertEquals(LockState.LOCKED, viewModel.uiState.value.activeVehicle!!.lockState)
+        viewModel.suspendPolling()
+    }
+
+    @Test
+    fun commandThatLeavesTheWatchWithinItsTime_isSent() = runTest {
+        val repo = awakeUnlockableRepo()
+        val gate = CompletableDeferred<Unit>()
+        repo.lockGate = gate
+        val viewModel = GravityWatchViewModel.Factory(repo, elapsedRealtimeMs = { testScheduler.currentTime })
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        viewModel.setLock(LockState.UNLOCKED)
+        runCurrent()
+        advanceTimeBy(GravityWatchViewModel.COMMAND_SEND_WINDOW_MS - 1_000L)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
+        viewModel.suspendPolling()
+    }
+
+    @Test
+    fun backHoursAfterACommand_itsFateIsSaidAtOnce_notAfterTheRestOfItsWaitingTime() = runTest {
+        for (carLockedMeanwhile in listOf(false, true)) {
+            val repo = FakeLucidVehicleRepository().apply {
+                deferCloudStateUpdateOnCommand = true
+                snapshot = snapshot.copy(powerState = PowerState.CLOUD_1, lockState = LockState.UNLOCKED)
+            }
+            val viewModel = GravityWatchViewModel(repo, elapsedRealtimeMs = { testScheduler.currentTime })
+            viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+            runCurrent()
+            try {
+                viewModel.setInteractivePowerState(true)
+                runCurrent()
+                viewModel.setLock(LockState.LOCKED)
+                runCurrent()
+                // The wrist goes down before the car has confirmed.
+                advanceTimeBy(2_000L)
+                viewModel.suspendPolling()
+                advanceTimeBy(3 * 3_600_000L)
+                if (carLockedMeanwhile) repo.snapshot = repo.snapshot.copy(lockState = LockState.LOCKED)
+
+                // Hours later: one read, and the answer. No "Locking doors…" holding the
+                // controls for the 43 seconds that were left.
+                viewModel.setInteractivePowerState(true)
+                runCurrent()
+                advanceTimeBy(500L)
+                runCurrent()
+                assertNull("locked meanwhile: $carLockedMeanwhile", viewModel.uiState.value.awaitingVehicleStateLabel)
+                assertFalse(viewModel.uiState.value.areControlsLocked)
+                if (carLockedMeanwhile) {
+                    assertNull(viewModel.uiState.value.errorMessage)
+                    assertEquals(LockState.LOCKED, viewModel.uiState.value.activeVehicle!!.lockState)
+                } else {
+                    // The owner who walked away believing the car locked is told it did not.
+                    assertEquals("Locking doors not confirmed by car", viewModel.uiState.value.errorMessage)
+                    assertEquals(LockState.UNLOCKED, viewModel.uiState.value.activeVehicle!!.lockState)
+                }
+            } finally {
+                viewModel.suspendPolling()
+            }
         }
     }
 }
