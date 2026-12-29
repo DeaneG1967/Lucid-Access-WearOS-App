@@ -483,7 +483,9 @@ object LucidProtobufCodec {
                 frontLeftDoor = previous.frontLeftDoor,
                 frontRightDoor = previous.frontRightDoor,
                 rearLeftDoor = previous.rearLeftDoor,
-                rearRightDoor = previous.rearRightDoor
+                rearRightDoor = previous.rearRightDoor,
+                // The values are the previous report's; this one had none.
+                hasBodyReading = false
             )
         }
         if (missing(6)) {
@@ -712,6 +714,8 @@ object LucidProtobufCodec {
             speedMps = speedMps,
             lastUpdatedMs = lastUpdatedMs,
             hasBatteryReading = hasBatteryReading,
+            // The same test keepSectionsMissingFrom uses for a section that was left out.
+            hasBodyReading = !state?.bytesList?.get(4).isNullOrEmpty(),
             hasChargeLimit = chargeLimitDouble in 1.0..100.0 || chargeLimitInt in 1..100,
             hasCabinTarget = hvac?.getDouble(13)?.let { it in 15.0..30.0 } == true
         )

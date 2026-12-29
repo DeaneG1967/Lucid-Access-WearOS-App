@@ -3950,4 +3950,52 @@ class GravityWatchViewModelTest {
         advanceUntilIdle()
         assertEquals(1, repo.chargePortCommandCount)
     }
+
+    @Test
+    fun reportWithoutLockAndDoorReadings_doesNotConfirmACommand() = runTest {
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(lockState = LockState.UNLOCKED)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+
+            val commands = listOf<Pair<String, () -> Unit>>(
+                "Locking doors" to { viewModel.setLock(LockState.LOCKED) },
+                "Opening Frunk" to { viewModel.setFrunkOpen(true) },
+                "Opening Rear Trunk" to { viewModel.setRearTrunkOpen(true) },
+                "Opening Charge Port" to { viewModel.setChargePortOpen(true) }
+            )
+            for ((label, send) in commands) {
+                // The car's reports leave the body section out: the lock and the doors in them
+                // are carried over from an earlier report, under a new report time.
+                repo.snapshot = repo.snapshot.copy(hasBodyReading = false)
+                send()
+                runCurrent()
+                advanceTimeBy(5_000)
+                runCurrent()
+                // The value matches what was asked, but the car has not said so in this report.
+                assertEquals(label, viewModel.uiState.value.awaitingVehicleStateLabel)
+                assertTrue(label, feedback.isEmpty())
+
+                // A report that does carry the section confirms it.
+                repo.snapshot = repo.snapshot.copy(hasBodyReading = true)
+                advanceTimeBy(3_000)
+                runCurrent()
+                assertNull(label, viewModel.uiState.value.awaitingVehicleStateLabel)
+                assertEquals(label, listOf(CommandFeedback.CONFIRMED), feedback)
+                assertEquals(CommandOutcome(label, CommandResult.CONFIRMED), viewModel.uiState.value.recentCommands.first())
+                feedback.clear()
+            }
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
+        }
+    }
 }

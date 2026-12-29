@@ -497,6 +497,12 @@ data class GravityVehicleSnapshot(
      * the report as a whole is a waking car's partial one.
      */
     val hasBatteryReading: Boolean = true,
+    /**
+     * False when this report carried no body section: the lock, the doors, the frunk, the trunk
+     * and the charge port are then the previous report's values (or unknown when there was none)
+     * under this report's time. They are shown as before, but must not confirm a command.
+     */
+    val hasBodyReading: Boolean = true,
     // Picker suggestions and carried values cannot confirm a command.
     val hasChargeLimit: Boolean = true,
     val hasCabinTarget: Boolean = true,

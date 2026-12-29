@@ -810,4 +810,51 @@ class LucidProtobufCodecTest {
         assertTrue(decode(stateReport(powerCode = 9, speedMps = Double.NaN)).speedMps.isNaN())
         assertTrue(decode(stateReport(powerCode = 9, speedMps = Double.POSITIVE_INFINITY)).speedMps.isNaN())
     }
+
+    @Test
+    fun reportWithoutTheBodySection_keepsLockAndDoors_andSaysTheyAreNotThisReports() {
+        val known = LucidProtobufCodec.decodeGetUserVehiclesResponse(
+            LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+                vehicleId = "v-1", vin = "50EA1GBA7RA000001", nickname = "GT", modelCode = 1, powerCode = 9, lockCode = 2
+            )
+        ).single()
+        assertTrue(known.hasBodyReading)
+        assertEquals(LockState.LOCKED, known.lockState)
+
+        // A later report: power state and a newer time, nothing about the lock or the doors.
+        val bodylessState = LucidProtobufCodec.ProtoWriter().apply {
+            writeIntField(2, 9)
+            writeVarintField(5, 1792113060000L)
+        }.toByteArray()
+        val bodylessReply = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "v-1")
+            writeBytesField(2, bodylessState)
+        }.toByteArray()
+        val carried = LucidProtobufCodec.decodeGetVehicleStateResponse(bodylessReply, known)
+        // Shown as before, under the new report's time...
+        assertEquals(LockState.LOCKED, carried.lockState)
+        assertEquals(DoorState.CLOSED, carried.frunkState)
+        assertEquals(DoorState.CLOSED, carried.frontLeftDoor)
+        assertEquals(1792113060000L, carried.lastUpdatedMs)
+        // ...and marked as not read from this report.
+        assertFalse(carried.hasBodyReading)
+
+        // The next report that has the section is a reading again.
+        val withBody = LucidProtobufCodec.decodeGetVehicleStateResponse(stateReport(powerCode = 9), carried)
+        assertTrue(withBody.hasBodyReading)
+        assertEquals(LockState.LOCKED, withBody.lockState)
+
+        // The vehicle list is marked the same way, with and without an earlier snapshot.
+        val listEntry = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "v-1")
+            writeBytesField(4, bodylessState)
+        }.toByteArray()
+        val list = LucidProtobufCodec.ProtoWriter().apply { writeBytesField(1, listEntry) }.toByteArray()
+        val alone = LucidProtobufCodec.decodeGetUserVehiclesResponse(list).single()
+        assertFalse(alone.hasBodyReading)
+        assertEquals(LockState.UNKNOWN, alone.lockState)
+        val merged = LucidProtobufCodec.decodeGetUserVehiclesResponse(list) { known }.single()
+        assertFalse(merged.hasBodyReading)
+        assertEquals(LockState.LOCKED, merged.lockState)
+    }
 }

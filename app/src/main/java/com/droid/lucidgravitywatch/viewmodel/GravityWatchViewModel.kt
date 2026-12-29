@@ -999,15 +999,18 @@ class GravityWatchViewModel(
     }
 
     private fun reconcileExpectedChanges(polledVehicle: GravityVehicleSnapshot) {
-        if (expectedLockState != null && polledVehicle.lockState == expectedLockState) {
+        // A report without the body section shows the lock and the doors as they were in an
+        // earlier report: that is no word from the car about them, and confirms nothing.
+        val body = polledVehicle.hasBodyReading
+        if (body && expectedLockState != null && polledVehicle.lockState == expectedLockState) {
             AppLog.i(TAG) { "Confirmed by car: doors ${polledVehicle.lockState.displayName}" }
             expectedLockState = null
         }
-        if (expectedFrunkOpen?.let { polledVehicle.frunkState.confirms(open = it) } == true) {
+        if (body && expectedFrunkOpen?.let { polledVehicle.frunkState.confirms(open = it) } == true) {
             AppLog.i(TAG) { "Confirmed by car: frunk ${polledVehicle.frunkState.displayName}" }
             expectedFrunkOpen = null
         }
-        if (expectedRearTrunkOpen?.let { polledVehicle.rearTrunkState.confirms(open = it) } == true) {
+        if (body && expectedRearTrunkOpen?.let { polledVehicle.rearTrunkState.confirms(open = it) } == true) {
             AppLog.i(TAG) { "Confirmed by car: trunk ${polledVehicle.rearTrunkState.displayName}" }
             expectedRearTrunkOpen = null
         }
@@ -1669,7 +1672,7 @@ class GravityWatchViewModel(
             current,
             actionLabel = label,
             expectation = "charge port ${nextState.displayName}",
-            isMet = { it.chargePortState.confirms(open) }
+            isMet = { it.hasBodyReading && it.chargePortState.confirms(open) }
         ) { vehicle ->
             repository.setChargePortState(vehicle, nextState)
         }
