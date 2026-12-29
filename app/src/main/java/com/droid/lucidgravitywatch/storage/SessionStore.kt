@@ -33,6 +33,9 @@ interface SessionStore {
     fun setScreenLockRequired(required: Boolean)
 
     /** Whether opening the app wakes a sleeping car by itself. On by default. */
+    fun privateSurfaces(): Boolean = false
+    fun setPrivateSurfaces(enabled: Boolean) {}
+
     fun pollProfile(): PollProfile = PollProfile.BALANCED
     fun savePollProfile(profile: PollProfile) {}
 
@@ -191,6 +194,12 @@ class SharedPreferencesSessionStore(
         prefs.edit { putBoolean(KEY_REQUIRE_SCREEN_LOCK, required) }
     }
 
+    override fun privateSurfaces() = prefs.getBoolean("private_surfaces", false)
+
+    override fun setPrivateSurfaces(enabled: Boolean) {
+        prefs.edit { putBoolean("private_surfaces", enabled) }
+    }
+
     override fun pollProfile() = PollProfile.entries.firstOrNull {
         it.name == prefs.getString("poll_profile", null)
     } ?: PollProfile.BALANCED
@@ -274,6 +283,9 @@ class InMemorySessionStore : SessionStore {
     private var useMiles: Boolean = true
     private var requireScreenLock: Boolean = true
     private var wakeOnOpen: Boolean = true
+    private var privateMode = false
+    override fun privateSurfaces() = privateMode
+    override fun setPrivateSurfaces(enabled: Boolean) { privateMode = enabled }
 
     override fun saveSession(session: LucidSession) {
         this.session = session

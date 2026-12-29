@@ -85,6 +85,7 @@ data class GravityWatchUiState(
     /** Opening the app wakes a sleeping car by itself; when off the user taps "Car asleep". */
     /** Newest first, for this vehicle and this session only. Never persisted or logged. */
     val recentCommands: List<CommandOutcome> = emptyList(),
+    val privateSurfaces: Boolean = false,
     val pollProfile: PollProfile = PollProfile.BALANCED,
     val wakeOnOpen: Boolean = true,
     val watchBezelFrameEnabled: Boolean = true,
@@ -406,7 +407,7 @@ class GravityWatchViewModel(
         val useF = repository.isFahrenheitPreferred()
         val requireLock = repository.isScreenLockRequired()
         val wakeOnOpen = repository.isWakeOnOpenEnabled()
-        _uiState.update { it.copy(pollProfile = repository.pollProfile()) }
+        _uiState.update { it.copy(pollProfile = repository.pollProfile(), privateSurfaces = repository.privateSurfaces()) }
         val useMiles = repository.isMilesPreferred()
         if (session == null) {
             _uiState.update {
@@ -991,6 +992,12 @@ class GravityWatchViewModel(
     }
 
     /** Turns waking a sleeping car when the app is opened on or off. */
+    fun togglePrivacy() {
+        val enabled = !_uiState.value.privateSurfaces
+        repository.setPrivateSurfaces(enabled)
+        _uiState.update { it.copy(privateSurfaces = enabled) }
+    }
+
     fun cyclePolling() {
         val next = _uiState.value.pollProfile.next()
         repository.savePollProfile(next)
@@ -1898,6 +1905,7 @@ class GravityWatchViewModel(
             useFahrenheit = repository.isFahrenheitPreferred(),
             useMiles = repository.isMilesPreferred(),
             requireScreenLock = repository.isScreenLockRequired(),
+            privateSurfaces = repository.privateSurfaces(),
             pollProfile = repository.pollProfile(),
             wakeOnOpen = repository.isWakeOnOpenEnabled()
         )

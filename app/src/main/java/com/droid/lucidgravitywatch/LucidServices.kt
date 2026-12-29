@@ -43,6 +43,7 @@ class LucidServices(
             val sessionStore = SharedPreferencesSessionStore(appContext)
             val summaryTracker = VehicleSummaryTracker(
                 store = SharedPreferencesVehicleSummaryStore(appContext),
+                initiallyPrivate = sessionStore.privateSurfaces(),
                 requestSurfaceUpdate = { requestSurfaceUpdate(appContext) }
             )
             val repository = LucidCloudVehicleRepository(

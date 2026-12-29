@@ -70,6 +70,7 @@ internal fun SettingsPage(
     onToggleTemperatureUnit: () -> Unit,
     onToggleDistanceUnit: () -> Unit,
     onToggleScreenLockRequired: () -> Unit,
+    onTogglePrivacy: () -> Unit = {},
     onCyclePolling: () -> Unit = {},
     onToggleWakeOnOpen: () -> Unit,
     onLogout: () -> Unit
@@ -167,6 +168,14 @@ internal fun SettingsPage(
                 onClick = onToggleWakeOnOpen,
                 testTag = "settings_wake_on_open",
                 detail = stringResource(R.string.ui_off_tap_car_asleep_to_wake)
+            )
+            ToggleRow(
+                label = stringResource(R.string.privacy),
+                isOn = uiState.privateSurfaces,
+                enabled = true,
+                onClick = onTogglePrivacy,
+                testTag = "settings_privacy",
+                detail = stringResource(R.string.privacy_detail)
             )
             if (uiState.userEmail.isNotBlank()) {
                 Text(

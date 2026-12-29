@@ -14,6 +14,7 @@ import androidx.wear.protolayout.TimelineBuilders
 import androidx.wear.tiles.RequestBuilders
 import androidx.wear.tiles.TileBuilders
 import androidx.wear.tiles.TileService
+import com.droid.lucidgravitywatch.R
 import com.droid.lucidgravitywatch.LucidServices
 import com.droid.lucidgravitywatch.MainActivity
 import com.droid.lucidgravitywatch.model.LockState
@@ -46,7 +47,10 @@ class VehicleTileService : TileService() {
             val job = scope.async {
                 val services = LucidServices.get(applicationContext)
                 val summary = services.summaryTracker.currentOrRefreshed(services.repository)
-                val content = VehicleTileContent.from(
+                val content = if (services.repository.privateSurfaces()) {
+                    VehicleTileContent("Lucid Access", "--", getString(R.string.hidden),
+                        getString(R.string.open_app), null, false)
+                } else VehicleTileContent.from(
                     summary = summary,
                     signedIn = services.repository.getActiveSession() != null,
                     useMiles = services.sessionStore.isMilesPreferred()

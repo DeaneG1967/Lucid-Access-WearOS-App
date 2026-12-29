@@ -11,6 +11,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -24,6 +25,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class VehicleSummaryTracker(
     private val store: VehicleSummaryStore,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    initiallyPrivate: Boolean = false,
     /** Asks the system to redraw the tile and the complication. */
     private val requestSurfaceUpdate: () -> Unit = {}
 ) : VehicleStateObserver {
@@ -35,7 +37,29 @@ class VehicleSummaryTracker(
     private var refresh: Refresh? = null
     private var failedAt: Long? = null
 
+    private var hidden = initiallyPrivate
+
+    init {
+        if (initiallyPrivate) store.clear()
+    }
+
+    override fun onPrivacyChanged(enabled: Boolean) {
+        val previous = synchronized(lock) {
+            hidden = enabled
+            failedAt = null
+            if (enabled) {
+                cached = null
+                loaded = true
+                store.clear()
+            }
+            refresh.also { refresh = null }
+        }
+        previous?.work?.cancel()
+        requestSurfaceUpdate()
+    }
+
     fun current(): VehicleSummary? = synchronized(lock) {
+        if (hidden) return null
         if (!loaded) {
             cached = store.load()
             loaded = true
@@ -47,6 +71,7 @@ class VehicleSummaryTracker(
         val summary = VehicleSummary.from(vehicle, nowMs())
         val changed: Boolean
         synchronized(lock) {
+            if (hidden) return
             val previous = current()
             // The repository decides which report is the newest. A second check here against the
             // stored one could only disagree with it, after a restart or when a car's clock was
@@ -95,9 +120,10 @@ class VehicleSummaryTracker(
         fun selected() = current()?.takeIf {
             repository.getActiveSession() != null && it.vehicleId == repository.getSelectedVehicleId()
         }
-        if (repository.getActiveSession() == null) return null
+        if (repository.privateSurfaces() || repository.getActiveSession() == null) return null
         val context = currentCoroutineContext()
         val flight = synchronized(lock) {
+            if (hidden) return null
             val stored = selected()
             val now = nowMs()
             if (stored != null && now - stored.updatedAtMs in 0 until refreshAfterMs(stored, maxAgeMs)) return stored
@@ -125,7 +151,15 @@ class VehicleSummaryTracker(
             shared
         }
         try {
-            val success = flight.work.await()
+            val success = try {
+                flight.work.await()
+            } catch (cancelled: CancellationException) {
+                // A privacy switch cancels the shared read. Return an empty surface to
+                // surviving readers while respecting cancellation of the reader itself.
+                currentCoroutineContext().ensureActive()
+                if (synchronized(lock) { hidden }) return null
+                throw cancelled
+            }
             synchronized(lock) {
                 if (flight === refresh) failedAt = if (success) null else nowMs()
             }

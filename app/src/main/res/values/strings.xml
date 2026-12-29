@@ -162,4 +162,8 @@
     <string name="reversed">Reversing</string>
     <string name="window_position">WINDOWS</string>
     <string name="part_open">Partly open</string>
+    <string name="privacy">Privacy mode</string>
+    <string name="privacy_detail">hide Tile and watch face data</string>
+    <string name="hidden">Private</string>
+    <string name="open_app">Tap to open</string>
 </resources>

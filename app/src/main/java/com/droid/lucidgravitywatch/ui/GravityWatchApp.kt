@@ -139,6 +139,7 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         onToggleTemperatureUnit = viewModel::toggleTemperatureUnit,
         onToggleDistanceUnit = viewModel::toggleDistanceUnit,
         onToggleScreenLockRequired = viewModel::toggleScreenLockRequired,
+        onTogglePrivacy = viewModel::togglePrivacy,
         onCyclePolling = viewModel::cyclePolling,
         onToggleWakeOnOpen = viewModel::toggleWakeOnOpen,
         onToggleWatchBezelFrame = viewModel::toggleWatchBezelFrame,
@@ -177,6 +178,7 @@ fun GravityWatchScreen(
     onToggleTemperatureUnit: () -> Unit = {},
     onToggleDistanceUnit: () -> Unit = {},
     onToggleScreenLockRequired: () -> Unit = {},
+    onTogglePrivacy: () -> Unit = {},
     onCyclePolling: () -> Unit = {},
     onToggleWakeOnOpen: () -> Unit = {},
     onToggleWatchBezelFrame: () -> Unit = {},
@@ -335,6 +337,7 @@ fun GravityWatchScreen(
                                     onToggleTemperatureUnit = onToggleTemperatureUnit,
                                     onToggleDistanceUnit = onToggleDistanceUnit,
                                     onToggleScreenLockRequired = onToggleScreenLockRequired,
+                                    onTogglePrivacy = onTogglePrivacy,
                                     onCyclePolling = onCyclePolling,
                                     onToggleWakeOnOpen = onToggleWakeOnOpen,
                                     onLogout = onLogout

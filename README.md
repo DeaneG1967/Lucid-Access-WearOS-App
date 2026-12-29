@@ -97,6 +97,12 @@ Tap the battery percentage at the top of the home screen to open the Details pag
 
 ## Tile and watch face complication
 
+Turn on [Privacy mode](docs/screenshots/privacy.png) in Settings to hide vehicle data on both
+surfaces. This clears their saved summary, stops background reads and asks Wear OS to redraw
+both surfaces. The previous display may remain until the system redraws it. The app itself
+continues to show the selected vehicle. Privacy mode is off by default and stays as set across
+sign-outs. Turn it off to resume updates.
+
 | Tile | Tile while charging |
 | :---: | :---: |
 | <img src="docs/screenshots/tile.png" width="230" alt="Tile: Gravity GT, 72%, 309 mi, Locked, time of the reading"> | <img src="docs/screenshots/tile-charging.png" width="230" alt="Tile while charging: 84%, 360 mi, Charging, green ring"> |

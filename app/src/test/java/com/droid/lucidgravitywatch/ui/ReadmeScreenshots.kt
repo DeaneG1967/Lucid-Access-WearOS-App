@@ -179,6 +179,9 @@ class ReadmeScreenshots {
             windowPositions = listOf(1, 12, 5, 0).map { com.droid.lucidgravitywatch.model.WindowPosition.fromCode(it) }
         ))) { composeTestRule.onNodeWithTag("details_software").performScrollTo() }
         shot("settings") { composeTestRule.onNodeWithTag("settings_wake_on_open").performScrollTo() }
+        shot("privacy", state(WatchPage.SETTINGS).copy(privateSurfaces = true)) {
+            composeTestRule.onNodeWithTag("settings_sign_out").performScrollTo()
+        }
         shot(
             "vehicle-picker",
             state(WatchPage.HOME).copy(vehicles = listOf(gravity, air), isSelectingVehicle = true)

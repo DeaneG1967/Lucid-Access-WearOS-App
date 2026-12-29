@@ -499,4 +499,40 @@ class VehicleSummaryTrackerTest {
         // A tile is drawn every 30 minutes: the reading is asked for again at the next draw.
         assertEquals(30 * 60_000L, VehicleSummaryTracker.refreshAfterMs(silentAllNight))
     }
+
+    @Test
+    fun privacyClearsCachedDataSkipsBackgroundReadsAndAllowsOptInAgain() = runTest {
+        signIn()
+        sessionStore.setSelectedVehicleId("veh-1")
+        repository.fetchVehicles()
+        assertNotNull(store.load())
+        repository.setPrivateSurfaces(true)
+        assertNull(store.load())
+        assertNull(tracker.currentOrRefreshed(repository))
+        assertEquals(1, transport.calls)
+        repository.fetchVehicles()
+        assertNull(store.load())
+        assertNull(tracker.current())
+        repository.setPrivateSurfaces(false)
+        assertNotNull(tracker.currentOrRefreshed(repository))
+        assertEquals(3, transport.calls)
+    }
+
+    @Test
+    fun privacyDuringRefreshReturnsNoDataAndClearsThePreviousReading() = runTest {
+        signIn()
+        sessionStore.setSelectedVehicleId("veh-1")
+        repository.fetchVehicles()
+        assertNotNull(store.load())
+        val gate = CompletableDeferred<Unit>()
+        transport.gate = gate
+        val reader = async { tracker.currentOrRefreshed(repository, maxAgeMs = 0L) }
+        testScheduler.runCurrent()
+        assertEquals(2, transport.calls)
+        repository.setPrivateSurfaces(true)
+        gate.complete(Unit)
+        assertNull(reader.await())
+        assertNull(store.load())
+        assertNull(tracker.current())
+    }
 }

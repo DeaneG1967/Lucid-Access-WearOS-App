@@ -58,6 +58,9 @@ interface LucidVehicleRepository {
     fun setScreenLockRequired(required: Boolean) {}
 
     /** See [SessionStore.isWakeOnOpenEnabled]. */
+    fun privateSurfaces(): Boolean = false
+    fun setPrivateSurfaces(enabled: Boolean) {}
+
     fun pollProfile(): PollProfile = PollProfile.BALANCED
     fun savePollProfile(profile: PollProfile) {}
 
@@ -141,6 +144,7 @@ interface VehicleStateObserver {
 
     /** A setting that changes how the car's state is shown (units) was changed. */
     fun onDisplayPreferenceChanged() {}
+    fun onPrivacyChanged(enabled: Boolean) {}
 }
 
 class LucidCloudVehicleRepository(
@@ -290,6 +294,13 @@ class LucidCloudVehicleRepository(
 
     override fun setScreenLockRequired(required: Boolean) {
         sessionStore.setScreenLockRequired(required)
+    }
+
+    override fun privateSurfaces() = sessionStore.privateSurfaces()
+
+    override fun setPrivateSurfaces(enabled: Boolean) {
+        sessionStore.setPrivateSurfaces(enabled)
+        vehicleStateObserver?.onPrivacyChanged(enabled)
     }
 
     override fun pollProfile() = sessionStore.pollProfile()

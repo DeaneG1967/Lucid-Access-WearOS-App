@@ -162,4 +162,8 @@
     <string name="reversed">Inversión</string>
     <string name="window_position">VENTANAS</string>
     <string name="part_open">Entreabierta</string>
+    <string name="privacy">Modo privado</string>
+    <string name="privacy_detail">ocultar datos en reloj y tarjeta</string>
+    <string name="hidden">Privado</string>
+    <string name="open_app">Toca para abrir</string>
 </resources>
