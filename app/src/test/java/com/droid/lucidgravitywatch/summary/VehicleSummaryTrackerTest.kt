@@ -31,6 +31,8 @@ class VehicleSummaryTrackerTest {
         var lockCode = 2 // locked
         var reportMs = 1792113000000L
         var answersWithNoCars = false
+        /** Sent instead of the usual answer when set. */
+        var reply: ByteArray? = null
 
         override suspend fun unaryCall(
             region: LucidRegion,
@@ -48,6 +50,7 @@ class VehicleSummaryTrackerTest {
             }
             failure?.let { throw it }
             if (answersWithNoCars) return ByteArray(0)
+            reply?.let { return it }
             return LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
                 vehicleId = "veh-1",
                 vin = "50EA1GBA7RA000001",
@@ -534,5 +537,76 @@ class VehicleSummaryTrackerTest {
         assertNull(reader.await())
         assertNull(store.load())
         assertNull(tracker.current())
+    }
+
+    /** A GetUserVehicles answer for veh-1 as a waking Gravity gives it: state 12 and no battery block. */
+    private fun wakingReply(powerCode: Int = 12, reportMs: Long = 1792113060000L): ByteArray {
+        val state = LucidProtobufCodec.ProtoWriter().apply {
+            writeIntField(2, powerCode)
+            writeBytesField(4, LucidProtobufCodec.ProtoWriter().apply { writeIntField(8, 1) }.toByteArray())
+            writeVarintField(5, reportMs)
+        }.toByteArray()
+        val config = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "50EA1GBA7RA000001")
+            writeIntField(2, 2)
+            writeStringField(5, "Gravity Dream")
+        }.toByteArray()
+        val vehicle = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "veh-1")
+            writeBytesField(3, config)
+            writeBytesField(4, state)
+        }.toByteArray()
+        return LucidProtobufCodec.ProtoWriter().apply { writeBytesField(1, vehicle) }.toByteArray()
+    }
+
+    @Test
+    fun wakingCarsFirstReport_isNotStored_andIsAskedAboutAgainAfterTheRetryDelay() = runTest {
+        signIn()
+        repository.fetchVehicles()
+        val stored = tracker.current()
+        assertNotNull(stored)
+        val saves = store.saves
+
+        // The tile is drawn ten minutes later, just as something wakes the car.
+        now += VehicleSummaryTracker.REFRESH_AFTER_MS
+        transport.reply = wakingReply()
+        assertEquals(stored, tracker.currentOrRefreshed(repository))
+        assertEquals(saves, store.saves)
+
+        // The next draws do not each ask Lucid again...
+        val calls = transport.calls
+        now += 1_000L
+        assertEquals(stored, tracker.currentOrRefreshed(repository))
+        assertEquals(calls, transport.calls)
+
+        // ...but one after the retry delay does, and by then the car has real numbers.
+        now += VehicleSummaryTracker.RETRY_DELAY_MS
+        transport.reply = null
+        transport.lockCode = 1
+        transport.reportMs = 1792113070000L
+        val after = tracker.currentOrRefreshed(repository)
+        assertEquals(calls + 1, transport.calls)
+        assertEquals(LockState.UNLOCKED, after?.lockState)
+        assertEquals(now, after?.updatedAtMs)
+    }
+
+    @Test
+    fun wakingCarReadInANewProcess_doesNotPutZeroPercentOnTheTile() = runTest {
+        signIn()
+        // Nothing is known about the car yet, and its first answer has no battery reading: awake
+        // already (so not state 12), with the battery block still missing.
+        transport.reply = wakingReply(powerCode = 11)
+
+        assertNull(tracker.currentOrRefreshed(repository))
+        assertEquals(0, store.saves)
+        assertNull(tracker.current())
+
+        // Once the car reports a battery level, it is shown.
+        now += VehicleSummaryTracker.RETRY_DELAY_MS
+        transport.reply = null
+        transport.reportMs = 1792113070000L
+        val summary = tracker.currentOrRefreshed(repository)
+        assertNotNull(summary)
+        assertTrue(summary!!.batteryPercent > 0)
     }
 }

@@ -470,7 +470,13 @@ data class GravityVehicleSnapshot(
      */
     val acCurrentLimitAmps: Int = 0,
     /** The charge rate: the active session's AC current limit in amps, as set (0 when not reported). */
-    val sessionAcCurrentLimitAmps: Int = 0
+    val sessionAcCurrentLimitAmps: Int = 0,
+    /**
+     * False when the car has not given a battery reading yet: a waking car's first reports leave
+     * the battery block out or fill it with placeholders (255 %), and there was no earlier report
+     * to take the values from. [batteryPercent] and [remainingRangeKm] are then zero, not readings.
+     */
+    val hasBatteryReading: Boolean = true
 ) {
     val windowsOpen: Boolean get() = windowState == WindowState.OPEN || windowState == WindowState.PARTIAL
 

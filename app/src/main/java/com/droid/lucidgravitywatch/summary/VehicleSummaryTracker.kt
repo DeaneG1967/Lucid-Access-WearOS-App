@@ -1,6 +1,7 @@
 package com.droid.lucidgravitywatch.summary
 
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
+import com.droid.lucidgravitywatch.model.PowerState
 import com.droid.lucidgravitywatch.repository.LucidVehicleRepository
 import com.droid.lucidgravitywatch.repository.VehicleStateObserver
 import com.droid.lucidgravitywatch.util.AppLog
@@ -39,6 +40,10 @@ class VehicleSummaryTracker(
 
     private var hidden = initiallyPrivate
 
+    /** The last car state seen was a waking car's placeholders and was left out (see [onVehicleState]). */
+    @Volatile
+    private var lastReportSkipped = false
+
     init {
         if (initiallyPrivate) store.clear()
     }
@@ -68,6 +73,16 @@ class VehicleSummaryTracker(
     }
 
     override fun onVehicleState(vehicle: GravityVehicleSnapshot) {
+        // A waking car's first reports are placeholders: no battery reading (it would be stored
+        // as 0 % and 0 km), and on a Gravity the first awake report (power state 12) is wrong
+        // about more than that. The app polls on and replaces them within seconds; the tile and
+        // the complication read once and would show them until their next read, ten minutes or
+        // more away. Keep what is stored and let the next draw ask again.
+        lastReportSkipped = !vehicle.hasBatteryReading || vehicle.powerState == PowerState.UNDOCUMENTED_12
+        if (lastReportSkipped) {
+            AppLog.d(TAG) { "Waking car's placeholder report not stored" }
+            return
+        }
         val summary = VehicleSummary.from(vehicle, nowMs())
         val changed: Boolean
         synchronized(lock) {
@@ -135,8 +150,10 @@ class VehicleSummaryTracker(
                     try {
                         // An empty list has no new reading. Keep the cached car and back off
                         // instead of repeating the same list request on every surface draw.
+                        // A report that was left out is no new reading either: ask again after
+                        // [RETRY_DELAY_MS], by when the car has woken, not on every draw.
                         withTimeoutOrNull(REFRESH_TIMEOUT_MS) {
-                            repository.fetchVehicles().isNotEmpty()
+                            repository.fetchVehicles().isNotEmpty() && !lastReportSkipped
                         } == true
                     } catch (err: CancellationException) {
                         throw err

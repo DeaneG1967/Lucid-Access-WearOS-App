@@ -243,4 +243,34 @@ class WakeSettleTrackerTest {
     private companion object {
         const val WAKE_MS = 1_794_833_686_612L
     }
+
+    @Test
+    fun state12AfterAnOldAwakeReport_isAWakeNotSeenFromItsStart() {
+        val tracker = WakeSettleTracker()
+        // The watch was put down with the car awake. The car has slept since and something else
+        // (the phone, a key) is waking it as the app comes back: no sleep report was ever seen.
+        tracker.apply(report(MONITOR, CLOSED, CLOSED, CLOSED, -3_600_000))
+
+        val first = tracker.apply(report(UNDOCUMENTED_12, UNKNOWN, UNKNOWN, OPEN, 0))
+        assertTrue(tracker.isSettling)
+        // An hour-old CLOSED says nothing about the port now, and state 12's OPEN is not believed.
+        assertEquals(UNKNOWN, first.shown.chargePortState)
+
+        val settled = tracker.apply(report(MONITOR, CLOSED, CLOSED, CLOSED, 4_000))
+        assertFalse(tracker.isSettling)
+        assertEquals(CLOSED, settled.shown.chargePortState)
+    }
+
+    @Test
+    fun carThatStaysInState12_isNotSettledAllOverAgainOnEveryReport() {
+        val tracker = WakeSettleTracker()
+        tracker.apply(report(MONITOR, CLOSED, CLOSED, CLOSED, -3_600_000))
+        tracker.apply(report(UNDOCUMENTED_12, UNKNOWN, UNKNOWN, OPEN, 0))
+        // The view model's time cap ends the settling...
+        tracker.endSettling()
+        // ...and further state 12 reports do not start it (and its fast polling) again.
+        val later = tracker.apply(report(UNDOCUMENTED_12, UNKNOWN, UNKNOWN, OPEN, 25_000))
+        assertFalse(tracker.isSettling)
+        assertEquals(OPEN, later.shown.chargePortState)
+    }
 }

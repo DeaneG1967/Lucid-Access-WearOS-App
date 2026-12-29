@@ -657,4 +657,78 @@ class LucidProtobufCodecTest {
             ).windowsOpen
         )
     }
+
+    /** One GetUserVehicles entry as a waking Gravity sends it: no battery block, or placeholders in it. */
+    private fun wakingListEntry(batteryPercent: Double? = null): ByteArray {
+        val state = LucidProtobufCodec.ProtoWriter().apply {
+            if (batteryPercent != null) {
+                writeBytesField(
+                    1,
+                    LucidProtobufCodec.ProtoWriter().apply {
+                        writeDoubleField(1, 486.0)
+                        writeDoubleField(2, batteryPercent)
+                        writeDoubleField(3, 655.0)
+                    }.toByteArray()
+                )
+            }
+            writeIntField(2, 12) // the first state a waking Gravity reports
+            writeBytesField(4, LucidProtobufCodec.ProtoWriter().apply { writeIntField(8, 1) }.toByteArray())
+            writeVarintField(5, 1792113060000L)
+        }.toByteArray()
+        val config = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "50EA1GBA7RA000001")
+            writeIntField(2, 2)
+            writeStringField(5, "Gravity Dream")
+        }.toByteArray()
+        val vehicle = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "veh-1")
+            writeBytesField(3, config)
+            writeBytesField(4, state)
+        }.toByteArray()
+        return LucidProtobufCodec.ProtoWriter().apply { writeBytesField(1, vehicle) }.toByteArray()
+    }
+
+    @Test
+    fun wakingCarInTheVehicleList_keepsWhatIsKnownOfIt_orSaysItHasNoBatteryReading() {
+        val known = LucidProtobufCodec.decodeGetUserVehiclesResponse(
+            LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+                vehicleId = "veh-1",
+                vin = "50EA1GBA7RA000001",
+                nickname = "Gravity Dream",
+                powerCode = 1
+            )
+        ).single()
+        assertTrue(known.hasBatteryReading)
+        assertTrue(known.batteryPercent > 0.0)
+
+        for (placeholder in listOf(null, 255.0)) {
+            // Nothing known about the car (a tile drawn in a new process): zero is not a reading.
+            val alone = LucidProtobufCodec.decodeGetUserVehiclesResponse(wakingListEntry(placeholder)).single()
+            assertFalse(alone.hasBatteryReading)
+            assertEquals(0.0, alone.batteryPercent, 0.0)
+            assertEquals(PowerState.UNDOCUMENTED_12, alone.powerState)
+
+            // With an earlier report the sections left out keep their values, as in GetVehicleState.
+            val merged = LucidProtobufCodec.decodeGetUserVehiclesResponse(wakingListEntry(placeholder)) { id ->
+                known.takeIf { it.vehicleId == id }
+            }.single()
+            assertTrue(merged.hasBatteryReading)
+            assertEquals(known.batteryPercent, merged.batteryPercent, 0.0)
+            assertEquals(known.remainingRangeKm, merged.remainingRangeKm, 0.0)
+            assertEquals(known.chargeState, merged.chargeState)
+            // What the entry does say is taken from it.
+            assertEquals(PowerState.UNDOCUMENTED_12, merged.powerState)
+            assertEquals(DoorState.OPEN, merged.chargePortState)
+            assertEquals(1792113060000L, merged.lastUpdatedMs)
+        }
+
+        // Another car's snapshot is never used.
+        val other = LucidProtobufCodec.decodeGetUserVehiclesResponse(wakingListEntry()) { null }.single()
+        assertFalse(other.hasBatteryReading)
+
+        // A report without a reading does not turn into one by being merged with itself.
+        val alone = LucidProtobufCodec.decodeGetUserVehiclesResponse(wakingListEntry()).single()
+        val again = LucidProtobufCodec.decodeGetUserVehiclesResponse(wakingListEntry()) { alone }.single()
+        assertFalse(again.hasBatteryReading)
+    }
 }

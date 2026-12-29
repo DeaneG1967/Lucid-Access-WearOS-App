@@ -200,6 +200,13 @@ class LucidCloudVehicleRepository(
     /** When an answer was first dropped for carrying an older report than [lastReport], or null. */
     private var olderReportSince: Long? = null
 
+    /**
+     * The last state taken for each car of this sign-in; guarded by [publicationLock]. A list
+     * read fills the sections a waking car leaves out from it, so that the tile, the complication
+     * and the vehicle selector are not handed a car at 0 % (see the codec).
+     */
+    private val lastKnown = HashMap<String, GravityVehicleSnapshot>()
+
     override fun invalidateReads() {
         synchronized(publicationLock) { listFlight = null; publishedRead = ++nextRead }
     }
@@ -235,6 +242,7 @@ class LucidCloudVehicleRepository(
                 olderReportSince = null
             }
             publishedRead = ticket
+            vehicles.forEach { lastKnown[it.vehicleId] = it }
             // An empty list is not proof that the car is gone: keep the choice until a list that
             // has cars in it leaves this one out.
             if (list && selected == null && vehicles.isNotEmpty()) {
@@ -317,7 +325,10 @@ class LucidCloudVehicleRepository(
         password: String,
         region: LucidRegion
     ): List<GravityVehicleSnapshot> {
-        val attempt = synchronized(publicationLock) { ++loginGeneration }
+        val attempt = synchronized(publicationLock) {
+            lastKnown.clear()
+            ++loginGeneration
+        }
         val trimmedEmail = email.trim()
         if (trimmedEmail.equals(DEMO_REVIEWER_EMAIL, ignoreCase = true) &&
             password == DEMO_REVIEWER_PASSWORD
@@ -549,7 +560,9 @@ class LucidCloudVehicleRepository(
             requestProtobuf = LucidProtobufCodec.encodeGetUserVehiclesRequest(),
             bearerToken = session.idToken
         )
-        return LucidProtobufCodec.decodeGetUserVehiclesResponse(responseBytes)
+        return LucidProtobufCodec.decodeGetUserVehiclesResponse(responseBytes) { vehicleId ->
+            synchronized(publicationLock) { lastKnown[vehicleId] }
+        }
     }
 
     /**
@@ -950,6 +963,7 @@ class LucidCloudVehicleRepository(
             publishedRead = ++nextRead
             lastReport = 0L
             olderReportSince = null
+            lastKnown.clear()
             sessionStore.clearSession()
             vehicleStateObserver?.onSelectionCleared()
         }

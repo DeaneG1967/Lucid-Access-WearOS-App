@@ -370,9 +370,24 @@ object LucidProtobufCodec {
 
     fun encodeGetUserVehiclesRequest(): ByteArray = ByteArray(0)
 
-    fun decodeGetUserVehiclesResponse(bytes: ByteArray): List<GravityVehicleSnapshot> {
+    /**
+     * The account's cars. A waking car's entry is as incomplete here as in GetVehicleState (it is
+     * the same VehicleState message), so sections it leaves out are taken from [previous]'s
+     * snapshot of that car when there is one, as [decodeGetVehicleStateResponse] does. With
+     * nothing to take them from, [GravityVehicleSnapshot.hasBatteryReading] says so.
+     */
+    fun decodeGetUserVehiclesResponse(
+        bytes: ByteArray,
+        previous: (vehicleId: String) -> GravityVehicleSnapshot? = { null }
+    ): List<GravityVehicleSnapshot> {
         val root = parseRawFields(bytes)
-        return root.getSubMessages(1).map { decodeVehicleMessage(it) }
+        return root.getSubMessages(1).map { entry ->
+            val decoded = decodeVehicleMessage(entry)
+            val known = previous(decoded.vehicleId) ?: return@map decoded
+            val state = entry.getSubMessage(4)
+                ?: return@map decoded.keepSectionsMissingFrom(EMPTY_FIELDS, battery = null, previous = known)
+            decoded.keepSectionsMissingFrom(state, state.getSubMessage(1), previous = known)
+        }
     }
 
     fun encodeGetVehicleStateRequest(vehicleId: String): ByteArray {
@@ -433,7 +448,8 @@ object LucidProtobufCodec {
                 remainingRangeKm = previous.remainingRangeKm,
                 batteryKwh = previous.batteryKwh,
                 batteryCapacityKwh = previous.batteryCapacityKwh,
-                batteryPreconStatus = previous.batteryPreconStatus
+                batteryPreconStatus = previous.batteryPreconStatus,
+                hasBatteryReading = previous.hasBatteryReading
             )
         }
         if (missing(3)) {
@@ -552,6 +568,9 @@ object LucidProtobufCodec {
         }
         val batteryKwh = battery?.getDouble(3) ?: 0.0
         val batteryCapacityKwh = battery?.getDouble(4) ?: 0.0
+        // The same test keepSectionsMissingFrom uses to tell a reading from a placeholder.
+        val hasBatteryReading = battery?.fixed64s?.get(2)?.lastOrNull()?.let(Double::fromBits)
+            ?.let { it in 0.0..100.0 } == true
         val batteryPreconStatus = BatteryPreconStatus.fromProto(battery?.getInt(9) ?: 0)
 
         // A missing cabin block and out-of-range readings become NaN ("no reading"): merging a
@@ -677,9 +696,12 @@ object LucidProtobufCodec {
             }.orEmpty(),
             odometerKm = odometerKm,
             softwareVersion = softwareVersion,
-            lastUpdatedMs = lastUpdatedMs
+            lastUpdatedMs = lastUpdatedMs,
+            hasBatteryReading = hasBatteryReading
         )
     }
+
+    private val EMPTY_FIELDS = ProtoFieldMap(emptyMap(), emptyMap(), emptyMap(), emptyMap())
 
     private fun variantNameFromProto(code: Int): String = when (code) {
         1 -> "Dream Edition"
