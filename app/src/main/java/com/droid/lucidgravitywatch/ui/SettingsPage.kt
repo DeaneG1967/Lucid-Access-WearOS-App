@@ -168,7 +168,10 @@ internal fun SettingsPage(
                 enabled = true,
                 onClick = onToggleWakeOnOpen,
                 testTag = "settings_wake_on_open",
-                detail = stringResource(R.string.ui_off_tap_car_asleep_to_wake)
+                detail = stringResource(
+                    R.string.ui_off_tap_car_asleep_to_wake,
+                    stringResource(R.string.status_car_asleep)
+                )
             )
             ToggleRow(
                 label = stringResource(R.string.privacy),

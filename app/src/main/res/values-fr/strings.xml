@@ -20,8 +20,8 @@
     <string name="ui_polling">Suivi</string>
     <string name="ui_watch_lock_needed">Exiger un code</string>
     <string name="ui_to_unlock_or_open_the_car">pour déverrouiller ou ouvrir</string>
-    <string name="ui_wake_car_on_open">Réveil automatique</string>
-    <string name="ui_off_tap_car_asleep_to_wake">Toucher « En veille »</string>
+    <string name="ui_wake_car_on_open">Réveil à l’ouverture</string>
+    <string name="ui_off_tap_car_asleep_to_wake">Toucher « %1$s »</string>
     <string name="ui_sign_out">Déconnexion</string>
     <string name="ui_sign_out_prompt">Se déconnecter ?</string>
     <string name="ui_small">Petit</string>

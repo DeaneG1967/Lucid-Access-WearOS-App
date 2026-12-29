@@ -20,8 +20,8 @@
     <string name="ui_polling">Consulta</string>
     <string name="ui_watch_lock_needed">Exigir PIN o patrón</string>
     <string name="ui_to_unlock_or_open_the_car">para abrir el vehículo</string>
-    <string name="ui_wake_car_on_open">Despertar al abrir</string>
-    <string name="ui_off_tap_car_asleep_to_wake">Toca «Coche dormido»</string>
+    <string name="ui_wake_car_on_open">Activar al iniciar</string>
+    <string name="ui_off_tap_car_asleep_to_wake">Toca «%1$s»</string>
     <string name="ui_sign_out">Cerrar sesión</string>
     <string name="ui_sign_out_prompt">¿Cerrar sesión?</string>
     <string name="ui_small">Pequeño</string>

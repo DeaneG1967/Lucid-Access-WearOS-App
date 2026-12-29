@@ -125,7 +125,13 @@ class VehicleTileContentTest {
         fun String.plainSpaces() = replace('\u202f', ' ')
 
         assertEquals("7:50 PM", formatReadingTime(friday, sameDay, Locale.US, utc).plainSpaces())
-        assertEquals("Oct 15, 7:50 PM", formatReadingTime(friday, threeDaysOn, Locale.US, utc).plainSpaces())
+        val oldTime = formatReadingTime(friday, threeDaysOn, Locale.US, utc)
+        assertTrue(oldTime.startsWith("10/15/"))
+        for (locale in listOf(Locale.FRANCE, Locale.GERMANY, Locale.forLanguageTag("es-ES"))) {
+            val date = formatReadingTime(friday, threeDaysOn, locale, utc)
+            assertTrue(date, date.startsWith("15"))
+            assertTrue(date, date.contains("26"))
+        }
 
         // A sleeping car's last report can be days old; the tile must not read as today's.
         val old = VehicleTileContent.from(
@@ -136,7 +142,7 @@ class VehicleTileContentTest {
             nowMs = threeDaysOn,
             timeZone = utc
         )
-        assertEquals("Locked · Oct 15, 7:50 PM", old.footnote.plainSpaces())
+        assertEquals("Locked · $oldTime", old.footnote)
         // Short enough for the chord of a 192 dp round screen at that height (about 26 letters).
         assertTrue(old.footnote.length <= 26)
     }

@@ -132,11 +132,18 @@ data class VehicleTileContent(
                 isSameDay(timestamp, nowMs, timeZone) -> (context?.getString(R.string.ready_asof) ?: "as of") + " "
                 else -> ""
             }
+            // Keep the lock state visible. On a narrow watch omit the time of day
+            // for older readings when the full local date and time would not fit.
+            val prefix = lock?.let { "$it · " }.orEmpty() + label
+            val reading = if (prefix.length + time.length > 26 && !isSameDay(timestamp, nowMs, timeZone)) {
+                DateFormat.getDateInstance(DateFormat.SHORT, locale)
+                    .apply { this.timeZone = timeZone }.format(Date(timestamp))
+            } else time
             return VehicleTileContent(
                 title = summary.nickname.ifBlank { "Lucid" },
                 headline = "${summary.batteryPercent}%",
                 detail = listOfNotNull(range, charge).joinToString(" · "),
-                footnote = listOfNotNull(lock, "$label$time").joinToString(" · "),
+                footnote = prefix + reading,
                 batteryPercent = summary.batteryPercent,
                 isCharging = summary.isCharging
             )
@@ -152,8 +159,9 @@ internal fun formatReadingTime(timestampMs: Long, nowMs: Long, locale: Locale, t
     val time = DateFormat.getTimeInstance(DateFormat.SHORT, locale).apply { this.timeZone = timeZone }
         .format(Date(timestampMs))
     if (isSameDay(timestampMs, nowMs, timeZone)) return time
-    val date = SimpleDateFormat("MMM d", locale).apply { this.timeZone = timeZone }.format(Date(timestampMs))
-    return "$date, $time"
+    return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale)
+        .apply { this.timeZone = timeZone }
+        .format(Date(timestampMs))
 }
 
 internal fun isSameDay(firstMs: Long, secondMs: Long, timeZone: TimeZone): Boolean {

@@ -161,6 +161,14 @@ class ReadmeScreenshots {
         shot("home")
         shot("confirm-unlock") { composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick() }
         composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        shot("unknown-closures", state(WatchPage.HOME, gravity.copy(
+            lockState = LockState.UNKNOWN, frunkState = DoorState.UNKNOWN, rearTrunkState = DoorState.UNKNOWN
+        )))
+        shot("wake-settling", state(WatchPage.HOME).copy(isWakeSettling = true))
+        shot("missing-battery", state(WatchPage.CHARGING, gravity.copy(
+            hasBatteryReading = false, hasChargeLimit = false
+        )))
+        shot("restore-retry", GravityWatchUiState(restoreUnavailable = true))
         shot("home-charging", state(WatchPage.HOME, charging))
         shot("multi-charging", state(WatchPage.HOME, charging).copy(vehicles = listOf(charging, air)))
         shot("charging", state(WatchPage.CHARGING, charging))

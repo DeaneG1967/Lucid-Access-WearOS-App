@@ -20,8 +20,8 @@
     <string name="ui_polling">Abfrage</string>
     <string name="ui_watch_lock_needed">Sperre nötig</string>
     <string name="ui_to_unlock_or_open_the_car">zum Entriegeln oder Öffnen</string>
-    <string name="ui_wake_car_on_open">Auto aufwecken</string>
-    <string name="ui_off_tap_car_asleep_to_wake">„Auto schläft“ antippen</string>
+    <string name="ui_wake_car_on_open">Beim Start wecken</string>
+    <string name="ui_off_tap_car_asleep_to_wake">„%1$s“ antippen</string>
     <string name="ui_sign_out">Abmelden</string>
     <string name="ui_sign_out_prompt">Abmelden?</string>
     <string name="ui_small">Klein</string>
