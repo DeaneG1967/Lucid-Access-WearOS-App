@@ -300,7 +300,7 @@ class GravityWatchViewModel(
         const val AMBIENT_POLL_INTERVAL_MS = 30_000L
         const val RATE_LIMITED_POLL_INTERVAL_MS = 15_000L
         /** How long polling stays at [FAST_POLL_INTERVAL_MS] after a command is sent. */
-        const val FAST_POLL_WINDOW_MS = 10_000L
+        const val FAST_POLL_WINDOW_MS = 30_000L
         /** Longest fast polling while waiting for a started charge to begin (see [pollFastUntil]). */
         const val CHARGE_START_FAST_POLL_MAX_MS = 120_000L
         /** Longest fast polling while a waking Gravity's reports settle (see [WakeSettleTracker]). */
@@ -608,7 +608,7 @@ class GravityWatchViewModel(
     /**
      * Updates whether the watch app is in the Interactive power state (on screen, display on) or the
      * Ambient power state (still started, display dimmed).
-     * - Entering Interactive polls immediately, then every 3 seconds (every second for 10 seconds
+     * - Entering Interactive polls immediately, then every 3 seconds (every second for 30 seconds
      *   after a command, and while waking the car).
      * - Ambient polls every 30 seconds and hides the interactive-only yellow dot. The car is only
      *   auto-woken while Interactive, so an idle watch never keeps it awake. What the polls bring
