@@ -285,3 +285,8 @@ This disclaimer adds to the [MIT License](LICENSE) and does not replace or limit
 ## License
 
 MIT. See [LICENSE](LICENSE). The license's own warranty and liability terms apply to the software and to everything in this repository.
+
+## Release validation
+
+The watch follows the system locale with English, Spanish, French and German resources.
+See the [release worksheet](docs/readiness.md) for small-screen previews, read-only watch measurements, vehicle observations and reviewer sign-off.
