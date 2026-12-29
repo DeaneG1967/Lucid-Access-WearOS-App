@@ -68,6 +68,7 @@
     <string name="ui_charge_limit">LADELIMIT</string>
     <string name="ui_charge_rate">LADESTROM</string>
     <string name="ui_stop_charging_prompt">Laden stoppen?</string>
+    <string name="ui_raise_charge_rate_prompt">Auf %1$d A erhöhen?</string>
     <string name="ui_limit">LIMIT</string>
     <string name="ui_rate">STROM</string>
     <string name="ui_stop_charging">Laden stoppen</string>

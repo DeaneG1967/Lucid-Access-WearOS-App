@@ -392,8 +392,11 @@ internal fun ChargingPage(
     var editingLimit by remember(uiState.promptEpoch) { mutableStateOf(false) }
     var editingRate by remember(uiState.promptEpoch) { mutableStateOf(false) }
     var confirmStop by remember(uiState.promptEpoch) { mutableStateOf(false) }
+    // The rate a "raise the charge rate?" question is open for; null when none is.
+    var raiseRateTo by remember(uiState.promptEpoch, vehicle.vehicleId) { mutableStateOf<Int?>(null) }
     val controlsEnabled = uiState.controlsLockedReason == null
     if (!controlsEnabled && confirmStop) confirmStop = false
+    if (!controlsEnabled && raiseRateTo != null) raiseRateTo = null
 
     if (editingLimit) {
         ValueEditor(
@@ -426,11 +429,13 @@ internal fun ChargingPage(
     if (editingRate) {
         ValueEditor(
             title = stringResource(R.string.ui_charge_rate),
+            // With no rate reported the editor opens at the lowest, not the highest: a ✓ on a
+            // value nobody chose must not be the most the supply can give.
             initialValue = currentLimitAmps
                 .takeIf { it > 0 }
                 ?.coerceIn(GravityWatchViewModel.MIN_CHARGE_CURRENT_AMPS, maxRateAmps)
                 ?.toDouble()
-                ?: maxRateAmps.toDouble(),
+                ?: GravityWatchViewModel.MIN_CHARGE_CURRENT_AMPS.toDouble(),
             minValue = GravityWatchViewModel.MIN_CHARGE_CURRENT_AMPS.toDouble(),
             maxValue = maxRateAmps.toDouble(),
             step = 5.0,
@@ -442,7 +447,11 @@ internal fun ChargingPage(
             onCancel = { editingRate = false },
             onConfirm = { value ->
                 editingRate = false
-                onSetChargeCurrentLimit(value.roundToInt())
+                val amps = value.roundToInt()
+                // More current is the direction that can overload a weak circuit the owner
+                // turned the rate down for: it is asked about first. Less is sent at once. A
+                // rate the car does not report counts as lower than any.
+                if (amps > currentLimitAmps) raiseRateTo = amps else onSetChargeCurrentLimit(amps)
             }
         )
         return
@@ -521,6 +530,17 @@ internal fun ChargingPage(
                     }
                 }
             }
+        }
+        raiseRateTo?.let { amps ->
+            ConfirmationOverlay(
+                vehicleName = vehicle.nickname,
+                prompt = stringResource(R.string.ui_raise_charge_rate_prompt, amps),
+                onCancel = { raiseRateTo = null },
+                onConfirm = {
+                    raiseRateTo = null
+                    onSetChargeCurrentLimit(amps)
+                }
+            )
         }
         if (confirmStop) {
             ConfirmationOverlay(
@@ -1314,6 +1334,13 @@ private fun ValueEditor(
     onConfirm: (Double) -> Unit
 ) {
     var value by rememberSaveable { mutableDoubleStateOf(initialValue.coerceIn(minValue, maxValue)) }
+    // The ✓ lies where the field that opened the editor was: the second half of a double tap
+    // must not send the value the editor happened to open with.
+    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(CONFIRM_ARM_DELAY_MS)
+        armed = true
+    }
     var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
     var lastClickMillis by remember { mutableLongStateOf(0L) }
     // Steps for one bezel click's worth of arc (at least 1): temperature 1, limit 3, rate 4
@@ -1433,7 +1460,7 @@ private fun ValueEditor(
                 contentDesc = stringResource(R.string.ui_confirm),
                 enabled = confirmEnabled,
                 filled = true,
-                onClick = { onConfirm(value) },
+                onClick = { if (armed) onConfirm(value) },
                 testTag = "${testTagPrefix}_confirm"
             )
         }

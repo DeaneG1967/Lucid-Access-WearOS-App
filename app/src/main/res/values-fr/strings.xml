@@ -68,6 +68,7 @@
     <string name="ui_charge_limit">LIMITE</string>
     <string name="ui_charge_rate">INTENSITÉ</string>
     <string name="ui_stop_charging_prompt">Arrêter la charge ?</string>
+    <string name="ui_raise_charge_rate_prompt">Passer à %1$d A ?</string>
     <string name="ui_limit">LIMITE</string>
     <string name="ui_rate">COURANT</string>
     <string name="ui_stop_charging">Arrêter</string>

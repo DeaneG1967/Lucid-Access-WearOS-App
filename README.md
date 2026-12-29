@@ -62,7 +62,7 @@ Swipe right, or press the watch's back button, to go back from a page. In a valu
 
 - The ring around the edge is the battery level. The gold mark on it is the charge limit.
 - The line under the percentage shows the charging state, power and time remaining.
-- **LIMIT** sets the charge limit and **RATE** sets the AC charging current. Each opens a value picker: turn the crown or bezel, drag around the arc at the edge of the screen, or use the - and + buttons. Nothing is sent to the car until you press ✓.
+- **LIMIT** sets the charge limit and **RATE** sets the AC charging current. Each opens a value picker: turn the crown or bezel, drag around the arc at the edge of the screen, or use the - and + buttons. Nothing is sent to the car until you press ✓, and the ✓ takes no tap for the first half second, so a double tap on the field sends nothing. A higher charging current than the car has now is asked about first ("Raise Rate to 32 A?"); a lower one is sent at once. When the car reports no rate, the picker opens at the lowest.
 - The button at the bottom depends on the cable. Plugged in, it is **Start Charging** or **Stop Charging** (stopping asks first). Unplugged, it opens or closes the charge port on cars with a powered port door.
 
 ## Climate

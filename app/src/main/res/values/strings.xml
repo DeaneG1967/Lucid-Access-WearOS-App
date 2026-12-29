@@ -68,6 +68,7 @@
     <string name="ui_charge_limit">CHARGE LIMIT</string>
     <string name="ui_charge_rate">CHARGE RATE</string>
     <string name="ui_stop_charging_prompt">Stop Charging?</string>
+    <string name="ui_raise_charge_rate_prompt">Raise Rate to %1$d A?</string>
     <string name="ui_limit">LIMIT</string>
     <string name="ui_rate">RATE</string>
     <string name="ui_stop_charging">Stop Charging</string>

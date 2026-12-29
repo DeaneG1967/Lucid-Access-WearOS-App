@@ -549,6 +549,7 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("target_temp_increase").performClick()
         composeTestRule.onNodeWithText("72°F").assertIsDisplayed()
         assertTrue(targets.isEmpty())
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("target_temp_confirm").performClick()
         assertEquals(1, targets.size)
         assertEquals(22.22, targets.single(), 0.01)
@@ -735,14 +736,22 @@ class GravityWatchAppUiTest {
         // Charge limit 85% -> 86% on confirm
         composeTestRule.onNodeWithTag("charging_limit_row").performClick()
         composeTestRule.onNodeWithTag("charge_limit_increase").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("charge_limit_confirm").performClick()
         assertEquals(listOf(86), limits)
 
-        // Charge rate: unknown (--) starts the editor at 80 A; minus once -> 75 A (5 A steps)
+        // Charge rate: unknown (--) starts the editor at the lowest, 10 A; plus once -> 15 A
+        // (5 A steps). More than the car reports (nothing) is asked about before it is sent.
         composeTestRule.onNodeWithTag("charging_rate_row").performClick()
-        composeTestRule.onNodeWithTag("charge_rate_decrease").performClick()
+        composeTestRule.onNodeWithText("10 A").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("charge_rate_increase").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
-        assertEquals(listOf(75), rates)
+        assertTrue(rates.isEmpty())
+        composeTestRule.onNodeWithText("Raise Rate to 15 A?").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(15), rates)
 
         // Touching the top of the arc picks the middle of the range: 10..80 A -> 45 A
         composeTestRule.onNodeWithTag("charging_rate_row").performClick()
@@ -751,16 +760,23 @@ class GravityWatchAppUiTest {
             down(Offset(centerX, centerY - radius))
             up()
         }
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
-        assertEquals(listOf(75, 45), rates)
+        composeTestRule.onNodeWithText("Raise Rate to 45 A?").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(15, 45), rates)
 
         // -/+ snap to multiples of 5 A from an in-between rate: 23 A, minus -> 20 A
         vehicle.value = vehicle.value.copy(sessionAcCurrentLimitAmps = 23)
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("charging_rate_row").performClick()
         composeTestRule.onNodeWithTag("charge_rate_decrease").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
-        assertEquals(listOf(75, 45, 20), rates)
+        // Less current is sent at once, without a question.
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(listOf(15, 45, 20), rates)
 
         // V2X_mode (READY_TO_DISCHARGE / DISCHARGING): bottom action pill is hidden
         vehicle.value = vehicle.value.copy(chargeState = ChargeState.READY_TO_DISCHARGE, chargeRateKw = 0.0)
@@ -1893,5 +1909,91 @@ class GravityWatchAppUiTest {
             .copy(wakeOnOpen = false)
         composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car asleep · tap to wake").performClick()
         assertEquals(1, wakes)
+    }
+
+    @Test
+    fun chargeRateEditor_ignoresTheSecondHalfOfADoubleTap_andAsksBeforeItRaisesTheRate() {
+        val rates = mutableListOf<Int>()
+        // Charging at 16 A on a supply that could give 48 A: the owner turned the rate down.
+        val car = sampleGravity.copy(
+            chargeState = ChargeState.CHARGING,
+            chargeRateKw = 3.6,
+            sessionAcCurrentLimitAmps = 16,
+            acCurrentLimitAmps = 48
+        )
+        val state = mutableStateOf(dashboardState(WatchPage.CHARGING, car))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetChargeCurrentLimit = { rates += it }
+                )
+            }
+        }
+        fun openEditorAndPickTheTopOfTheRange() {
+            composeTestRule.onNodeWithTag("charging_rate_row").performClick()
+            composeTestRule.onNodeWithText("16 A").assertIsDisplayed()
+            // A touch at the end of the arc at the screen edge: the highest rate, in one stroke.
+            composeTestRule.onNodeWithTag("charge_rate_arc").performTouchInput {
+                val radius = minOf(width, height) / 2f - VALUE_ARC_INSET.toPx()
+                val end = Math.toRadians(45.0)
+                down(Offset(centerX + radius * kotlin.math.cos(end).toFloat(), centerY + radius * kotlin.math.sin(end).toFloat()))
+                up()
+            }
+            composeTestRule.onNodeWithText("48 A").assertIsDisplayed()
+        }
+
+        // The tick of an editor that has only just opened does nothing: a double tap on the
+        // field cannot send whatever the editor opened with.
+        composeTestRule.onNodeWithTag("charging_rate_row").performClick()
+        composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
+        composeTestRule.onNodeWithTag("charge_rate_editor").assertIsDisplayed()
+        assertTrue(rates.isEmpty())
+        composeTestRule.onNodeWithTag("charge_rate_cancel").performClick()
+
+        // Raising the rate asks first, naming the rate. "No" sends nothing.
+        openEditorAndPickTheTopOfTheRange()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
+        composeTestRule.onNodeWithText("Raise Rate to 48 A?").assertIsDisplayed()
+        assertTrue(rates.isEmpty())
+        composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertTrue(rates.isEmpty())
+
+        // The question closes when the controls freeze, and when the watch is no longer looked at.
+        openEditorAndPickTheTopOfTheRange()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
+        composeTestRule.onNodeWithText("Raise Rate to 48 A?").assertIsDisplayed()
+        state.value = state.value.copy(awaitingVehicleStateLabel = "Stopping Charge")
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        state.value = state.value.copy(awaitingVehicleStateLabel = null)
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        openEditorAndPickTheTopOfTheRange()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
+        composeTestRule.onNodeWithText("Raise Rate to 48 A?").assertIsDisplayed()
+        state.value = state.value.copy(promptEpoch = state.value.promptEpoch + 1)
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertTrue(rates.isEmpty())
+
+        // "Yes" sends it, once.
+        openEditorAndPickTheTopOfTheRange()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(48), rates)
+
+        // The same rate again, or a lower one, goes out without a question.
+        composeTestRule.onNodeWithTag("charging_rate_row").performClick()
+        composeTestRule.onNodeWithTag("charge_rate_decrease").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(listOf(48, 15), rates)
     }
 }
