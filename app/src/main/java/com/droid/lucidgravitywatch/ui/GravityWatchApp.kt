@@ -65,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -673,6 +674,7 @@ private fun WatchTextEntryField(
     testTag: String,
     onValueEntered: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -700,7 +702,8 @@ private fun WatchTextEntryField(
                     .build()
                 val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
                 RemoteInputIntentHelper.putRemoteInputsExtra(intent, listOf(remoteInput))
-                launcher.launch(intent)
+                // The password is typed there: only the watch's own text entry screen gets it.
+                launcher.launch(intent.onlyForSystemTextEntry(context))
             }
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag(testTag)

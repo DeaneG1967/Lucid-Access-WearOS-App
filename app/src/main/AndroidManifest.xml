@@ -9,6 +9,13 @@
         android:name="android.hardware.type.watch"
         android:required="true" />
 
+    <!-- Lets the app find the watch's own text entry screen (see ui/SystemTextEntry.kt). -->
+    <queries>
+        <intent>
+            <action android:name="android.support.wearable.input.action.REMOTE_INPUT" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
