@@ -7,6 +7,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -29,6 +32,8 @@ import com.droid.lucidgravitywatch.model.SteeringWheelHeaterLevel
 import com.droid.lucidgravitywatch.model.VehicleModel
 import com.droid.lucidgravitywatch.model.WalkawayState
 import com.droid.lucidgravitywatch.theme.LucidGravityWatchTheme
+import com.droid.lucidgravitywatch.viewmodel.CommandOutcome
+import com.droid.lucidgravitywatch.viewmodel.CommandResult
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchUiState
 import com.droid.lucidgravitywatch.viewmodel.WatchPage
 import org.junit.Rule
@@ -137,6 +142,61 @@ class SmallScreenLayoutTest {
         composeTestRule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
             .config[SemanticsActions.GetTextLayoutResult].action!!(results)
         return results.single().hasVisualOverflow
+    }
+
+    /** True when the text shown as [text] is cut or wrapped. */
+    private fun isCutOrWrapped(text: String): Boolean {
+        val results = mutableListOf<TextLayoutResult>()
+        composeTestRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult].action!!(results)
+        return results.single().let { it.hasVisualOverflow || it.lineCount > 1 }
+    }
+
+    @Test
+    fun details_aRecentCommandShowsItsWholeOutcome() {
+        show(
+            state(WatchPage.SETTINGS).copy(
+                recentCommands = listOf(
+                    CommandOutcome("Opening Rear Trunk", CommandResult.UNCONFIRMED),
+                    CommandOutcome("Honking Horn", CommandResult.FAILED)
+                )
+            )
+        )
+
+        // The outcome is what the row is for: it used to be cut down to an ellipsis.
+        assertFalse(isCutOrWrapped("Unconfirmed"))
+        assertFalse(isCutOrWrapped("Opening Rear Trunk"))
+        // Too long for one line, so the outcome is under the label; a short row stays one line.
+        val long = composeTestRule.onNodeWithTag("command_0").getUnclippedBoundsInRoot()
+        val short = composeTestRule.onNodeWithTag("command_1").getUnclippedBoundsInRoot()
+        assertTrue(long.bottom - long.top > short.bottom - short.top)
+    }
+
+    @Test
+    @Config(qualifiers = "+de")
+    fun details_aRecentCommandShowsItsWholeOutcome_inGerman() {
+        show(
+            state(WatchPage.SETTINGS).copy(
+                recentCommands = listOf(CommandOutcome("Closing Rear Trunk", CommandResult.UNCONFIRMED))
+            )
+        )
+
+        val results = mutableListOf<TextLayoutResult>()
+        composeTestRule.onAllNodes(hasAnyAncestor(hasTestTag("command_0")), useUnmergedTree = true)
+            .fetchSemanticsNodes().forEach { node ->
+                node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+            }
+        assertTrue("label and outcome", results.size == 2)
+        assertTrue(results.none { it.hasVisualOverflow })
+    }
+
+    @Test
+    @Config(qualifiers = "+es")
+    fun noCarScreen_theTwoButtonsAreWhole_inSpanish() {
+        show(GravityWatchUiState(isAuthenticated = true, errorMessage = "No internet"))
+
+        assertFalse(isCutOrWrapped("Actualizar"))
+        assertFalse(isCutOrWrapped("Cerrar sesión"))
     }
 
     @Test

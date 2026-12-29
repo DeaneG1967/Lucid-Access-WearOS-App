@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -757,7 +758,8 @@ private fun SimplifiedWatchDashboard(
             val noCar = failure == null && uiState.hasFreshTelemetry && uiState.vehicles.isEmpty() &&
                 !uiState.isLoading
             Text(
-                text = failure ?: if (noCar) stringResource(R.string.ui_no_car_on_this_lucid_account) else stringResource(R.string.ui_contacting_cloud),
+                text = failure?.let { statusText(it) }
+                    ?: if (noCar) stringResource(R.string.ui_no_car_on_this_lucid_account) else stringResource(R.string.ui_contacting_cloud),
                 color = if (failure != null && !uiState.isRateLimited) CrimsonAlert else LucidSilver,
                 fontSize = 13.2.sp,
                 lineHeight = 17.sp,
@@ -768,7 +770,7 @@ private fun SimplifiedWatchDashboard(
             )
             if (showEmptyActions || failure != null || noCar) {
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SideBySideOrStacked(gap = 8.dp) {
                     SmallChipButton(
                         label = stringResource(R.string.ui_refresh),
                         active = true,
@@ -1494,6 +1496,39 @@ internal fun ControlIconButton(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Its children side by side when they fit, else one above the other. A row squeezed the last
+ * one: "Aktualisieren" and "Abmelden" do not fit a small watch, and the second wrapped mid-word.
+ */
+@Composable
+private fun SideBySideOrStacked(gap: Dp, content: @Composable () -> Unit) {
+    Layout(content = content) { measurables, constraints ->
+        val gapPx = gap.roundToPx()
+        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val gaps = gapPx * (placeables.size - 1).coerceAtLeast(0)
+        val rowWidth = placeables.sumOf { it.width } + gaps
+        if (rowWidth <= constraints.maxWidth) {
+            val height = placeables.maxOfOrNull { it.height } ?: 0
+            layout(rowWidth, height) {
+                var x = 0
+                placeables.forEach {
+                    it.placeRelative(x, (height - it.height) / 2)
+                    x += it.width + gapPx
+                }
+            }
+        } else {
+            val width = placeables.maxOfOrNull { it.width } ?: 0
+            layout(width, placeables.sumOf { it.height } + gaps) {
+                var y = 0
+                placeables.forEach {
+                    it.placeRelative((width - it.width) / 2, y)
+                    y += it.height + gapPx
+                }
             }
         }
     }

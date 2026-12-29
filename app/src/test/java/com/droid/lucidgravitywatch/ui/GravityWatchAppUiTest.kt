@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -1352,7 +1353,29 @@ class GravityWatchAppUiTest {
     @Test
     fun ageRejectsMissingAndFutureReadings() {
         assertEquals(null, readingAge(1000L, null))
-        assertEquals(null, readingAge(1000L, 1001L))
+        assertEquals(null, readingAge(1000L, 61_001L))
         assertEquals(60L, readingAge(61_000L, 1000L))
+    }
+
+    @Test
+    fun reportTimeAFewSecondsAheadOfTheWatchClock_isJustMade_notUnknown() {
+        // Lucid's clock against a watch that runs three seconds behind.
+        assertEquals(0L, readingAge(1000L, 4000L))
+        assertEquals(0L, readingAge(1000L, 61_000L))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun failedFirstRead_isSaidInTheWatchLanguage() {
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = GravityWatchUiState(isAuthenticated = true, errorMessage = "No internet"),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("empty_status_text").assertTextEquals("Kein Internet")
     }
 }

@@ -7,7 +7,7 @@
     <string name="ui_car">AUTO</string>
     <string name="ui_vehicle">Fahrzeug</string>
     <string name="ui_range">Reichweite</string>
-    <string name="ui_odometer">Kilometer</string>
+    <string name="ui_odometer">Kilometerstand</string>
     <string name="ui_doors">Türen</string>
     <string name="ui_windows">Fenster</string>
     <string name="ui_software">Software</string>
@@ -107,7 +107,7 @@
     <string name="status_reading_car_status">Status wird gelesen…</string>
     <string name="status_waking_car">Aufwecken…</string>
     <string name="status_sending_command">Senden…</string>
-    <string name="status_car_updating">Auto aktualisiert</string>
+    <string name="status_car_updating">Update läuft</string>
     <string name="status_rate_limited_retrying">Limit erreicht, neuer Versuch</string>
     <string name="status_lucid_cloud_unavailable">Dienst nicht verfügbar</string>
     <string name="status_cloud_timed_out">Zeit abgelaufen</string>
@@ -143,7 +143,7 @@
     <string name="outside_temp">%1$s außen</string>
     <string name="time_left">Noch %1$s</string>
     <string name="report_time">Meldung</string>
-    <string name="read_age">Abfrage</string>
+    <string name="read_age">Cloud-Abruf</string>
     <string name="old_data">Veraltet</string>
     <string name="time_unknown">Unbekannt</string>
     <string name="age_seconds">vor %1$d s</string>

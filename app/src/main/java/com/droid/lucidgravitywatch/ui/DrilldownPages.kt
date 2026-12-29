@@ -161,7 +161,7 @@ internal fun ClimatePage(
             step = scale.step,
             format = scale::format,
             confirmEnabled = controlsEnabled,
-            statusText = uiState.controlsLockedReason,
+            status = uiState.controlsLockedReason,
             testTagPrefix = "target_temp",
             onCancel = { editingTarget = false },
             onConfirm = { value ->
@@ -179,10 +179,13 @@ internal fun ClimatePage(
         // One screen, centred vertically; it scrolls only if a status message makes it too tall.
         BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("climate_page")) {
             val narrowScreen = maxWidth < 210.dp
+            // The page is taller than a small watch: the crown or bezel must reach its last row.
+            val scrollState = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .rotaryScroll(scrollState)
+                    .verticalScroll(scrollState)
                     .heightIn(min = maxHeight)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -363,7 +366,7 @@ internal fun ChargingPage(
             step = 1.0,
             format = { "${it.roundToInt()}%" },
             confirmEnabled = controlsEnabled,
-            statusText = uiState.controlsLockedReason,
+            status = uiState.controlsLockedReason,
             testTagPrefix = "charge_limit",
             onCancel = { editingLimit = false },
             onConfirm = { value ->
@@ -391,7 +394,7 @@ internal fun ChargingPage(
             fineStep = 1.0,
             format = { "${it.roundToInt()} A" },
             confirmEnabled = controlsEnabled,
-            statusText = uiState.controlsLockedReason,
+            status = uiState.controlsLockedReason,
             testTagPrefix = "charge_rate",
             onCancel = { editingRate = false },
             onConfirm = { value ->
@@ -414,10 +417,12 @@ internal fun ChargingPage(
             limitPercent = vehicle.chargeLimitPercent
         )
         BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("charging_page")) {
+            val scrollState = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .rotaryScroll(scrollState)
+                    .verticalScroll(scrollState)
                     .heightIn(min = maxHeight)
                     .padding(horizontal = 24.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1253,7 +1258,8 @@ private fun ValueEditor(
     fineStep: Double = step,
     /** Value corresponding to 0% of the visual 270° arc (defaults to [minValue]). */
     arcMinValue: Double = minValue,
-    statusText: String?,
+    /** Why the value cannot be set now, as the view model words it (English); null when it can. */
+    status: String?,
     testTagPrefix: String,
     onCancel: () -> Unit,
     onConfirm: (Double) -> Unit
@@ -1334,8 +1340,8 @@ private fun ValueEditor(
             verticalArrangement = Arrangement.Center
         ) {
         PageTitle(title)
-        if (statusText != null) {
-            Text(text = statusText, color = StatusYellow, fontSize = 10.sp, maxLines = 1)
+        if (status != null) {
+            Text(text = statusText(status), color = StatusYellow, fontSize = 10.sp, maxLines = 1)
         }
         Spacer(modifier = Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {

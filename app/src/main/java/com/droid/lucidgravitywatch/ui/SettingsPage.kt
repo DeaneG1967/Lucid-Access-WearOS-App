@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material3.Text
@@ -254,28 +255,56 @@ internal fun describeDoors(vehicle: GravityVehicleSnapshot): String {
     }
 }
 
-/** A label and a value to read; not a control. */
+/**
+ * A label and a value to read; not a control. On one line when both fit, else the value goes
+ * under the label. In one line always, the label took what it needed and the value was cut to
+ * what was left: "Opening Rear Trunk" left "…" of "Unconfirmed" on a small watch, and a longer
+ * translated label left nothing.
+ */
 @Composable
 internal fun InfoRow(label: String, value: String, testTag: String) {
-    Row(
+    Layout(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 3.dp)
             .semantics(mergeDescendants = true) {}
             .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(text = label, color = LucidSilver, fontSize = 11.sp, maxLines = 1)
-        Text(
-            text = value,
-            color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 8.dp)
-        )
+        content = {
+            Text(
+                text = label,
+                color = LucidSilver,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                color = Color.White,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val labelText = measurables[0].measure(loose)
+        val valueText = measurables[1].measure(loose)
+        val width = constraints.maxWidth
+        if (labelText.width + 8.dp.roundToPx() + valueText.width <= width) {
+            val height = maxOf(24.sp.roundToPx(), labelText.height, valueText.height)
+            layout(width, height) {
+                labelText.placeRelative(0, (height - labelText.height) / 2)
+                valueText.placeRelative(width - valueText.width, (height - valueText.height) / 2)
+            }
+        } else {
+            layout(width, labelText.height + valueText.height) {
+                labelText.placeRelative(0, 0)
+                valueText.placeRelative(width - valueText.width, labelText.height)
+            }
+        }
     }
 }
 
@@ -323,9 +352,16 @@ internal fun ScrollablePage(
     }
 }
 
-/** Compare the two clocks only with timestamps from their own clock domain. */
+/**
+ * Compare the two clocks only with timestamps from their own clock domain. A report time is
+ * Lucid's and "now" the watch's: a time up to a minute ahead is a watch clock that runs a little
+ * behind, not a reading from the future, and counts as just made. Without that the age of a car
+ * reporting every second flickered between "Unknown" and a few seconds.
+ */
 internal fun readingAge(now: Long, then: Long?): Long? =
-    then?.takeIf { it >= 0L && it <= now }?.let { (now - it) / 1000L }
+    then?.takeIf { it >= 0L && it <= now + CLOCK_LEAD_ALLOWED_MS }?.let { maxOf(0L, now - it) / 1000L }
+
+private const val CLOCK_LEAD_ALLOWED_MS = 60_000L
 
 @Composable
 private fun ageText(seconds: Long?): String = when {
