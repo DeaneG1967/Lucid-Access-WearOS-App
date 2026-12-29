@@ -42,7 +42,7 @@ The area below the Battery SOC% shows the car's chosen nickname when the car isn
 
 If the car is plugged in, a lightning bolt indicator replaces the nickname, and charging power and remaining charging time are displayed. The charging power line turns blue for RangeXChange discharging, Silver for zero charging power (plugged in but not charging), and green for charging.
 
-The middle row has the Frunk, Door Locks and Trunk buttons. Opening or closing the frunk or the trunk and unlocking the doors ask for user confirmation before sending their request to the cloud for safety. Locking the doors is sent at once. The Frunk and Trunk buttons show a yellow ring while that lid is open.
+The middle row has the Frunk, Door Locks and Trunk buttons. Opening or closing the frunk or the trunk and unlocking the doors ask for user confirmation before sending their request to the cloud for safety. Locking the doors is sent at once. A confirmation's tick takes no tap for the first half second, so a double tap on a button cannot answer its own question, and a confirmation nobody answers closes after ten seconds or when the screen goes off. The Frunk and Trunk buttons show a yellow ring while that lid is open.
 
 The bottom row has three buttons:
 
@@ -73,14 +73,16 @@ Swipe right, or press the watch's back button, to go back from a page. In a valu
 
 - The large number is the cabin temperature, with the outside temperature below it.
 - In the pill on the left, the round button turns climate preconditioning on and off. The rest of the pill shows the target temperature and opens the value picker to change it. The pill is outlined green while climate is on.
-- The other buttons are defrost, Max A/C, seat heat, seat cooling (on cars with cooled seats) and windows. Venting the windows asks first. Closing them does not.
-- On the seat pages, tap a seat or the steering wheel to step through its levels. The app waits a moment after the last tap and then sends the result: one request for the seats and one for the steering wheel, whichever changed.
+- The other buttons are defrost, Max A/C, seat heat, seat cooling (on cars with cooled seats) and windows. Venting and closing the windows both ask first, and neither is sent while the window state is unknown.
+- Turning Max A/C or defrost off leaves climate as it is, as in Lucid's app. Turn climate off with its own button.
+- While the car reports Keep Climate, stopping climate asks first, and the target temperature cannot be changed from the watch: the only mode that request can carry is preconditioning, which ends by itself.
+- On the seat pages, tap a seat or the steering wheel to step through its levels. The app waits a moment after the last tap and then sends the result: one request for the seats and one for the steering wheel, whichever changed. Leaving the page before that drops the taps, which is the way to take back a tap that was not meant.
 
 ## Lights and horn
 
 <img src="docs/screenshots/flonk.png" width="230" alt="Flash and Honk buttons">
 
-**Flash** flashes the headlights and **Honk** sounds the horn. Both are sent at once, without a confirmation step.
+**Flash** flashes the headlights and **Honk** sounds the horn. Both are sent at once, without a confirmation step. Neither is sent to a car that is being driven.
 
 ## Details and settings
 
@@ -152,6 +154,10 @@ When a request fails, the app shows the error and freezes the controls until a n
 ### Commands
 
 After a command the app waits for the car itself to report the new state (for example, doors unlocked). Flash and Honk change no state that the car reports, so they count as done once Lucid's cloud accepts them. Until then the status line names the command and the other controls are frozen. If the car has not reported the new state after 45 seconds, the app shows "not confirmed by car".
+
+A command has 20 seconds from the tap to leave the watch. If the network is too slow for that, the command is given up and shown as "failed: Not sent in time". It is never sent later.
+
+**A car that is being driven.** When the car reports a speed, a gear other than Park, or that it is switched on to drive without naming a gear, the watch shows "Car is moving" and does not send: unlock, open frunk, open trunk, open charge port, vent or close windows, flash, honk, climate off and defrost off. Locking, closing the frunk or trunk, turning climate or defrost on, seats and charging settings still work. The same commands are held back, with "No recent report", when the car's newest report says it is awake but is more than five minutes old and no new one arrives: the car may have driven off since. This is the app's own rule. Whether the car itself refuses these commands while moving is not known to this project.
 
 The watch vibrates when the car confirms a command, and with a different pattern when a command fails or the car never confirms it. A failed command's message stays on screen for about ten seconds.
 
