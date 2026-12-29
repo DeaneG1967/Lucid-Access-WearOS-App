@@ -184,6 +184,16 @@ The debug build writes the commands you send, changes in the car's state and the
 
 Turn ADB debugging off again when you are done.
 
+## Validation and polling
+
+[Watch validation checklist](docs/watch-validation.md) · [Multi-car charging](docs/screenshots/multi-charging.png)
+
+Tap Polling in Settings to cycle between Balanced (3 seconds), Saver (10 seconds) and Responsive
+(2 seconds). Command checks, ambient polling and cooldowns take precedence. Details shows up to
+five recent outcomes for the selected car. Changing cars or signing out clears that history.
+Accepted means the cloud acknowledged a command such as honking. Unconfirmed means the car did
+not report the expected result before the deadline. Unknown window readings cannot confirm closure.
+
 ## Building
 
 Requires JDK 21 and Android SDK Platform 37.1 for compilation. The app still targets API 36 and supports API 26 and up. The Android SDK location goes in `local.properties` (`sdk.dir=...`) or `ANDROID_HOME`.

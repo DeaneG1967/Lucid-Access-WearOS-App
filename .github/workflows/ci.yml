@@ -38,7 +38,15 @@ jobs:
 
       # Also exercise R8 and resource shrinking without release signing material.
       - name: Test, lint and build
+        env:
+          LUCID_SCREENSHOT_DIR: ${{ github.workspace }}/app/build/reports/watch-screens
         run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug lintRelease assembleRelease
+
+      - name: Check watch renders
+        run: |
+          for screen in home multi-charging confirm-unlock details settings climate; do
+            test -s "app/build/reports/watch-screens/$screen.png"
+          done
 
       - name: Verify packaged release settings
         run: |
