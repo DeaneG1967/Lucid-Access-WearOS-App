@@ -22,7 +22,7 @@
 
 ## 3. Store Listing Copy (Ready to Paste)
 - **App Name**: `Lucid Cars` *(Note: For Closed/Open Beta review under Google Play's third-party companion policy, if prompted by Google Play reviewers, use `Watch for Lucid (Unofficial)`)*
-- **Short Description (74 / 80 chars)**:
+- **Short Description (73 / 80 chars)**:
   `Standalone Wear OS watch control & live battery telemetry for Lucid cars.`
 - **Full Description**:
   ```
@@ -30,9 +30,9 @@
 
   Key Features:
   • Live Battery State of Charge (%) and active charging power (kW) or Plugged In status
-  • Automatic 7-second telemetry polling in Interactive and Ambient watch states, with accelerated 3-second polling after command actions
+  • Automatic 3-second telemetry polling while the app is on screen, with accelerated 1-second polling after command actions
   • Quick-access circular controls for Frunk, Door Lock/Unlock, Rear Trunk, Horn, and Headlight Flash
-  • Intentional-press confirmation prompts for Frunk, Door Lock/Unlock, and Trunk commands to prevent accidental activation
+  • Intentional-press confirmation prompts for Frunk, Door Unlock, and Trunk commands to prevent accidental activation
   • Standalone Wear OS operation over HTTPS/gRPC with support for US, EU, SA, and ME regions
   ```
 - **Disclaimer (paste at the end of the Full Description)**:
@@ -60,4 +60,4 @@ Select **"All or some functionality in my app is restricted"** and add these bui
 - **Username / Email**: `demo@lucidcars.app`
 - **Password**: `GooglePlayReview2026`
 - **Instructions for Reviewer**:
-  `Enter email demo@lucidcars.app and password GooglePlayReview2026 on the sign-in screen and tap "Sign In to Lucid Cloud". This loads an interactive demo Lucid Gravity GT vehicle allowing full testing of Frunk, Door Lock/Unlock, Trunk (with confirmation dialogs), Horn, and Lights.`
+  `Enter email demo@lucidcars.app and password GooglePlayReview2026 on the sign-in screen: type the email, confirm it on the keyboard, then type the password and confirm it. There is no separate sign-in button. This loads an interactive demo Lucid Gravity GT vehicle allowing full testing of Frunk, Door Unlock and Trunk (with confirmation dialogs), Door Lock, and Horn and Lights (on the page behind the bottom right button).`

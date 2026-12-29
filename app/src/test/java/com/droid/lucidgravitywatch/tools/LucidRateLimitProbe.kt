@@ -131,7 +131,10 @@ class LucidRateLimitProbe {
     }
 
     private suspend fun signIn(defaultOut: String) = run {
-        assumeTrue("Set LUCID_PROBE_EMAIL / LUCID_PROBE_PASSWORD to run", !email.isNullOrBlank())
+        assumeTrue(
+            "Set LUCID_PROBE_EMAIL / LUCID_PROBE_PASSWORD to run",
+            !email.isNullOrBlank() && !password.isNullOrBlank()
+        )
         outFile = File(System.getenv("LUCID_PROBE_OUT") ?: defaultOut)
         outFile.parentFile?.mkdirs()
         outFile.writeText("elapsed_s,time,phase,call,result,latency_ms,detail\n")

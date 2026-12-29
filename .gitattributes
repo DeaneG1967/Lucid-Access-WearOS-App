@@ -1,0 +1,4 @@
+# The Gradle wrapper script runs on Linux and macOS (and in CI): a checkout on Windows with
+# line-ending conversion on must not turn its line ends into CRLF, which breaks its first line.
+gradlew text eol=lf
+*.bat text eol=crlf

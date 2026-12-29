@@ -103,7 +103,7 @@ class SharedPreferencesSessionStore(
             }
             return session
         }
-        // Versions up to 2.0.3 stored the session in plain text: re-store it encrypted.
+        // Earlier versions stored the session in plain text: re-store it encrypted.
         val legacy = readLegacyPlainTextSession() ?: return null
         val encrypted = cipher.encrypt(legacy.toJson())
         prefs.edit {

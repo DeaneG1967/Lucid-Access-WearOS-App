@@ -36,17 +36,17 @@ The pictures on this page are drawn from the app's own screens with a made-up ca
 | :---: | :---: | :---: | :---: |
 | <img src="docs/screenshots/home.png" width="190" alt="Home screen with the car awake"> | <img src="docs/screenshots/home-charging.png" width="190" alt="Home screen while charging: 19 kW, 42 minutes left, green ring on the charging button"> | <img src="docs/screenshots/confirm-unlock.png" width="190" alt="Unlock Doors? with cancel and confirm buttons"> | <img src="docs/screenshots/home-asleep.png" width="190" alt="Home screen with the line Car asleep, tap to wake, and dimmed buttons"> |
 
-Battery SOC percentage is displayed at the top of the watchface. The battery icon changes to yellow, white, or green for charge levels less than or equal to 20%, greater than 20% and less than 80%, and 80% or greater respectively. Tap the percentage (or the gear next to it) to open [Details and settings](#details-and-settings).
+Battery SOC percentage is displayed at the top of the home screen. The battery icon changes to yellow, white, or green for charge levels less than or equal to 20%, greater than 20% and less than 80%, and 80% or greater respectively. Tap the percentage (or the gear next to it) to open [Details and settings](#details-and-settings).
 
-The area below the Battery SOC% shows the car's chosen nickname when the car isn't plugged in for charging. The app can manage multiple Lucid vehicles on the same Lucid account - tap the vehicle nickname text to select a different vehicle.
+The area below the Battery SOC% shows the car's chosen nickname when the car isn't plugged in for charging. A status line ("Car asleep", a command in progress, an error) takes its place while there is one. The app can manage multiple Lucid vehicles on the same Lucid account - a small round button with two arrows appears to the left of that line; tap it to select a different vehicle.
 
 If the car is plugged in, a lightning bolt indicator replaces the nickname, and charging power and remaining charging time are displayed. The charging power line turns blue for RangeXChange discharging, Silver for zero charging power (plugged in but not charging), and green for charging.
 
-The middle row has the Frunk, Door Locks and Trunk buttons. They ask for user confirmation before sending their request to the cloud for safety. The Frunk and Trunk buttons show a yellow ring while that lid is open.
+The middle row has the Frunk, Door Locks and Trunk buttons. Opening or closing the frunk or the trunk and unlocking the doors ask for user confirmation before sending their request to the cloud for safety. Locking the doors is sent at once. The Frunk and Trunk buttons show a yellow ring while that lid is open.
 
 The bottom row has three buttons:
 
-- **Charging** has a ring surround if the car is plugged in, color coded for charging speed. It opens the [Charging](#charging) page.
+- **Charging** has a ring surround while the charge port door is open. The ring has the color of the charging power line: blue for RangeXChange discharging, green for charging, silver otherwise. It opens the [Charging](#charging) page.
 - **Climate**, in the center, shows the cabin temperature and climate status. It opens the [Climate](#climate) page.
 - **Lights and horn** opens a page with [Flash and Honk](#lights-and-horn).
 
@@ -54,7 +54,7 @@ There's also a tiny yellow polling status dot that appears briefly at the very b
 
 When the car is asleep the buttons are dimmed, because a sleeping car does not take commands. See [Sleeping cars](#sleeping-cars).
 
-Swipe right, or press the watch's back button, to go back from any page.
+Swipe right, or press the watch's back button, to go back from a page. In a value picker the back button closes the picker only.
 
 ## Charging
 
@@ -74,7 +74,7 @@ Swipe right, or press the watch's back button, to go back from any page.
 - The large number is the cabin temperature, with the outside temperature below it.
 - In the pill on the left, the round button turns climate preconditioning on and off. The rest of the pill shows the target temperature and opens the value picker to change it. The pill is outlined green while climate is on.
 - The other buttons are defrost, Max A/C, seat heat, seat cooling (on cars with cooled seats) and windows. Venting the windows asks first. Closing them does not.
-- On the seat pages, tap a seat or the steering wheel to step through its levels. The app waits a moment after the last tap and then sends the result as one request.
+- On the seat pages, tap a seat or the steering wheel to step through its levels. The app waits a moment after the last tap and then sends the result: one request for the seats and one for the steering wheel, whichever changed.
 
 ## Lights and horn
 
@@ -120,7 +120,7 @@ The sign-in screen says that the app is unofficial, comes with no warranty and i
 
 The app keeps you signed in and renews the sign-in by itself. If Lucid ends the session, the app returns to this screen with the message "Sign-in expired. Sign in again."
 
-An account with more than one car shows the list on the right after signing in. To change cars later, tap the car's nickname on the home screen.
+An account with more than one car shows the list on the right after signing in. To change cars later, tap the small round button with two arrows next to the car's nickname on the home screen. The newly chosen car's controls stay frozen for a moment, until its state has been read.
 
 ## How the app talks to the car
 
@@ -133,24 +133,25 @@ While the app is on screen it asks the cloud for the car's state:
 | When | How often |
 | --- | --- |
 | Normally | every 3 seconds |
-| For 10 seconds after a command | every second |
-| Watch in ambient (dimmed) mode | every 30 seconds |
+| For 10 seconds after a command that the car confirms, and while the car is being woken | every second |
+| After Start Charging, until the car charges (at most 2 minutes) | every second |
+| App still visible but not in front (a system dialog over it), or the screen off | every 30 seconds |
 | After Lucid's cloud says "too many requests" | every 15 seconds |
 | After repeated failures | 3, 6, 12, 24, then 30 seconds apart |
 
-It stops asking when the app is not on screen. A request that gets no answer is given up after 10 seconds.
+It stops asking when the app is not on screen: there is no always-on (ambient) mode. A request that gets no answer is given up after 10 seconds.
 
-If no fresh state has arrived for 15 seconds, the app shows "Reading car status…" and freezes the controls until a new state arrives.
+When a request fails, the app shows the error and freezes the controls until a new state arrives. When you come back to the app and the state it has is more than 15 seconds old, it shows "Reading car status…" and freezes the controls in the same way.
 
 ### Commands
 
-After a command the app waits for the car itself to report the new state (for example, doors unlocked). Until then the status line names the command and the other controls are frozen. If the car has not reported the new state after 45 seconds, the app shows "not confirmed by car".
+After a command the app waits for the car itself to report the new state (for example, doors unlocked). Flash and Honk change no state that the car reports, so they count as done once Lucid's cloud accepts them. Until then the status line names the command and the other controls are frozen. If the car has not reported the new state after 45 seconds, the app shows "not confirmed by car".
 
 The watch vibrates when the car confirms a command, and with a different pattern when a command fails or the car never confirms it. A failed command's message stays on screen for about ten seconds.
 
 ### Sleeping cars
 
-A sleeping car does not take commands. With **Wake car on open** on, the app wakes the car when you open it, and tries up to three times. After that, or with the setting off, the status line reads "Car asleep · tap to wake", and tapping it sends one more wake request. A car that is installing a software update is not woken automatically: the status line reads "Car updating · tap to wake".
+A sleeping car does not take commands. With **Wake car on open** on, the app wakes the car when you open it, and tries up to three times. After that, or with the setting off, the status line reads "Car asleep · tap to wake". Tapping it sends a wake request, and with the setting on the app may follow it with up to three more of its own. A car that is installing a software update is not woken automatically: the status line reads "Car updating · tap to wake".
 
 ## Security
 
@@ -179,7 +180,7 @@ A debug build is quicker to make and is meant for development only:
 adb install app/build/outputs/apk/debug/LucidAccess-debug.apk
 ```
 
-The debug build writes car state, the commands you send and request details to the system log of the watch, where anyone with ADB access to the watch can read them, and it can be inspected with a debugger. The release build writes none of that. The two are signed with different keys, so uninstall one before you install the other.
+The debug build writes the commands you send, changes in the car's state and the name, size and timing of each request to the system log of the watch, where anyone with ADB access to the watch can read them, and it can be inspected with a debugger. The release build writes none of that: it logs warnings only, which name the kind of request that failed and its status code, never the car's state, your account or its tokens. The two are signed with different keys, so uninstall one before you install the other.
 
 Turn ADB debugging off again when you are done.
 
@@ -215,6 +216,10 @@ All code is under `app/src/main/java/com/droid/lucidgravitywatch/`.
 | `summary/` | The small car summary kept for the tile and the complication |
 | `tile/`, `complication/` | The tile and the watch face complication |
 | `model/` | The car's state and its enums |
+| `theme/` | Colors and type |
+| `util/` | Logging that leaves car data out of release builds, and unit defaults by region |
+
+`MainActivity.kt` starts and stops polling with the screen, and `LucidServices.kt` builds the objects that the app, the tile and the complication share.
 
 The message field numbers follow the publicly documented Lucid API in [nshp/python-lucidmotors](https://github.com/nshp/python-lucidmotors).
 
