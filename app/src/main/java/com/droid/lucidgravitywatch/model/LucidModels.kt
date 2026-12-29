@@ -477,7 +477,10 @@ data class GravityVehicleSnapshot(
      * [remainingRangeKm] are then the previous report's values, or zero when there was none, and
      * the report as a whole is a waking car's partial one.
      */
-    val hasBatteryReading: Boolean = true
+    val hasBatteryReading: Boolean = true,
+    // Picker suggestions and carried values cannot confirm a command.
+    val hasChargeLimit: Boolean = true,
+    val hasCabinTarget: Boolean = true
 ) {
     val windowsOpen: Boolean get() = windowState == WindowState.OPEN || windowState == WindowState.PARTIAL
 

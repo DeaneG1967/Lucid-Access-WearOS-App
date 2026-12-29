@@ -225,10 +225,14 @@ internal fun ClimatePage(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ClimateTargetPill(
-                        target = vehicle.formatTemperature(vehicle.targetTempCelsius, useF, halfDegrees = true),
+                        target = if (vehicle.hasCabinTarget) vehicle.formatTemperature(
+                            vehicle.targetTempCelsius, useF, halfDegrees = true
+                        ) else "--",
                         climateOn = climateOn,
                         enabled = controlsEnabled,
-                        onTogglePower = onToggleClimate,
+                        onTogglePower = {
+                            if (!climateOn && !vehicle.hasCabinTarget) editingTarget = true else onToggleClimate()
+                        },
                         onEditTarget = { editingTarget = true },
                         narrow = narrowScreen,
                         modifier = Modifier.weight(1f)
@@ -414,7 +418,7 @@ internal fun ChargingPage(
     Box(modifier = Modifier.fillMaxSize()) {
         BatteryRing(
             percent = batteryPercent,
-            limitPercent = vehicle.chargeLimitPercent
+            limitPercent = vehicle.chargeLimitPercent.takeIf { vehicle.hasChargeLimit }
         )
         BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("charging_page")) {
             val scrollState = rememberScrollState()
@@ -447,7 +451,7 @@ internal fun ChargingPage(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 ChargeSettingsPill(
-                    limitPercent = vehicle.chargeLimitPercent,
+                    limitPercent = vehicle.chargeLimitPercent.takeIf { vehicle.hasChargeLimit },
                     currentLimitAmps = currentLimitAmps,
                     charging = isCharging,
                     enabled = controlsEnabled,
@@ -497,7 +501,7 @@ internal fun ChargingPage(
  * up to [percent] and [StealthBorder] after that. A gold tick marks [limitPercent].
  */
 @Composable
-private fun BatteryRing(percent: Int, limitPercent: Int) {
+private fun BatteryRing(percent: Int, limitPercent: Int?) {
     Canvas(modifier = Modifier.fillMaxSize().testTag("charging_battery_ring")) {
         val stroke = 6.dp.toPx()
         val inset = VALUE_ARC_INSET.toPx()
@@ -524,6 +528,7 @@ private fun BatteryRing(percent: Int, limitPercent: Int) {
             style = Stroke(width = stroke, cap = StrokeCap.Round)
         )
         // Charge limit tick, across the ring at the corresponding percentage
+        if (limitPercent == null) return@Canvas
         val limitFraction = (limitPercent.coerceIn(0, 100) / 100.0)
         val angle = Math.toRadians(ARC_START_DEGREES + ARC_SWEEP_DEGREES * limitFraction)
         val center = Offset(size.width / 2f, size.height / 2f)
@@ -547,7 +552,7 @@ private fun BatteryRing(percent: Int, limitPercent: Int) {
  */
 @Composable
 private fun ChargeSettingsPill(
-    limitPercent: Int,
+    limitPercent: Int?,
     currentLimitAmps: Int,
     charging: Boolean,
     enabled: Boolean,
@@ -570,7 +575,7 @@ private fun ChargeSettingsPill(
     ) {
         PillValue(
             label = stringResource(R.string.ui_limit),
-            value = "$limitPercent%",
+            value = limitPercent?.let { "$it%" } ?: "--",
             enabled = enabled,
             onClick = onEditLimit,
             testTag = "charging_limit_row",

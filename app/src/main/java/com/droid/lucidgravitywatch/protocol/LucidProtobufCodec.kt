@@ -626,9 +626,9 @@ object LucidProtobufCodec {
         // SetACCurrLimit changes field 29; field 30 stayed at the charger's 80 A.
         val sessionAcCurrentLimitAmps = charging?.getInt(29) ?: 0 // active_session_ac_current_limit
         val acCurrentLimitAmps = charging?.getInt(30) ?: 0 // energy_ac_current_limit
-        val resolvedChargeLimit = if (chargeLimitDouble > 0.0) {
+        val resolvedChargeLimit = if (chargeLimitDouble in 1.0..100.0) {
             chargeLimitDouble.roundToInt()
-        } else if (chargeLimitInt > 0) {
+        } else if (chargeLimitInt in 1..100) {
             chargeLimitInt
         } else {
             80
@@ -703,7 +703,9 @@ object LucidProtobufCodec {
             odometerKm = odometerKm,
             softwareVersion = softwareVersion,
             lastUpdatedMs = lastUpdatedMs,
-            hasBatteryReading = hasBatteryReading
+            hasBatteryReading = hasBatteryReading,
+            hasChargeLimit = chargeLimitDouble in 1.0..100.0 || chargeLimitInt in 1..100,
+            hasCabinTarget = hvac?.getDouble(13)?.let { it in 15.0..30.0 } == true
         )
     }
 

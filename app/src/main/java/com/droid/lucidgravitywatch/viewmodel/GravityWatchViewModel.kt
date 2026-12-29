@@ -1541,6 +1541,7 @@ class GravityWatchViewModel(
     fun toggleClimatePrecondition() {
         val current = controllableVehicle("toggle climate") ?: return
         val turnOn = !current.hvacPower.isActive
+        if (turnOn && !current.hasCabinTarget) return
         noteClimateChangedByUser()
         executeConfirmedCommand(
             current,
@@ -1568,7 +1569,7 @@ class GravityWatchViewModel(
             actionLabel = if (current.hvacPower.isActive) "Setting Cabin Temp" else "Starting Climate",
             expectation = "climate on at ${String.format(Locale.US, "%.1f", target)}°C",
             // The car may round the setpoint (e.g. to 0.5 °C), so accept anything close.
-            isMet = { it.hvacPower.isActive && abs(it.targetTempCelsius - target) < 0.5 }
+            isMet = { it.hasCabinTarget && it.hvacPower.isActive && abs(it.targetTempCelsius - target) < 0.5 }
         ) { vehicle ->
             repository.setCabinTemperature(vehicle, target)
         }
@@ -1806,7 +1807,7 @@ class GravityWatchViewModel(
             current,
             actionLabel = "Charge Limit $clamped%",
             expectation = "charge limit $clamped%",
-            isMet = { it.chargeLimitPercent == clamped }
+            isMet = { it.hasChargeLimit && it.chargeLimitPercent == clamped }
         ) { vehicle ->
             repository.setChargeLimit(vehicle, clamped)
         }

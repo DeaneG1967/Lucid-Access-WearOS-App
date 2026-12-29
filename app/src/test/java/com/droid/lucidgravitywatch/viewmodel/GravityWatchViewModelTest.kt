@@ -415,6 +415,7 @@ class GravityWatchViewModelTest {
             vehicle: GravityVehicleSnapshot,
             limitPercent: Int
         ): GravityVehicleSnapshot {
+            if (deferCloudStateUpdateOnCommand) return vehicle
             snapshot = snapshot.copy(chargeLimitPercent = limitPercent)
             return snapshot
         }
@@ -3359,4 +3360,36 @@ class GravityWatchViewModelTest {
         assertFalse(tracker.observe("gravity", 2000))
     }
 
+
+    @Test
+    fun partialReportsCannotConfirmPickerDefaults() = runTest {
+        for (climate in listOf(false, true)) {
+            val repo = awakeUnlockableRepo()
+            repo.snapshot = repo.snapshot.copy(chargeLimitPercent = 90, targetTempCelsius = 24.0)
+            val vm = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+                .create(GravityWatchViewModel::class.java)
+            vm.login("test@example.com", "fake")
+            runCurrent()
+            vm.setInteractivePowerState(true)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            // Only charge state and HVAC power. Neither requested setting is present.
+            repo.snapshot = com.droid.lucidgravitywatch.protocol.LucidProtobufCodec.decodeGetVehicleStateResponse(
+                byteArrayOf(18, 9, 66, 2, 8, 2, -118, 1, 2, 8, 3), repo.snapshot
+            )
+            assertEquals(80, repo.snapshot.chargeLimitPercent)
+            assertEquals(21.0, repo.snapshot.targetTempCelsius, 0.001)
+            if (climate) vm.setCabinTargetTemperature(21.0) else vm.setChargeLimit(80)
+            runCurrent()
+            assertTrue(vm.uiState.value.areControlsLocked)
+            assertTrue(vm.uiState.value.recentCommands.isEmpty())
+            repo.snapshot = repo.snapshot.copy(hasChargeLimit = true, hasCabinTarget = true)
+            advanceTimeBy(2000)
+            runCurrent()
+            assertEquals(CommandResult.CONFIRMED, vm.uiState.value.recentCommands.first().result)
+            vm.suspendPolling()
+            vm.logout()
+            runCurrent()
+        }
+    }
 }
