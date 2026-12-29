@@ -152,7 +152,9 @@ class SharedPreferencesSessionStore(
         synchronized(lock) {
             cachedSession = null
             cacheLoaded = true
-            prefs.edit {
+            // Written before this returns: a sign-out must hold even if the app is killed right
+            // after it, when a write left for later would never happen.
+            prefs.edit(commit = true) {
                 remove(KEY_SESSION_BLOB)
                 removeLegacyPlainTextSession()
                 remove(KEY_SELECTED_VEHICLE_ID)

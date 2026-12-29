@@ -304,4 +304,40 @@ class SharedPreferencesSessionStoreTest {
         sessionStore.setSeenWithoutScreenLock(false)
         assertFalse(SharedPreferencesSessionStore(context, cipher).wasSeenWithoutScreenLock())
     }
+
+    @Test
+    fun signOut_isWrittenBeforeTheCallReturns() {
+        // commit() writes at once. apply() leaves the write for later: killed before then, the
+        // app would start signed in again.
+        val writes = mutableListOf<String>()
+        val recording = object : android.content.ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val real = super.getSharedPreferences(name, mode)
+                return object : SharedPreferences by real {
+                    override fun edit(): SharedPreferences.Editor {
+                        val editor = real.edit()
+                        return object : SharedPreferences.Editor by editor {
+                            override fun commit(): Boolean {
+                                writes += "commit"
+                                return editor.commit()
+                            }
+
+                            override fun apply() {
+                                writes += "apply"
+                                editor.apply()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val store = SharedPreferencesSessionStore(recording, cipher)
+        store.saveSession(session)
+        writes.clear()
+
+        store.clearSession()
+        assertEquals(listOf("commit"), writes)
+        assertNull(SharedPreferencesSessionStore(context, cipher).loadSession())
+    }
 }
