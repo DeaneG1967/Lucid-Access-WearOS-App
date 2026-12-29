@@ -174,6 +174,14 @@ A sleeping car does not take commands. With **Wake car on open** on, the app wak
 - All traffic uses HTTPS to Lucid's servers. The app has no server of its own and sends nothing anywhere else.
 - This is an unofficial app that uses Lucid's private API. It can stop working when Lucid changes that API.
 
+### If the watch is lost or stolen
+
+The watch keeps a Lucid session that can control the car until that session is ended.
+
+- With **Watch lock needed** on, the app sends nothing that unlocks or opens the car unless the watch has a screen lock, and a watch with a screen lock asks for its PIN once it is off your wrist. Without a screen lock, or with the switch off, whoever holds the watch can use everything in the app.
+- If you still have the watch, sign out in the app (Details, **Sign Out**). That removes the session from the watch and asks Lucid to end it.
+- If you do not have it, change your Lucid account password and contact Lucid. This project cannot confirm whether, or how quickly, Lucid ends sessions that already exist when the password changes.
+
 ## Installing
 
 The app needs a Wear OS watch running Android 8.0 (API 26) or newer.
