@@ -44,6 +44,8 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.Locale
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.math.abs
 
 /** The watch screens: the home dashboard and the pages it drills down into. */
@@ -196,6 +198,11 @@ private class ClimateRestorePoint(val climateWasOn: Boolean) {
         !climateWasOn && !climateChangedByUser && current.hvacPower.isActive
 }
 
+/** A poll abandoned after [GravityWatchViewModel.POLL_TIMEOUT_MS] without an answer. */
+private class PollTimedOut : SocketTimeoutException(
+    "No answer from Lucid Cloud within ${GravityWatchViewModel.POLL_TIMEOUT_MS / 1000}s"
+)
+
 /** A state change a command should produce, described for the log. */
 private class ExpectedCondition(
     val description: String,
@@ -235,6 +242,13 @@ class GravityWatchViewModel(
         const val RATE_LIMIT_BACKOFF_MS = 60_000L
         const val STATE_CONFIRMATION_TIMEOUT_MS = 45_000L
         /**
+         * How long the car is watched for a command's effect when Lucid Cloud never answered the
+         * request (it timed out or the connection dropped): the command may have gone through all
+         * the same. A car that got it acts within seconds, so this is shorter than
+         * [STATE_CONFIRMATION_TIMEOUT_MS]; the request itself has already used up its own timeout.
+         */
+        const val UNANSWERED_COMMAND_CONFIRMATION_MS = 20_000L
+        /**
          * How long a command error stays on screen. Polls succeed every 1-3 s and used to wipe it
          * before it could be read.
          */
@@ -245,6 +259,11 @@ class GravityWatchViewModel(
          */
         const val TELEMETRY_STALE_AFTER_MS = 15_000L
         const val WAKE_RETRY_INTERVAL_MS = 30_000L
+        /**
+         * How soon a wake-up is tried again when the request itself failed: nothing reached the
+         * car, so there is no wake to wait [WAKE_RETRY_INTERVAL_MS] for.
+         */
+        const val WAKE_FAILED_RETRY_MS = 5_000L
         /**
          * Automatic wake-ups sent in a row while the car stays unreachable. After these the app
          * stops trying (and drops back to idle polling) until the user asks, or looks at the watch
@@ -632,7 +651,7 @@ class GravityWatchViewModel(
 
         val showYellowDot = _uiState.value.isInteractive
         _uiState.update { it.copy(isPolling = showYellowDot) }
-        fetchAndApplyVehicleState("poll")
+        fetchAndApplyVehicleState("poll", retriesQuietly = true)
     }
 
     /**
@@ -641,8 +660,18 @@ class GravityWatchViewModel(
      * as the authoritative state: reconciles pending command expectations, releases frozen controls
      * once the car's state is confirmed, and wakes a sleeping car while the user is looking at the
      * watch. A failed fetch marks the telemetry stale, which keeps the controls frozen.
+     *
+     * With [retriesQuietly] (the periodic poll), one failed request that looks like a passing
+     * fault is not reported: Lucid Cloud drops a request now and then, and the next one a second
+     * later normally succeeds. The state on screen is then at most one poll older than usual, and
+     * [TELEMETRY_STALE_AFTER_MS] still freezes the controls if no read succeeds in time. A second
+     * failure in a row is reported as before.
      */
-    private suspend fun fetchAndApplyVehicleState(source: String, refreshVehicleList: Boolean = false): Boolean {
+    private suspend fun fetchAndApplyVehicleState(
+        source: String,
+        refreshVehicleList: Boolean = false,
+        retriesQuietly: Boolean = false
+    ): Boolean {
         val ticket = ++readNumber
         try {
             val activeVehicle = _uiState.value.activeVehicle
@@ -659,7 +688,7 @@ class GravityWatchViewModel(
                 } else {
                     repository.fetchVehicles()
                 }
-            } ?: throw SocketTimeoutException("No answer from Lucid Cloud within ${POLL_TIMEOUT_MS / 1000}s")
+            } ?: throw PollTimedOut()
             if (ticket < appliedRead) return false
             appliedRead = ticket
             val selectedId = resolveSelectedVehicleId(fetched)
@@ -730,6 +759,11 @@ class GravityWatchViewModel(
             if (rateLimited) {
                 startRateLimitBackoff()
             }
+            if (retriesQuietly && consecutivePollFailures == 1 && err.isPassingFault()) {
+                // Tried again in a second (see PollSchedule); the wearer is told if that fails too.
+                _uiState.update { it.copy(isLoading = false, isPolling = false) }
+                return false
+            }
             _uiState.update {
                 it.copy(
                     isLoading = false,
@@ -745,6 +779,36 @@ class GravityWatchViewModel(
 
     private fun Throwable.isRateLimit(): Boolean =
         this is LucidApiException && grpcStatus == GRPC_RESOURCE_EXHAUSTED
+
+    /**
+     * A failure that asking again may well cure: the network, or Lucid Cloud being briefly
+     * unable to answer. Not a refusal (not permitted, not found, rate limited), which the next
+     * request would only meet again.
+     */
+    private fun Throwable.isPassingFault(): Boolean = when (this) {
+        // Ten seconds without an answer have already kept the wearer waiting: say so.
+        is PollTimedOut -> false
+        is LucidApiException -> grpcStatus == GrpcStatus.UNAVAILABLE ||
+            grpcStatus == GrpcStatus.DEADLINE_EXCEEDED ||
+            grpcStatus == GrpcStatus.INTERNAL ||
+            grpcStatus == GrpcStatus.UNKNOWN
+        is IOException -> true
+        else -> false
+    }
+
+    /**
+     * Whether a command that failed with this error may have reached Lucid Cloud all the same:
+     * no answer came back (a timeout, a dropped connection), or Lucid gave up waiting for the car.
+     * An answer that refuses the command, and a request that never left the watch, are plain
+     * failures.
+     */
+    private fun Throwable.mayHaveBeenSent(): Boolean = when (this) {
+        is LucidApiException -> grpcStatus == GrpcStatus.DEADLINE_EXCEEDED
+        is UnknownHostException, is ConnectException -> false
+        is SSLHandshakeException, is SSLPeerUnverifiedException -> false
+        is IOException -> true
+        else -> false
+    }
 
     /** Short error text that fits the watch's status line; the full error is in the log. */
     private fun userFacingError(err: Throwable): String = when (err) {
@@ -891,6 +955,7 @@ class GravityWatchViewModel(
         _uiState.update { it.copy(isWakingVehicle = true) }
         wakeJob = viewModelScope.launch {
             AppLog.i(TAG) { "Car is ${vehicle.powerState.displayName}; sending WakeupVehicle" }
+            var holdMs = WAKE_RETRY_INTERVAL_MS
             try {
                 repository.wakeVehicle(vehicle)
             } catch (err: CancellationException) {
@@ -901,8 +966,10 @@ class GravityWatchViewModel(
             } catch (err: Throwable) {
                 AppLog.w(TAG) { "WakeupVehicle failed: ${err.javaClass.simpleName}" }
                 showCommandError("Wake failed: ${userFacingError(err)}", feedback = false)
+                // The car was not asked to wake: do not sit out a wake that is not coming.
+                holdMs = WAKE_FAILED_RETRY_MS
             }
-            delay(WAKE_RETRY_INTERVAL_MS)
+            delay(holdMs)
             // Still asleep and no further automatic attempt will follow: stop saying "Waking car…"
             // (and polling every second for it).
             if (!_uiState.value.isVehicleReachable && !mayAutoWake()) {
@@ -1232,6 +1299,24 @@ class GravityWatchViewModel(
                     return@launch
                 }
                 AppLog.w(TAG) { "Vehicle command failed: ${err.javaClass.simpleName}" }
+                if (awaitsStateChange && err.mayHaveBeenSent()) {
+                    // No answer is not a refusal. Calling this "failed" would tell the wearer that
+                    // the car stayed locked (or shut) when it may be about to unlock (or open):
+                    // keep watching the car, and report what it does.
+                    AppLog.w(TAG) { "No answer to the command; watching the car for its effect" }
+                    invalidateReads()
+                    awaitingPostCommandPoll = true
+                    _uiState.update {
+                        it.copy(isCommandPending = false, statusBanner = "Waiting for car…", errorMessage = null)
+                    }
+                    activateFastPolling()
+                    startConfirmationTimeout(actionLabel, UNANSWERED_COMMAND_CONFIRMATION_MS)
+                    fetchAndApplyVehicleState("post-command fetch")
+                    if (generation != selectionGeneration) return@launch
+                    awaitingPostCommandPoll = false
+                    releaseControlsIfSettled()
+                    return@launch
+                }
                 if (awaitsStateChange) {
                     clearExpectedChanges()
                 }
@@ -1256,8 +1341,8 @@ class GravityWatchViewModel(
      * watches dim after 7-15 s, and the car usually confirms in the meantime; the poll made when the
      * app returns then shows it, instead of a false "not confirmed".
      */
-    private fun startConfirmationTimeout(actionLabel: String) {
-        confirmations.start(actionLabel, STATE_CONFIRMATION_TIMEOUT_MS)
+    private fun startConfirmationTimeout(actionLabel: String, timeoutMs: Long = STATE_CONFIRMATION_TIMEOUT_MS) {
+        confirmations.start(actionLabel, timeoutMs)
         resumeConfirmation()
     }
 
