@@ -20,6 +20,7 @@ import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.model.VehicleModel
 import com.droid.lucidgravitywatch.model.WalkawayState
 import com.droid.lucidgravitywatch.network.GRPC_UNAUTHENTICATED
+import com.droid.lucidgravitywatch.network.GrpcStatus
 import com.droid.lucidgravitywatch.network.LucidApiException
 import com.droid.lucidgravitywatch.network.LucidGrpcTransport
 import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
@@ -450,6 +451,7 @@ class LucidCloudVehicleRepository(
             throw err
         }
         val refreshed = LucidProtobufCodec.decodeGetNewJwtTokenResponse(resp, current)
+            ?: throw LucidApiException(GrpcStatus.INTERNAL, "Lucid Cloud sent no new token")
         // The user may have signed out (or signed in again) while the refresh was in flight:
         // saving now would bring a signed-out session back.
         withContext(ioDispatcher) {

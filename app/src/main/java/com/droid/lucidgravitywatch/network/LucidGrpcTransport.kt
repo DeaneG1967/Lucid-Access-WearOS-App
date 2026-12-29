@@ -132,9 +132,17 @@ class OkHttpLucidGrpcTransport(
         }
 
         val framedPayload = LucidProtobufCodec.encodeGrpcFrame(requestProtobuf)
+        val sendOnce = !isRepeatableRead(normalizedMethod)
         val requestBody = object : RequestBody() {
             override fun contentType(): MediaType = GRPC_MEDIA_TYPE
             override fun contentLength(): Long = -1L
+            // OkHttp sends a request again by itself when the connection fails after the request
+            // went out (a pooled connection that died, a network handoff), on HTTP 408, and on
+            // HTTP 503 with "Retry-After: 0"; the caller sees one call. For a read that is
+            // welcome. A command that Lucid already has would be carried out twice: the horn
+            // sounds twice, the windows are lowered further. A one-shot body is sent once, and
+            // the failure goes to the caller, which watches the car for the command's effect.
+            override fun isOneShot(): Boolean = sendOnce
             override fun writeTo(sink: BufferedSink) {
                 sink.write(framedPayload)
             }
@@ -292,6 +300,13 @@ class OkHttpLucidGrpcTransport(
         }
 
         private val GRPC_MEDIA_TYPE = "application/grpc".toMediaType()
+
+        /**
+         * The two reads change nothing and may be sent again. Everything else acts on the car or
+         * on the sign-in (a refresh token may be good for one use) and is sent once.
+         */
+        internal fun isRepeatableRead(method: String): Boolean =
+            method.endsWith("/GetVehicleState") || method.endsWith("/GetUserVehicles")
 
         private val GRPC_HEADER_SANITIZER = Interceptor { chain ->
             val sanitized = chain.request().newBuilder()

@@ -346,10 +346,15 @@ object LucidProtobufCodec {
         return writer.toByteArray()
     }
 
-    fun decodeGetNewJwtTokenResponse(bytes: ByteArray, existingSession: LucidSession): LucidSession {
+    /**
+     * The session with the new ID token in it, or null when the reply carries none. Such a reply
+     * is no refresh: taken for one, the old token is saved as new, rejected again, and the app
+     * signs the user out although the sign-in may be good.
+     */
+    fun decodeGetNewJwtTokenResponse(bytes: ByteArray, existingSession: LucidSession): LucidSession? {
         val root = parseRawFields(bytes)
-        val sessionSub = root.getSubMessage(1) ?: return existingSession
-        val newIdToken = sessionSub.getString(1).ifEmpty { existingSession.idToken }
+        val sessionSub = root.getSubMessage(1) ?: return null
+        val newIdToken = sessionSub.getString(1).ifEmpty { return null }
         val newExpiry = sessionSub.getInt(2, existingSession.expiryTimeSec)
         val newRefresh = sessionSub.getString(3).ifEmpty { existingSession.refreshToken }
         val newGigya = sessionSub.getString(4).ifEmpty { existingSession.gigyaJwt }

@@ -266,4 +266,63 @@ class OkHttpLucidGrpcTransportTest {
         }
         assertEquals(1, server.requestCount)
     }
+
+    private fun okReply() = MockResponse()
+        .setResponseCode(200)
+        .addHeader("content-type", "application/grpc")
+        .addHeader("grpc-status", "0")
+        .setBody(Buffer().write(LucidProtobufCodec.encodeGrpcFrame(byteArrayOf(8, 1))))
+
+    @Test
+    fun commandWhoseConnectionDiesAfterItWasSent_isNotSentASecondTime() = runTest {
+        // The first call leaves a connection in the pool. The server takes the command sent on
+        // it and closes without answering; the third reply is there for a repeat, if one comes.
+        server.enqueue(okReply())
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        server.enqueue(okReply())
+        val transport = OkHttpLucidGrpcTransport(baseUrlOverride = server.url("/").toString())
+
+        transport.unaryCall(LucidRegion.US, "/mobilegateway.protos.LoginSession/GetUserVehicles", ByteArray(0), "token")
+        try {
+            transport.unaryCall(LucidRegion.US, "/mobilegateway.protos.VehicleStateService/HonkHorn", ByteArray(0), "token")
+            throw AssertionError("expected the failure to reach the caller")
+        } catch (err: java.io.IOException) {
+            // The caller is told, and decides.
+        }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun readWhoseConnectionDiesAfterItWasSent_isStillRepeated() = runTest {
+        server.enqueue(okReply())
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        server.enqueue(okReply())
+        val transport = OkHttpLucidGrpcTransport(baseUrlOverride = server.url("/").toString())
+
+        transport.unaryCall(LucidRegion.US, "/mobilegateway.protos.LoginSession/GetUserVehicles", ByteArray(0), "token")
+        transport.unaryCall(LucidRegion.US, "/mobilegateway.protos.VehicleStateService/GetVehicleState", ByteArray(0), "token")
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun commandAnsweredWith503AndRetryAfterZero_or408_isNotSentASecondTime() = runTest {
+        for (reply in listOf(
+            MockResponse().setResponseCode(503).addHeader("Retry-After", "0"),
+            MockResponse().setResponseCode(408).addHeader("Connection", "close")
+        )) {
+            val before = server.requestCount
+            server.enqueue(reply)
+            server.enqueue(okReply())
+            val transport = OkHttpLucidGrpcTransport(baseUrlOverride = server.url("/").toString())
+            try {
+                transport.unaryCall(LucidRegion.US, "/mobilegateway.protos.VehicleStateService/AllWindowControl", ByteArray(0), "token")
+                throw AssertionError("expected LucidApiException")
+            } catch (err: LucidApiException) {
+                assertEquals(reply.status.substringAfter(' ').substringBefore(' ').toInt(), err.httpStatus)
+            }
+            assertEquals(before + 1, server.requestCount)
+            // Take the unused reply off the queue.
+            transport.unaryCall(LucidRegion.US, "/mobilegateway.protos.LoginSession/GetUserVehicles", ByteArray(0), "token")
+        }
+    }
 }

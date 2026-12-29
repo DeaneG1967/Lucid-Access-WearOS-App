@@ -148,6 +148,25 @@ class LucidCloudVehicleRepositorySessionTest {
     }
 
     @Test
+    fun refreshReplyWithoutAToken_isABadReply_notAnExpiredSession() = runTest {
+        val store = InMemorySessionStore().apply { saveSession(session(expiresInSec = -10)) }
+        // Accepted, but empty: no session_info at all, then one without an ID token.
+        val emptyInfo = LucidProtobufCodec.ProtoWriter().apply { writeBytesField(1, ByteArray(0)) }.toByteArray()
+        for (reply in listOf(ByteArray(0), emptyInfo)) {
+            val transport = ScriptedTransport().apply { handler = { reply } }
+            try {
+                LucidCloudVehicleRepository(transport, store).fetchVehicles()
+                fail("expected LucidApiException")
+            } catch (err: LucidSessionExpiredException) {
+                fail("a reply without a token says nothing about the sign-in")
+            } catch (err: LucidApiException) {
+                assertEquals(listOf("GetNewJWTToken"), transport.methods())
+            }
+            assertEquals("id-token-1", store.loadSession()?.idToken)
+        }
+    }
+
+    @Test
     fun rejectedRefreshToken_isReportedAsExpired() = runTest {
         val store = InMemorySessionStore().apply { saveSession(session(expiresInSec = -10)) }
         val transport = ScriptedTransport().apply { handler = { throw unauthenticated() } }
