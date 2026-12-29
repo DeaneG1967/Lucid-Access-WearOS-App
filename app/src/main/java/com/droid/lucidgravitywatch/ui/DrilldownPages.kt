@@ -442,7 +442,7 @@ internal fun ChargingPage(
                     charging = isCharging,
                     enabled = controlsEnabled,
                     onEditLimit = { editingLimit = true },
-                    onEditRate = { editingRate = true }
+                    onEditRate = { if (GravityWatchViewModel.canSetChargeRate(vehicle)) editingRate = true }
                 )
                 // The port can't close on a connected cable, and its state says nothing new while
                 // plugged in, so the cable decides which action is offered here. Hidden in V2X_mode

@@ -1083,6 +1083,11 @@ class GravityWatchAppUiTest {
 
     @Test
     fun formatMainScreenChargingPower_appendsRemainingTimeOrUnknownPlaceholder() {
+        // No time reported is not "0m left".
+        assertEquals(
+            "19 kW",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeRateKw = 19.2, sessionMinutesRemaining = 0))
+        )
         assertEquals(
             "19 kW · 18m left",
             formatMainScreenChargingPower(sampleGravity.copy(chargeRateKw = 19.2, sessionMinutesRemaining = 18))

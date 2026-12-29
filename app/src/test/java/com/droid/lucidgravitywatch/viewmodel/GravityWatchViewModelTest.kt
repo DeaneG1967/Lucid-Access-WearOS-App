@@ -76,6 +76,8 @@ class GravityWatchViewModelTest {
         var honkedHornCount: Int = 0
         var fetchVehiclesCount: Int = 0
         var fetchStateCount: Int = 0
+        /** The next setMaxAc call fails, then this is cleared. */
+        var maxAcFailsOnce = false
         /** Thrown by the next fetchVehicleState call, then cleared. */
         var nextStateFetchError: Throwable? = null
         /** When > 0, each fetchVehicleState call returns a report this much newer (an online car). */
@@ -321,6 +323,10 @@ class GravityWatchViewModelTest {
             vehicle: GravityVehicleSnapshot,
             enabled: Boolean
         ): GravityVehicleSnapshot {
+            if (maxAcFailsOnce) {
+                maxAcFailsOnce = false
+                throw IllegalStateException("Max AC failed")
+            }
             snapshot = snapshot.copy(maxAcEnabled = enabled)
             if (enabled && airClimateSideEffects) {
                 snapshot = snapshot.copy(hvacPower = HvacPower.PRECONDITION, driverSeatVentMode = SeatClimateMode.HIGH)
@@ -2460,5 +2466,256 @@ class GravityWatchViewModelTest {
         } finally {
             viewModel.suspendPolling()
         }
+    }
+
+    @Test
+    fun switchingToACarKnownOnlyFromAnOldList_holdsTheControls_andReadsItAtOnce() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1)
+            extraVehicles = listOf(
+                snapshot.copy(vehicleId = "veh-air-02", nickname = "PE GT", model = VehicleModel.AIR, lockState = LockState.LOCKED)
+            )
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            // Ten minutes on the first car: polls read that car only, the list is not read again.
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(10 * 60_000L)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.hasFreshTelemetry)
+            // The other car was unlocked meanwhile. The watch still has it as locked.
+            repo.extraVehicles = repo.extraVehicles.map { it.copy(lockState = LockState.UNLOCKED) }
+            val reads = repo.fetchStateCount
+
+            viewModel.selectVehicle("veh-air-02")
+
+            // Ten-minute-old state is not shown as current, and nothing can be sent on it...
+            assertFalse(viewModel.uiState.value.hasFreshTelemetry)
+            assertTrue(viewModel.uiState.value.areControlsLocked)
+            // ...and the car is read now, not at the next tick.
+            runCurrent()
+            assertEquals(reads + 1, repo.fetchStateCount)
+            assertTrue(viewModel.uiState.value.hasFreshTelemetry)
+            assertEquals(LockState.UNLOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun switchingCarsWhileTheListIsStillBeingFetched_doesNotHoldUpTheNextRead() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1)
+            extraVehicles = listOf(snapshot.copy(vehicleId = "veh-air-02", nickname = "PE GT", model = VehicleModel.AIR))
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(60_000L)
+            runCurrent()
+
+            // The selector asks for the list, and Lucid is slow to answer.
+            val gate = CompletableDeferred<Unit>()
+            repo.fetchGate = gate
+            viewModel.openVehicleSelector()
+            runCurrent()
+            viewModel.selectVehicle("veh-air-02")
+            repo.fetchGate = null
+            val reads = repo.fetchStateCount
+            runCurrent()
+
+            // The list request was made void by the choice: the new car is read without it.
+            assertEquals(reads + 1, repo.fetchStateCount)
+            assertTrue(viewModel.uiState.value.hasFreshTelemetry)
+            assertEquals("veh-air-02", viewModel.uiState.value.activeVehicle?.vehicleId)
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals("veh-air-02", viewModel.uiState.value.activeVehicle?.vehicleId)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun wakingAnUpdatingCarByHand_keepsSayingSo_untilTheAttemptIsOver() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            wakeHasNoEffect = true
+            snapshot = snapshot.copy(powerState = PowerState.SLEEP_UPDATE)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(5_000L)
+            runCurrent()
+            assertEquals("Car updating", viewModel.uiState.value.controlsLockedReason)
+
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertTrue(viewModel.uiState.value.isWakingVehicle)
+
+            // Polls keep answering "updating" while the wake-up is tried: the screen keeps saying
+            // that it is being tried, and further taps do not send more wake-ups.
+            advanceTimeBy(5_000L)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isWakingVehicle)
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+
+            // The attempt is over: back to "Car updating", and it can be asked again.
+            advanceTimeBy(GravityWatchViewModel.WAKE_RETRY_INTERVAL_MS)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.isWakingVehicle)
+            assertEquals("Car updating", viewModel.uiState.value.controlsLockedReason)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun carClockSetBack_reportsCountAgain_soTheCarIsNotTakenForSilent() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.SLEEP_CHARGE, chargeState = ChargeState.EVSE_NOT_READY)
+            advanceReportOnStateFetchMs = 1_500L
+            wakeHasNoEffect = true
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        try {
+            viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+            runCurrent()
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(30_000L)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.hasLiveReports)
+            val wakes = repo.wakeCount
+
+            // The car's clock is set back an hour; it keeps reporting every poll.
+            repo.snapshot = repo.snapshot.copy(lastUpdatedMs = repo.snapshot.lastUpdatedMs - 3_600_000L)
+            advanceTimeBy(120_000L)
+            runCurrent()
+
+            // Two reports on the new clock and the car counts as reporting again. At most one
+            // wake-up goes out in between; before, every report was taken for an old one.
+            assertTrue(viewModel.uiState.value.hasLiveReports)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+            assertTrue(repo.wakeCount <= wakes + 1)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun maxAcThatNeverCameOn_doesNotTurnClimateOffLater() = runTest {
+        val repo = airClimateRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(5_000L)
+            runCurrent()
+
+            // Max AC is asked for with climate off, and the command fails.
+            repo.maxAcFailsOnce = true
+            viewModel.toggleMaxAc()
+            advanceTimeBy(30_000L)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.activeVehicle!!.maxAcEnabled)
+
+            // Later someone in the car turns climate on, then Max AC.
+            repo.snapshot = repo.snapshot.copy(hvacPower = HvacPower.ON, maxAcEnabled = true)
+            advanceTimeBy(30_000L)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.activeVehicle!!.maxAcEnabled)
+
+            // Max AC off from the watch ends Max AC only: climate was not turned on by the watch.
+            val climateCommands = repo.climateCommandCount
+            viewModel.toggleMaxAc()
+            advanceTimeBy(30_000L)
+            runCurrent()
+            val car = viewModel.uiState.value.activeVehicle!!
+            assertFalse(car.maxAcEnabled)
+            assertTrue(car.hvacPower.isActive)
+            assertEquals(climateCommands, repo.climateCommandCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun maxAcEndedInTheCar_doesNotTurnClimateOffLater() = runTest {
+        val repo = airClimateRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(5_000L)
+            runCurrent()
+            viewModel.toggleMaxAc()
+            advanceTimeBy(30_000L)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.activeVehicle!!.maxAcEnabled)
+
+            // Max AC is ended in the car, climate stays on; later it is started again in the car.
+            repo.snapshot = repo.snapshot.copy(maxAcEnabled = false)
+            advanceTimeBy(30_000L)
+            runCurrent()
+            repo.snapshot = repo.snapshot.copy(maxAcEnabled = true)
+            advanceTimeBy(30_000L)
+            runCurrent()
+
+            val climateCommands = repo.climateCommandCount
+            viewModel.toggleMaxAc()
+            advanceTimeBy(30_000L)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.activeVehicle!!.hvacPower.isActive)
+            assertEquals(climateCommands, repo.climateCommandCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun chargeRate_isNotSentWithoutACable_andItsRangeFollowsTheSupply() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(
+                powerState = PowerState.CLOUD_1,
+                chargeState = ChargeState.NOT_CONNECTED,
+                sessionAcCurrentLimitAmps = 0
+            )
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        advanceUntilIdle()
+
+        // No session to set a rate for: the car could never confirm it.
+        viewModel.setChargeCurrentLimit(32)
+        runCurrent()
+        assertEquals(0, repo.snapshot.sessionAcCurrentLimitAmps)
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+
+        val car = repo.snapshot
+        assertFalse(GravityWatchViewModel.canSetChargeRate(car))
+        assertTrue(GravityWatchViewModel.canSetChargeRate(car.copy(chargeState = ChargeState.CABLE_CONNECTED)))
+        // An 8 A supply offers the lowest rate that can be set, not the full 80 A.
+        assertEquals(10, GravityWatchViewModel.maxChargeCurrentAmps(car.copy(acCurrentLimitAmps = 8)))
+        assertEquals(48, GravityWatchViewModel.maxChargeCurrentAmps(car.copy(acCurrentLimitAmps = 48)))
+        assertEquals(80, GravityWatchViewModel.maxChargeCurrentAmps(car.copy(acCurrentLimitAmps = 0)))
+        assertEquals(80, GravityWatchViewModel.maxChargeCurrentAmps(car.copy(acCurrentLimitAmps = 96)))
     }
 }

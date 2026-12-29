@@ -1203,7 +1203,8 @@ internal fun formatMainScreenChargingPower(vehicle: GravityVehicleSnapshot): Str
         vehicle.chargeState.isV2xMode || vehicle.chargeRateKw < -0.1 -> "$powerText (V2X)"
         vehicle.chargeRateKw > -0.1 && minutesRemaining == UNKNOWN_SESSION_MINUTES_REMAINING ->
             "$powerText · -- left"
-        vehicle.chargeRateKw > 0.1 && minutesRemaining != UNKNOWN_SESSION_MINUTES_REMAINING -> {
+        // 0 is "not reported" (the field was absent), as on the Charging page: no "0m left".
+        vehicle.chargeRateKw > 0.1 && minutesRemaining > 0 -> {
             val clampedMinutes = minutesRemaining.coerceAtLeast(0)
             val hours = clampedMinutes / 60
             val minutes = clampedMinutes % 60

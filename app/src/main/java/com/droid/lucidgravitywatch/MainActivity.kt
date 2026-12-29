@@ -77,7 +77,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        syncInteractivePowerState()
+        // The lifecycle still says STARTED inside onResume, so say it here: without this a resume
+        // with no change of window focus would leave the app in its slow, paused mode.
+        syncInteractivePowerState(isActivityResumed = true)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -99,10 +101,12 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    private fun syncInteractivePowerState(forceInteractive: Boolean? = null) {
+    private fun syncInteractivePowerState(
+        forceInteractive: Boolean? = null,
+        isActivityResumed: Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    ) {
         val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isScreenInteractive = forceInteractive ?: (powerManager?.isInteractive ?: true)
-        val isActivityResumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         viewModel.setInteractivePowerState(isActivityResumed && isScreenInteractive)
     }
 }

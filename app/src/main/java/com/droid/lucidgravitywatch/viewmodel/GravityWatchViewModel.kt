@@ -163,6 +163,23 @@ private class ClimateRestorePoint(val climateWasOn: Boolean) {
     /** The user turned climate on/off or set a temperature while the mode was on. */
     var climateChangedByUser = false
 
+    /** The car has reported the mode on since this point was made. */
+    private var seenOn = false
+
+    /**
+     * True when this point no longer describes the mode that is on: the car reports the mode off
+     * after it had been on (someone ended it in the car), or the command that should have turned
+     * it on is over ([commandSettled]) and the mode never came on. Turning the mode off later
+     * must then not switch climate off as well.
+     */
+    fun isOver(modeOn: Boolean, commandSettled: Boolean): Boolean {
+        if (modeOn) {
+            seenOn = true
+            return false
+        }
+        return seenOn || commandSettled
+    }
+
     /** Climate should go back off: it was off before and the user has not touched it since. */
     fun turnsClimateOff(current: GravityVehicleSnapshot): Boolean =
         !climateWasOn && !climateChangedByUser && current.hvacPower.isActive
@@ -251,9 +268,15 @@ class GravityWatchViewModel(
         /** The highest charge rate to offer: what the car says is available, up to [MAX_CHARGE_CURRENT_AMPS]. */
         fun maxChargeCurrentAmps(vehicle: GravityVehicleSnapshot): Int =
             vehicle.acCurrentLimitAmps
-                .takeIf { it >= MIN_CHARGE_CURRENT_AMPS }
-                ?.coerceAtMost(MAX_CHARGE_CURRENT_AMPS)
+                .takeIf { it > 0 }
+                // A supply below the lowest rate that can be set (6 A, 8 A) offers that lowest
+                // rate, not the full 80 A.
+                ?.coerceIn(MIN_CHARGE_CURRENT_AMPS, MAX_CHARGE_CURRENT_AMPS)
                 ?: MAX_CHARGE_CURRENT_AMPS
+
+        /** The charge rate belongs to a charging session: a cable in, or a rate the car reports. */
+        fun canSetChargeRate(vehicle: GravityVehicleSnapshot): Boolean =
+            vehicle.chargeState.isCablePluggedIn || vehicle.sessionAcCurrentLimitAmps > 0
         /** Seat diagram taps are sent once there has been no tap for this long. */
         const val SEAT_TAP_SETTLE_MS = 1_500L
         private const val GRPC_RESOURCE_EXHAUSTED = GrpcStatus.RESOURCE_EXHAUSTED
@@ -310,6 +333,9 @@ class GravityWatchViewModel(
     private var settlingCommandFailed: Boolean = false
     /** When the car's state was last fetched successfully ([elapsedRealtimeMs]). */
     private var lastFetchSuccessAtMs: Long? = null
+
+    /** When the state of every car on the account (the vehicle list) was last read. */
+    private var lastListSuccessAtMs: Long? = null
     /** Polls that failed in a row; spaces the next ones out (see [failureBackoffMs]). */
     private var consecutivePollFailures: Int = 0
     /** Automatic wake-ups sent since the car was last reachable (see [MAX_AUTO_WAKE_ATTEMPTS]). */
@@ -625,6 +651,7 @@ class GravityWatchViewModel(
         val ticket = ++readNumber
         try {
             val activeVehicle = _uiState.value.activeVehicle
+            val readsList = activeVehicle == null || refreshVehicleList
             // Abandoned after POLL_TIMEOUT_MS: one hung request must not stall the polling loop
             // (and the frozen controls) for as long as the network layer is willing to wait.
             val fetched = withTimeoutOrNull(POLL_TIMEOUT_MS) {
@@ -652,12 +679,16 @@ class GravityWatchViewModel(
             val vehicles = fetched.replacing(polledVehicle)
             if (polledVehicle != null) {
                 if (!_uiState.value.isCommandPending) reconcileExpectedChanges(polledVehicle)
+                val settled = !_uiState.value.isCommandPending && _uiState.value.awaitingVehicleStateLabel == null
+                if (maxAcRestore?.isOver(polledVehicle.maxAcEnabled, settled) == true) maxAcRestore = null
+                if (defrostRestore?.isOver(polledVehicle.defrostState.isEnabled, settled) == true) defrostRestore = null
                 if (fastPollUntil?.invoke(polledVehicle) == true) stopFastPollUntil("reached")
             }
             val liveReports = polledVehicle?.let { observeReport(it) } ?: false
             val reachable = polledVehicle?.powerState?.isAwake == true || liveReports
             val now = elapsedRealtimeMs()
             lastFetchSuccessAtMs = now
+            if (readsList) lastListSuccessAtMs = now
             consecutivePollFailures = 0
             if (reachable) autoWakeAttempts = 0
             // A command's error outlives the polls that follow it (see showCommandError).
@@ -758,7 +789,15 @@ class GravityWatchViewModel(
         }
         val wasLive = _uiState.value.hasLiveReports
         val reportMs = vehicle.lastUpdatedMs
-        val previousMs = latestReportMs
+        var previousMs = latestReportMs
+        if (previousMs != null && reportMs < previousMs) {
+            // The repository lets an older time through only once it has taken the car's clock as
+            // set back. Start over from it: measured against the old maximum, no report would
+            // count as new until the car's clock had caught up.
+            resetReportTracking()
+            trackedVehicleId = vehicle.vehicleId
+            previousMs = null
+        }
         if (previousMs == null || reportMs > previousMs) {
             if (previousMs != null) {
                 newReportTimesMs.addLast(reportMs)
@@ -872,8 +911,11 @@ class GravityWatchViewModel(
     private fun wakeIfAsleep(vehicle: GravityVehicleSnapshot) {
         if (vehicle.powerState.isAwake || _uiState.value.hasLiveReports) return
         if (vehicle.powerState == PowerState.SLEEP_UPDATE) {
-            // The car is installing software: leave it alone. The user can still tap to wake it.
-            if (_uiState.value.isWakingVehicle) _uiState.update { it.copy(isWakingVehicle = false) }
+            // The car is installing software: leave it alone. The user can still tap to wake it,
+            // and a wake-up they asked for keeps its "Waking car…" until that attempt is over.
+            if (_uiState.value.isWakingVehicle && wakeJob?.isActive != true) {
+                _uiState.update { it.copy(isWakingVehicle = false) }
+            }
             return
         }
         if (!_uiState.value.isInteractive) {
@@ -1006,6 +1048,7 @@ class GravityWatchViewModel(
                 AppLog.i(TAG) { "Signed in" }
                 val preferredVehicle = rawPreferred?.let { settleWake(it) }
                 val vehicles = signedInVehicles.replacing(preferredVehicle)
+                lastListSuccessAtMs = elapsedRealtimeMs()
                 _uiState.update {
                     it.copy(
                         isAuthenticated = true,
@@ -1110,12 +1153,29 @@ class GravityWatchViewModel(
         AppLog.i(TAG) { "Vehicle selected" }
         if (vehicle == null) return
         repository.setSelectedVehicleId(vehicleId)
-        if (vehicleId != _uiState.value.selectedVehicleId) leaveVehicle()
+        val switched = vehicleId != _uiState.value.selectedVehicleId
+        if (switched) {
+            leaveVehicle()
+            // A list request still under way has just been made void: polls must not wait for it.
+            vehicleListJob?.cancel()
+            vehicleListJob = null
+            // All that is known about this car comes from the last list of every car, which only
+            // sign-in, app start and the selector read: it can be hours old. Old state is not
+            // shown as current, and the controls stay frozen until the car's state has been read.
+            val listAgeMs = lastListSuccessAtMs?.let { elapsedRealtimeMs() - it }
+            if (listAgeMs == null || listAgeMs > TELEMETRY_STALE_AFTER_MS) {
+                _uiState.update { it.copy(hasFreshTelemetry = false) }
+            }
+        }
         _uiState.update {
             it.copy(selectedVehicleId = vehicleId, isSelectingVehicle = false, errorMessage = null)
         }
         if (_uiState.value.hasFreshTelemetry) {
             wakeIfAsleep(vehicle)
+        }
+        // Read the newly chosen car now, not at the next tick.
+        if (switched && isPollingPowerStateActive() && _uiState.value.isAuthenticated) {
+            startPollingLoop(pollImmediately = rateLimitBackoffJob?.isActive != true)
         }
     }
 
@@ -1658,6 +1718,12 @@ class GravityWatchViewModel(
     /** Sets the AC charging current limit (charge rate). */
     fun setChargeCurrentLimit(amps: Int) {
         val current = controllableVehicle("set charge rate") ?: return
+        if (!canSetChargeRate(current)) {
+            // With no cable in and no rate reported there is no session to set a rate for, and
+            // the car could never confirm one: the controls would freeze until the timeout.
+            AppLog.i(TAG) { "Ignoring \"set charge rate\": no charging session" }
+            return
+        }
         val clamped = amps.coerceIn(MIN_CHARGE_CURRENT_AMPS, maxChargeCurrentAmps(current))
         executeConfirmedCommand(
             current,
@@ -1796,6 +1862,7 @@ class GravityWatchViewModel(
         awaitingPostCommandPoll = false
         errorHeldUntilMs = Long.MIN_VALUE
         lastFetchSuccessAtMs = null
+        lastListSuccessAtMs = null
         consecutivePollFailures = 0
         autoWakeAttempts = 0
         resetReportTracking()
