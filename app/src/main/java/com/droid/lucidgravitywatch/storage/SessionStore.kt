@@ -3,6 +3,7 @@ package com.droid.lucidgravitywatch.storage
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.droid.lucidgravitywatch.model.PollProfile
 import com.droid.lucidgravitywatch.model.LucidRegion
 import com.droid.lucidgravitywatch.model.LucidSession
 import com.droid.lucidgravitywatch.util.UnitDefaults
@@ -32,6 +33,9 @@ interface SessionStore {
     fun setScreenLockRequired(required: Boolean)
 
     /** Whether opening the app wakes a sleeping car by itself. On by default. */
+    fun pollProfile(): PollProfile = PollProfile.BALANCED
+    fun savePollProfile(profile: PollProfile) {}
+
     fun isWakeOnOpenEnabled(): Boolean
     fun setWakeOnOpenEnabled(enabled: Boolean)
 }
@@ -185,6 +189,14 @@ class SharedPreferencesSessionStore(
 
     override fun setScreenLockRequired(required: Boolean) {
         prefs.edit { putBoolean(KEY_REQUIRE_SCREEN_LOCK, required) }
+    }
+
+    override fun pollProfile() = PollProfile.entries.firstOrNull {
+        it.name == prefs.getString("poll_profile", null)
+    } ?: PollProfile.BALANCED
+
+    override fun savePollProfile(profile: PollProfile) {
+        prefs.edit { putString("poll_profile", profile.name) }
     }
 
     override fun isWakeOnOpenEnabled(): Boolean = prefs.getBoolean(KEY_WAKE_ON_OPEN, true)

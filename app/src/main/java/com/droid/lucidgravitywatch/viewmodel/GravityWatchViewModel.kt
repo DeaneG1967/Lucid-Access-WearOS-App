@@ -12,6 +12,7 @@ import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.model.ClimateSeat
 import com.droid.lucidgravitywatch.model.LockState
+import com.droid.lucidgravitywatch.model.PollProfile
 import com.droid.lucidgravitywatch.model.LucidRegion
 import com.droid.lucidgravitywatch.model.PowerState
 import com.droid.lucidgravitywatch.model.SeatClimateKind
@@ -79,6 +80,7 @@ data class GravityWatchUiState(
     /** Opening commands (unlock, frunk, trunk, vent windows, charge port) need a watch screen lock. */
     val requireScreenLock: Boolean = true,
     /** Opening the app wakes a sleeping car by itself; when off the user taps "Car asleep". */
+    val pollProfile: PollProfile = PollProfile.BALANCED,
     val wakeOnOpen: Boolean = true,
     val watchBezelFrameEnabled: Boolean = true,
     val currentPage: WatchPage = WatchPage.HOME,
@@ -306,12 +308,7 @@ class GravityWatchViewModel(
     private var loginJob: Job? = null
     private var pollingJob: Job? = null
     private var wakeJob: Job? = null
-    private class Confirmation(val label: String) {
-        var remainingMs = STATE_CONFIRMATION_TIMEOUT_MS
-        var startedAtMs = 0L
-        var timer: Job? = null
-    }
-    private var confirmation: Confirmation? = null
+    private val confirmations = CommandConfirmationTimer(viewModelScope, elapsedRealtimeMs)
     private var fastPollWindowJob: Job? = null
     private var rateLimitBackoffJob: Job? = null
     private var expectedLockState: LockState? = null
@@ -348,7 +345,7 @@ class GravityWatchViewModel(
 
     /** When the state of every car on the account (the vehicle list) was last read. */
     private var lastListSuccessAtMs: Long? = null
-    /** Polls that failed in a row; spaces the next ones out (see [failureBackoffMs]). */
+    /** Polls that failed in a row; spaces the next ones out (see [PollSchedule]). */
     private var consecutivePollFailures: Int = 0
     /** Automatic wake-ups sent since the car was last reachable (see [MAX_AUTO_WAKE_ATTEMPTS]). */
     private var autoWakeAttempts: Int = 0
@@ -401,6 +398,7 @@ class GravityWatchViewModel(
         val useF = repository.isFahrenheitPreferred()
         val requireLock = repository.isScreenLockRequired()
         val wakeOnOpen = repository.isWakeOnOpenEnabled()
+        _uiState.update { it.copy(pollProfile = repository.pollProfile()) }
         val useMiles = repository.isMilesPreferred()
         if (session == null) {
             _uiState.update {
@@ -507,14 +505,7 @@ class GravityWatchViewModel(
     fun suspendPolling() {
         freshnessJob?.cancel()
         AppLog.d(TAG) { "Polling suspended" }
-        confirmation?.let { pending ->
-            pending.timer?.let { timer ->
-                timer.cancel()
-                pending.timer = null
-                val elapsed = (elapsedRealtimeMs() - pending.startedAtMs).coerceAtLeast(0L)
-                pending.remainingMs = (pending.remainingMs - elapsed).coerceAtLeast(0L)
-            }
-        }
+        confirmations.pause()
         _uiState.update {
             it.copy(
                 isInteractive = false,
@@ -534,31 +525,17 @@ class GravityWatchViewModel(
         expectedFrunkOpen = null
         expectedRearTrunkOpen = null
         expectedCondition = null
-        confirmation?.timer?.cancel()
-        confirmation = null
+        confirmations.clear()
     }
 
-    private fun resolvePollIntervalMs(): Long {
-        val normal = when {
-            !_uiState.value.isInteractive -> AMBIENT_POLL_INTERVAL_MS
-            rateLimitBackoffJob?.isActive == true -> RATE_LIMITED_POLL_INTERVAL_MS
-            fastPollWindowJob?.isActive == true || fastPollUntil != null || _uiState.value.isWakingVehicle ||
-                wakeSettle.isSettling -> FAST_POLL_INTERVAL_MS
-            else -> IDLE_POLL_INTERVAL_MS
-        }
-        return maxOf(normal, failureBackoffMs())
-    }
-
-    /**
-     * Extra spacing while polls keep failing (no network, Lucid Cloud down): 3 s after the second
-     * failure in a row, then 6, 12, 24 and at most [MAX_FAILURE_BACKOFF_MS]. One failure alone
-     * changes nothing, and the first success ends it.
-     */
-    private fun failureBackoffMs(): Long {
-        if (consecutivePollFailures < 2) return 0L
-        val doublings = (consecutivePollFailures - 2).coerceAtMost(4)
-        return (IDLE_POLL_INTERVAL_MS shl doublings).coerceAtMost(MAX_FAILURE_BACKOFF_MS)
-    }
+    private fun resolvePollIntervalMs(): Long = PollSchedule.interval(
+        interactive = _uiState.value.isInteractive,
+        limited = rateLimitBackoffJob?.isActive == true,
+        fast = fastPollWindowJob?.isActive == true || fastPollUntil != null ||
+            _uiState.value.isWakingVehicle || wakeSettle.isSettling,
+        failures = consecutivePollFailures,
+        profile = _uiState.value.pollProfile
+    )
 
     /**
      * Polls every second until a poll satisfies [done], for at most [maxMs]; independent of
@@ -903,8 +880,7 @@ class GravityWatchViewModel(
             expectedCondition = null
         }
         if (!hasPendingExpectedChanges()) {
-            confirmation?.timer?.cancel()
-            confirmation = null
+            confirmations.clear()
         }
     }
 
@@ -1003,6 +979,13 @@ class GravityWatchViewModel(
     }
 
     /** Turns waking a sleeping car when the app is opened on or off. */
+    fun cyclePolling() {
+        val next = _uiState.value.pollProfile.next()
+        repository.savePollProfile(next)
+        _uiState.update { it.copy(pollProfile = next) }
+        if (waitingForPoll && isPollingPowerStateActive()) startPollingLoop(pollImmediately = false)
+    }
+
     fun toggleWakeOnOpen() {
         val next = !_uiState.value.wakeOnOpen
         repository.setWakeOnOpenEnabled(next)
@@ -1306,20 +1289,14 @@ class GravityWatchViewModel(
      * app returns then shows it, instead of a false "not confirmed".
      */
     private fun startConfirmationTimeout(actionLabel: String) {
-        confirmation?.timer?.cancel()
-        confirmation = Confirmation(actionLabel)
+        confirmations.start(actionLabel, STATE_CONFIRMATION_TIMEOUT_MS)
         resumeConfirmation()
     }
 
-    // One delay per visible period. Dimming and repeated focus callbacks keep the same deadline.
     private fun resumeConfirmation() {
-        val pending = confirmation ?: return
-        if (pending.timer != null || !isPollingPowerStateActive()) return
-        pending.startedAtMs = elapsedRealtimeMs()
-        pending.timer = viewModelScope.launch {
-            delay(pending.remainingMs)
-            if (confirmation !== pending || !hasPendingExpectedChanges()) return@launch
-            val actionLabel = pending.label
+        if (!isPollingPowerStateActive()) return
+        confirmations.resume { actionLabel ->
+            if (!hasPendingExpectedChanges()) return@resume
             // Warnings are written in release builds too: they do not name the command, which
             // can carry a value (a temperature, a charge limit).
             AppLog.w(TAG) { "Command not confirmed by car within ${STATE_CONFIRMATION_TIMEOUT_MS / 1000}s" }
@@ -1328,7 +1305,6 @@ class GravityWatchViewModel(
             expectedFrunkOpen = null
             expectedRearTrunkOpen = null
             expectedCondition = null
-            confirmation = null
             if (fastPollUntilAction == actionLabel) stopFastPollUntil("not confirmed")
             showCommandError("$actionLabel not confirmed by car")
             releaseControlsIfSettled()
@@ -1903,6 +1879,7 @@ class GravityWatchViewModel(
             useFahrenheit = repository.isFahrenheitPreferred(),
             useMiles = repository.isMilesPreferred(),
             requireScreenLock = repository.isScreenLockRequired(),
+            pollProfile = repository.pollProfile(),
             wakeOnOpen = repository.isWakeOnOpenEnabled()
         )
     }

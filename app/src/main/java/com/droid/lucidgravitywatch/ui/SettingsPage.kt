@@ -61,6 +61,7 @@ internal fun SettingsPage(
     onToggleTemperatureUnit: () -> Unit,
     onToggleDistanceUnit: () -> Unit,
     onToggleScreenLockRequired: () -> Unit,
+    onCyclePolling: () -> Unit = {},
     onToggleWakeOnOpen: () -> Unit,
     onLogout: () -> Unit
 ) {
@@ -102,6 +103,13 @@ internal fun SettingsPage(
                 enabled = true,
                 onClick = onToggleDistanceUnit,
                 testTag = "settings_distance_unit"
+            )
+            ValueRow(
+                label = "Polling",
+                value = uiState.pollProfile.name.lowercase().replaceFirstChar { it.uppercase() },
+                enabled = true,
+                onClick = onCyclePolling,
+                testTag = "settings_poll_profile"
             )
             ToggleRow(
                 label = "Watch lock needed",

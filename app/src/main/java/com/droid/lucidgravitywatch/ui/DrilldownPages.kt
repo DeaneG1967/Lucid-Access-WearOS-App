@@ -1084,9 +1084,9 @@ private fun ClimateTargetPill(
     enabled: Boolean,
     onTogglePower: () -> Unit,
     onEditTarget: () -> Unit,
+    modifier: Modifier = Modifier,
     /** On a small screen the power button is drawn smaller, to leave room for the value. */
-    narrow: Boolean = false,
-    modifier: Modifier = Modifier
+    narrow: Boolean = false
 ) = key(enabled, climateOn) {
     val shape = RoundedCornerShape(26.dp)
     // The value must never be cut to a different number ("70" drawn as "7"). When it does not

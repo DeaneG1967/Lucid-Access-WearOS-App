@@ -9,6 +9,7 @@ import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.model.HvacPower
 import com.droid.lucidgravitywatch.model.LightAction
 import com.droid.lucidgravitywatch.model.LockState
+import com.droid.lucidgravitywatch.model.PollProfile
 import com.droid.lucidgravitywatch.model.LucidRegion
 import com.droid.lucidgravitywatch.model.LucidSession
 import com.droid.lucidgravitywatch.model.PowerState
@@ -57,6 +58,9 @@ interface LucidVehicleRepository {
     fun setScreenLockRequired(required: Boolean) {}
 
     /** See [SessionStore.isWakeOnOpenEnabled]. */
+    fun pollProfile(): PollProfile = PollProfile.BALANCED
+    fun savePollProfile(profile: PollProfile) {}
+
     fun isWakeOnOpenEnabled(): Boolean = true
     fun setWakeOnOpenEnabled(enabled: Boolean) {}
 
@@ -287,6 +291,9 @@ class LucidCloudVehicleRepository(
     override fun setScreenLockRequired(required: Boolean) {
         sessionStore.setScreenLockRequired(required)
     }
+
+    override fun pollProfile() = sessionStore.pollProfile()
+    override fun savePollProfile(profile: PollProfile) = sessionStore.savePollProfile(profile)
 
     override fun isWakeOnOpenEnabled(): Boolean = sessionStore.isWakeOnOpenEnabled()
 

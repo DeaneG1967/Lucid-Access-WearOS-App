@@ -2778,4 +2778,15 @@ class GravityWatchViewModelTest {
         vm.suspendPolling()
         assertEquals("list calls in cooldown", 0, repo.fetchVehiclesCount-before)
     }
+
+    @Test
+    fun profilesOnlyChangeNormalPolling() {
+        for (profile in com.droid.lucidgravitywatch.model.PollProfile.entries) {
+            assertEquals(profile.idleMs, PollSchedule.interval(true, false, false, 0, profile))
+            assertEquals(1_000L, PollSchedule.interval(true, false, true, 0, profile))
+            assertEquals(15_000L, PollSchedule.interval(true, true, true, 0, profile))
+            assertEquals(30_000L, PollSchedule.interval(false, true, true, 0, profile))
+            assertEquals(30_000L, PollSchedule.interval(true, false, false, 7, profile))
+        }
+    }
 }
