@@ -4148,4 +4148,60 @@ class GravityWatchViewModelTest {
             viewModel.suspendPolling()
         }
     }
+
+    @Test
+    fun commandError_isStillThereWhenTheWearerLooksAgain_itsHoldCountsOnlyTimeOnScreen() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+
+            repo.nextHornError = LucidApiException(14, "unavailable")
+            viewModel.honkHorn()
+            runCurrent()
+            val message = "Honking horn not confirmed by car"
+            assertEquals(message, viewModel.uiState.value.errorMessage)
+
+            // On screen for four seconds, then the wrist goes down and the screen dims.
+            advanceTimeBy(4_000L)
+            runCurrent()
+            viewModel.setInteractivePowerState(false)
+
+            // A minute dimmed, well past the ten seconds: the slow polls succeed, the message stays.
+            val fetchesBefore = repo.fetchStateCount
+            advanceTimeBy(60_000L)
+            runCurrent()
+            assertTrue(repo.fetchStateCount > fetchesBefore)
+            assertEquals(message, viewModel.uiState.value.errorMessage)
+
+            // The watch goes back to its face for five minutes.
+            viewModel.suspendPolling()
+            advanceTimeBy(300_000L)
+            runCurrent()
+            assertEquals(message, viewModel.uiState.value.errorMessage)
+
+            // The wearer looks again: the car is read at once, and the message is there to be
+            // read for the six seconds that were left.
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.hasFreshTelemetry)
+            assertEquals(message, viewModel.uiState.value.errorMessage)
+            advanceTimeBy(5_000L)
+            runCurrent()
+            assertEquals(message, viewModel.uiState.value.errorMessage)
+
+            // After that the next successful poll clears it, as before.
+            advanceTimeBy(1_000L + GravityWatchViewModel.IDLE_POLL_INTERVAL_MS)
+            runCurrent()
+            assertNull(viewModel.uiState.value.errorMessage)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
 }

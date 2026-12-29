@@ -159,7 +159,7 @@ A command has 20 seconds from the tap to leave the watch. If the network is too 
 
 **A car that is being driven.** When the car reports a speed, a gear other than Park, or that it is switched on to drive without naming a gear, the watch shows "Car is moving" and does not send: unlock, open frunk, open trunk, open charge port, vent or close windows, flash, honk, climate off and defrost off. Locking, closing the frunk or trunk, turning climate or defrost on, seats and charging settings still work. The same commands are held back, with "No recent report", when the car's newest report says it is awake but is more than five minutes old and no new one arrives: the car may have driven off since. This is the app's own rule. Whether the car itself refuses these commands while moving is not known to this project.
 
-The watch vibrates when the car confirms a command, and with a different pattern when a command fails or the car never confirms it. A failed command's message stays on screen for about ten seconds.
+The watch vibrates when the car confirms a command, and with a different pattern when a command fails or the car never confirms it. A failed command's message stays on screen for about ten seconds. Only time with the screen on counts: a message that came up as you lowered your wrist is still there when you look again.
 
 ### Sleeping cars
 

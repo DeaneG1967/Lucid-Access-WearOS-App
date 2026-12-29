@@ -295,7 +295,8 @@ class GravityWatchViewModel(
         const val UNANSWERED_COMMAND_CONFIRMATION_MS = 20_000L
         /**
          * How long a command error stays on screen. Polls succeed every 1-3 s and used to wipe it
-         * before it could be read.
+         * before it could be read. Only time while the app is interactive counts: with the screen
+         * dimmed or off, or the app left, nobody is reading it.
          */
         const val COMMAND_ERROR_HOLD_MS = 10_000L
         /**
@@ -405,8 +406,31 @@ class GravityWatchViewModel(
     /** One event when a command ends; the UI turns it into a vibration. */
     val commandFeedback: SharedFlow<CommandFeedback> = _commandFeedback.asSharedFlow()
 
-    /** A command error stays on screen until this time ([elapsedRealtimeMs]) even if polls succeed. */
+    /** A command error stays on screen until this time ([readableTimeMs]) even if polls succeed. */
     private var errorHeldUntilMs: Long = Long.MIN_VALUE
+    /** When the app last stopped being interactive ([elapsedRealtimeMs]); null while it is, and before it first was. */
+    private var unreadableSinceMs: Long? = null
+    /** The time the app has spent not interactive, up to [unreadableSinceMs]. */
+    private var unreadableTotalMs: Long = 0L
+
+    /**
+     * [elapsedRealtimeMs] less the time the app was not interactive (screen dimmed or off, app
+     * left): it stands still while nobody can read the screen. An error's hold is measured on it,
+     * so a message that came up as the wrist went down is still there, for what is left of its
+     * hold, when the wearer looks again.
+     */
+    private fun readableTimeMs(): Long = (unreadableSinceMs ?: elapsedRealtimeMs()) - unreadableTotalMs
+
+    /** Stops or restarts [readableTimeMs] as the app stops or starts being interactive. */
+    private fun noteReadable(interactive: Boolean) {
+        val since = unreadableSinceMs
+        if (interactive && since != null) {
+            unreadableTotalMs += (elapsedRealtimeMs() - since).coerceAtLeast(0L)
+            unreadableSinceMs = null
+        } else if (!interactive && since == null) {
+            unreadableSinceMs = elapsedRealtimeMs()
+        }
+    }
     /** Whether the command being settled failed (so its release is not reported as confirmed). */
     private var settlingCommandFailed: Boolean = false
     private var commandResult = CommandResult.CONFIRMED
@@ -545,6 +569,7 @@ class GravityWatchViewModel(
      */
     fun setInteractivePowerState(interactive: Boolean) {
         val wasInteractive = _uiState.value.isInteractive
+        noteReadable(interactive)
         _uiState.update {
             it.copy(
                 isInteractive = interactive,
@@ -611,11 +636,11 @@ class GravityWatchViewModel(
     }
 
     /**
-     * Shows a command's error and keeps it up for [COMMAND_ERROR_HOLD_MS], with a "failed"
-     * vibration when [feedback] is set.
+     * Shows a command's error and keeps it up for [COMMAND_ERROR_HOLD_MS] of time in which it can
+     * be read (see [readableTimeMs]), with a "failed" vibration when [feedback] is set.
      */
     private fun showCommandError(message: String, feedback: Boolean = true, failsCommand: Boolean = true) {
-        errorHeldUntilMs = elapsedRealtimeMs() + COMMAND_ERROR_HOLD_MS
+        errorHeldUntilMs = readableTimeMs() + COMMAND_ERROR_HOLD_MS
         // Not for an error that is no command's (a wake-up): the command under way may still be
         // confirmed, and must then be reported as such.
         if (failsCommand) settlingCommandFailed = true
@@ -628,6 +653,7 @@ class GravityWatchViewModel(
      */
     fun suspendPolling() {
         if (_uiState.value.isInteractive) noteWatchLeft()
+        noteReadable(interactive = false)
         freshnessJob?.cancel()
         AppLog.d(TAG) { "Polling suspended" }
         confirmations.pause()
@@ -833,7 +859,7 @@ class GravityWatchViewModel(
             consecutivePollFailures = 0
             if (reachable) autoWakeAttempts = 0
             // A command's error outlives the polls that follow it (see showCommandError).
-            val keepError = now < errorHeldUntilMs
+            val keepError = readableTimeMs() < errorHeldUntilMs
 
             _uiState.update {
                 it.copy(
