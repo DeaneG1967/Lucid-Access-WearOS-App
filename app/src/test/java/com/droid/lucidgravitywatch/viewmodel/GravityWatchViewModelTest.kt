@@ -191,9 +191,18 @@ class GravityWatchViewModelTest {
             return listOf(snapshot) + extraVehicles
         }
 
+        /** This many of the next fetchVehicles calls answer with no cars at all. */
+        var emptyListAnswers: Int = 0
+        /** When set, each fetchVehicleState call returns the report time this gives (an online car). */
+        var reportClock: (() -> Long)? = null
+
         override suspend fun fetchVehicles(): List<GravityVehicleSnapshot> {
             fetchVehiclesCount++
             fetchGate?.await()
+            if (emptyListAnswers > 0) {
+                emptyListAnswers--
+                return emptyList()
+            }
             nextVehiclesFetchError?.let {
                 nextVehiclesFetchError = null
                 throw it
@@ -213,14 +222,18 @@ class GravityWatchViewModelTest {
             if (advanceReportOnStateFetchMs > 0L) {
                 snapshot = snapshot.copy(lastUpdatedMs = snapshot.lastUpdatedMs + advanceReportOnStateFetchMs)
             }
+            reportClock?.let { snapshot = snapshot.copy(lastUpdatedMs = it()) }
             return (listOf(snapshot) + extraVehicles).first { it.vehicleId == vehicle.vehicleId }
         }
 
         /** Thrown by the next wakeVehicle call, then cleared: the request never reaches the car. */
         var nextWakeError: Throwable? = null
         var failedWakeCount: Int = 0
+        /** Holds wakeVehicle open until completed. */
+        var wakeGate: CompletableDeferred<Unit>? = null
 
         override suspend fun wakeVehicle(vehicle: GravityVehicleSnapshot): GravityVehicleSnapshot {
+            wakeGate?.await()
             if (shouldFailRequests) throw IllegalStateException("Wake failed")
             nextWakeError?.let {
                 nextWakeError = null
@@ -2379,10 +2392,10 @@ class GravityWatchViewModelTest {
             viewModel.setInteractivePowerState(true)
             runCurrent()
 
-            repo.nextLockError = LucidApiException(14, "unavailable")
+            repo.nextLockError = LucidApiException(7, "permission denied")
             viewModel.setLock(LockState.UNLOCKED)
             runCurrent()
-            assertEquals("Unlocking doors failed: Lucid cloud unavailable", viewModel.uiState.value.errorMessage)
+            assertEquals("Unlocking doors failed: Not permitted", viewModel.uiState.value.errorMessage)
             assertFalse(viewModel.uiState.value.areControlsLocked)
 
             viewModel.clearMessages()
@@ -2417,6 +2430,214 @@ class GravityWatchViewModelTest {
             assertFalse(viewModel.uiState.value.areControlsLocked)
         } finally {
             viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun unlockAnsweredByAGatewayError_isWatchedForItsEffect_notCalledFailed() = runTest {
+        val repo = awakeUnlockableRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+
+            // A gateway in front of Lucid's service gave up (HTTP 504); the service had the command.
+            repo.nextLockError = LucidApiException(14, "Lucid Cloud HTTP 504", httpStatus = 504)
+            repo.lockTakesEffectDespiteError = true
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+            assertNull(viewModel.uiState.value.errorMessage)
+            assertEquals(LockState.UNLOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun chargingCarOnTheSaverProfile_staysReachable_andIsWokenOnce() = runTest {
+        // SLEEP_CHARGE throughout, a new report every 1.5 s of car time. Read every ten seconds,
+        // two reads see reports more than ten seconds apart.
+        val start = 1792113000000L
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.SLEEP_CHARGE, chargeState = ChargeState.CHARGING)
+            wakeHasNoEffect = true
+            reportClock = { start + (testScheduler.currentTime / 1_500L) * 1_500L }
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        try {
+            viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+            runCurrent()
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            viewModel.cyclePolling() // saver
+            runCurrent()
+            advanceTimeBy(5_000L)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.hasLiveReports)
+            assertEquals(1, repo.wakeCount)
+
+            // Three minutes on screen at the saver pace.
+            repeat(18) {
+                advanceTimeBy(10_000L)
+                runCurrent()
+                assertTrue("live after ${testScheduler.currentTime} ms", viewModel.uiState.value.hasLiveReports)
+                assertFalse(viewModel.uiState.value.areControlsLocked)
+            }
+            assertEquals(10_000L, viewModel.uiState.value.currentPollIntervalMs)
+            assertEquals(1, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun sleepingCarsCheckInsMinutesApart_areNotLiveReports_howeverSlowlyTheWatchReads() {
+        var clock = 0L
+        val tracker = LiveReportTracker { clock }
+        // Read every ten seconds; the car checks in every two and a half minutes.
+        var report = 1_000L
+        assertFalse(tracker.observe("car", report))
+        repeat(3) {
+            repeat(15) {
+                clock += 10_000L
+                assertFalse(tracker.observe("car", report))
+            }
+            report += 150_000L
+            assertFalse(tracker.observe("car", report))
+        }
+    }
+
+    @Test
+    fun oneEmptyVehicleList_doesNotDropTheCarOrItsPendingCommand() = runTest {
+        val repo = awakeUnlockableRepo().apply { deferCloudStateUpdateOnCommand = true }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            assertEquals("Unlocking doors…", viewModel.uiState.value.controlsLockedReason)
+
+            // Lucid answers one list request with no cars at all.
+            repo.emptyListAnswers = 1
+            viewModel.refreshVehicles()
+            runCurrent()
+            assertEquals("veh-gravity-01", viewModel.uiState.value.activeVehicle?.vehicleId)
+            assertEquals("Unlocking doors…", viewModel.uiState.value.controlsLockedReason)
+
+            // The car keeps being polled, and the command is confirmed when it unlocks.
+            repo.snapshot = repo.snapshot.copy(lockState = LockState.UNLOCKED)
+            advanceTimeBy(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS)
+            runCurrent()
+            assertEquals(LockState.UNLOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun twoEmptyVehicleListsInARow_areBelieved() = runTest {
+        val repo = awakeUnlockableRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+
+        // Not polling here: nothing shows the car is still there between the two lists.
+        repo.emptyListAnswers = 2
+        viewModel.refreshVehicles()
+        runCurrent()
+        assertEquals(1, viewModel.uiState.value.vehicles.size)
+        viewModel.refreshVehicles()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.vehicles.isEmpty())
+        assertNull(viewModel.uiState.value.activeVehicle)
+    }
+
+    @Test
+    fun carThatActsJustBeforeTheDeadline_onTheSaverProfile_isConfirmed_notReportedUnconfirmed() = runTest {
+        val repo = awakeUnlockableRepo().apply { deferCloudStateUpdateOnCommand = true }
+        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            viewModel.cyclePolling() // saver: a poll every ten seconds once the fast window is over
+            runCurrent()
+
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            // The car unlocks 43 s after the command, between two polls and before the deadline.
+            advanceTimeBy(43_000L)
+            runCurrent()
+            assertEquals("Unlocking doors…", viewModel.uiState.value.controlsLockedReason)
+            repo.snapshot = repo.snapshot.copy(lockState = LockState.UNLOCKED)
+            advanceTimeBy(GravityWatchViewModel.STATE_CONFIRMATION_TIMEOUT_MS - 43_000L)
+            runCurrent()
+
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+            assertNull(viewModel.uiState.value.errorMessage)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun wakeRequestThatFailsLate_doesNotMarkTheCommandUnderWayAsFailed() = runTest {
+        // A charging car: asleep by its state, reachable by its reports.
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.SLEEP_CHARGE, chargeState = ChargeState.CHARGING)
+            advanceReportOnStateFetchMs = 1_500L
+            wakeGate = CompletableDeferred()
+            deferCloudStateUpdateOnCommand = true
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        try {
+            viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+            runCurrent()
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            // The wake-up request hangs; meanwhile the reports show the car is online.
+            advanceTimeBy(3_000L)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+
+            viewModel.stopCharging()
+            runCurrent()
+            assertEquals("Stopping Charge…", viewModel.uiState.value.controlsLockedReason)
+            // The wake-up request, long forgotten, now times out...
+            repo.nextWakeError = java.net.SocketTimeoutException("timeout")
+            repo.wakeGate?.complete(Unit)
+            runCurrent()
+            assertNull(viewModel.uiState.value.errorMessage)
+
+            // ...and the car then does what the command asked.
+            repo.snapshot = repo.snapshot.copy(chargeState = ChargeState.CHARGING_STOPPED)
+            advanceTimeBy(GravityWatchViewModel.FAST_POLL_INTERVAL_MS)
+            runCurrent()
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+            assertNull(viewModel.uiState.value.errorMessage)
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
         }
     }
 

@@ -84,11 +84,11 @@ data class GravityWatchUiState(
     val useMiles: Boolean = true,
     /** Opening commands (unlock, frunk, trunk, vent windows, charge port) need a watch screen lock. */
     val requireScreenLock: Boolean = true,
-    /** Opening the app wakes a sleeping car by itself; when off the user taps "Car asleep". */
     /** Newest first, for this vehicle and this session only. Never persisted or logged. */
     val recentCommands: List<CommandOutcome> = emptyList(),
     val privateSurfaces: Boolean = false,
     val pollProfile: PollProfile = PollProfile.BALANCED,
+    /** Opening the app wakes a sleeping car by itself; when off the user taps "Car asleep". */
     val wakeOnOpen: Boolean = true,
     val watchBezelFrameEnabled: Boolean = true,
     val currentPage: WatchPage = WatchPage.HOME,
@@ -336,6 +336,10 @@ class GravityWatchViewModel(
     private var pollingJob: Job? = null
     private var wakeJob: Job? = null
     private val confirmations = CommandConfirmationTimer(viewModelScope, elapsedRealtimeMs)
+    /** The read made when a confirmation runs out of time, before "not confirmed" is said. */
+    private var deadlineReadJob: Job? = null
+    /** Vehicle lists that came back empty in a row although a car was expected. */
+    private var emptyListReads = 0
     private var fastPollWindowJob: Job? = null
     private var rateLimitBackoffJob: Job? = null
     private var expectedLockState: LockState? = null
@@ -515,9 +519,11 @@ class GravityWatchViewModel(
      * Shows a command's error and keeps it up for [COMMAND_ERROR_HOLD_MS], with a "failed"
      * vibration when [feedback] is set.
      */
-    private fun showCommandError(message: String, feedback: Boolean = true) {
+    private fun showCommandError(message: String, feedback: Boolean = true, failsCommand: Boolean = true) {
         errorHeldUntilMs = elapsedRealtimeMs() + COMMAND_ERROR_HOLD_MS
-        settlingCommandFailed = true
+        // Not for an error that is no command's (a wake-up): the command under way may still be
+        // confirmed, and must then be reported as such.
+        if (failsCommand) settlingCommandFailed = true
         _uiState.update { it.copy(errorMessage = message) }
         if (feedback) _commandFeedback.tryEmit(CommandFeedback.FAILED)
     }
@@ -549,6 +555,8 @@ class GravityWatchViewModel(
         expectedRearTrunkOpen = null
         expectedCondition = null
         confirmations.clear()
+        deadlineReadJob?.cancel()
+        deadlineReadJob = null
     }
 
     private fun resolvePollIntervalMs(): Long = PollSchedule.interval(
@@ -690,6 +698,19 @@ class GravityWatchViewModel(
                 }
             } ?: throw PollTimedOut()
             if (ticket < appliedRead) return false
+            if (readsList && fetched.isEmpty()) {
+                // One empty list is not proof that the car is gone (the repository and the tile
+                // do not take it for one either). Taken at its word it drops the car, cancels a
+                // command under way, and leaves nothing to poll until the wearer taps Refresh.
+                // A second one in a row is believed: the car may really have left the account.
+                val carExpected = _uiState.value.vehicles.isNotEmpty() || repository.getSelectedVehicleId() != null
+                if (carExpected && ++emptyListReads < 2) {
+                    throw LucidApiException(GrpcStatus.INTERNAL, "Lucid Cloud listed no vehicles")
+                }
+            } else {
+                // A list with cars in it, or the car itself answering, shows the car is there.
+                emptyListReads = 0
+            }
             appliedRead = ticket
             val selectedId = resolveSelectedVehicleId(fetched)
             // A list refresh can change the active car without opening the selector.
@@ -798,12 +819,18 @@ class GravityWatchViewModel(
 
     /**
      * Whether a command that failed with this error may have reached Lucid Cloud all the same:
-     * no answer came back (a timeout, a dropped connection), or Lucid gave up waiting for the car.
-     * An answer that refuses the command, and a request that never left the watch, are plain
-     * failures.
+     * no answer came back (a timeout, a dropped connection), Lucid gave up waiting for the car, or
+     * what came back says nothing about the command's fate: a gateway error (HTTP 5xx) in front
+     * of the service, a reply cut short, UNAVAILABLE, UNKNOWN. An answer that refuses the command
+     * (not permitted, not found, rate limited, bad request), and a request that never left the
+     * watch, are plain failures.
      */
     private fun Throwable.mayHaveBeenSent(): Boolean = when (this) {
-        is LucidApiException -> grpcStatus == GrpcStatus.DEADLINE_EXCEEDED
+        is LucidApiException -> grpcStatus == GrpcStatus.DEADLINE_EXCEEDED ||
+            grpcStatus == GrpcStatus.UNAVAILABLE ||
+            grpcStatus == GrpcStatus.UNKNOWN ||
+            grpcStatus == GrpcStatus.INTERNAL ||
+            httpStatus?.let { it in 500..599 } == true
         is UnknownHostException, is ConnectException -> false
         is SSLHandshakeException, is SSLPeerUnverifiedException -> false
         is IOException -> true
@@ -952,6 +979,7 @@ class GravityWatchViewModel(
      * re-send it on every fetch. Polls then run on the fast interval until the car reports awake.
      */
     private fun requestWake(vehicle: GravityVehicleSnapshot) {
+        val reachableWhenSent = _uiState.value.isVehicleReachable
         _uiState.update { it.copy(isWakingVehicle = true) }
         wakeJob = viewModelScope.launch {
             AppLog.i(TAG) { "Car is ${vehicle.powerState.displayName}; sending WakeupVehicle" }
@@ -965,7 +993,11 @@ class GravityWatchViewModel(
                 return@launch
             } catch (err: Throwable) {
                 AppLog.w(TAG) { "WakeupVehicle failed: ${err.javaClass.simpleName}" }
-                showCommandError("Wake failed: ${userFacingError(err)}", feedback = false)
+                // A request can fail long after it was sent (the call timeout is 25 s). When the
+                // car has turned out to be reachable meanwhile there is nothing to report.
+                if (reachableWhenSent || !_uiState.value.isVehicleReachable) {
+                    showCommandError("Wake failed: ${userFacingError(err)}", feedback = false, failsCommand = false)
+                }
                 // The car was not asked to wake: do not sit out a wake that is not coming.
                 holdMs = WAKE_FAILED_RETRY_MS
             }
@@ -1001,7 +1033,7 @@ class GravityWatchViewModel(
         _uiState.update { it.copy(useMiles = next) }
     }
 
-    /** Turns waking a sleeping car when the app is opened on or off. */
+    /** Turns privacy mode (nothing about the car on the tile or the complication) on or off. */
     fun togglePrivacy() {
         val enabled = !_uiState.value.privateSurfaces
         repository.setPrivateSurfaces(enabled)
@@ -1015,6 +1047,7 @@ class GravityWatchViewModel(
         if (waitingForPoll && isPollingPowerStateActive()) startPollingLoop(pollImmediately = false)
     }
 
+    /** Turns waking a sleeping car when the app is opened on or off. */
     fun toggleWakeOnOpen() {
         val next = !_uiState.value.wakeOnOpen
         repository.setWakeOnOpenEnabled(next)
@@ -1350,18 +1383,26 @@ class GravityWatchViewModel(
         if (!isPollingPowerStateActive()) return
         confirmations.resume { actionLabel ->
             if (!hasPendingExpectedChanges()) return@resume
-            // Warnings are written in release builds too: they do not name the command, which
-            // can carry a value (a temperature, a charge limit).
-            AppLog.w(TAG) { "Command not confirmed by car within ${STATE_CONFIRMATION_TIMEOUT_MS / 1000}s" }
-            AppLog.i(TAG) { "not confirmed: \"$actionLabel\"" }
-            expectedLockState = null
-            expectedFrunkOpen = null
-            expectedRearTrunkOpen = null
-            expectedCondition = null
-            if (fastPollUntilAction == actionLabel) stopFastPollUntil("not confirmed")
-            commandResult = CommandResult.UNCONFIRMED
-            showCommandError("$actionLabel not confirmed by car")
-            releaseControlsIfSettled()
+            deadlineReadJob?.cancel()
+            deadlineReadJob = viewModelScope.launch {
+                // The time is up, but the last poll can be a whole idle interval old (ten seconds
+                // on the saver profile), or not made yet when the app has just come back. Ask the
+                // car once more before saying it did nothing.
+                fetchAndApplyVehicleState("confirmation deadline read")
+                if (!hasPendingExpectedChanges()) return@launch
+                // Warnings are written in release builds too: they do not name the command, which
+                // can carry a value (a temperature, a charge limit).
+                AppLog.w(TAG) { "Command not confirmed by car in time" }
+                AppLog.i(TAG) { "not confirmed: \"$actionLabel\"" }
+                expectedLockState = null
+                expectedFrunkOpen = null
+                expectedRearTrunkOpen = null
+                expectedCondition = null
+                if (fastPollUntilAction == actionLabel) stopFastPollUntil("not confirmed")
+                commandResult = CommandResult.UNCONFIRMED
+                showCommandError("$actionLabel not confirmed by car")
+                releaseControlsIfSettled()
+            }
         }
     }
 
@@ -1919,6 +1960,7 @@ class GravityWatchViewModel(
         errorHeldUntilMs = Long.MIN_VALUE
         freshnessJob?.cancel()
         selectorReadAt = null
+        emptyListReads = 0
         lastFetchSuccessAtMs = null
         lastListSuccessAtMs = null
         consecutivePollFailures = 0

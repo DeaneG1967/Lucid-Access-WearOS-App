@@ -27,10 +27,13 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: GravityWatchViewModel by viewModels {
         // Shared with the tile and the complication (see LucidServices).
+        // The view model outlives this activity when the configuration changes (language, font
+        // size): what it is given must not hold on to the activity.
+        val appContext = applicationContext
         GravityWatchViewModel.Factory(
-            repository = LucidServices.get(applicationContext).repository,
+            repository = LucidServices.get(appContext).repository,
             isDeviceSecure = {
-                (getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isDeviceSecure == true
+                (appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isDeviceSecure == true
             }
         )
     }
