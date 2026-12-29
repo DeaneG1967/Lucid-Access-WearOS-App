@@ -820,11 +820,16 @@ object LucidProtobufCodec {
         return writer.toByteArray()
     }
 
+    /**
+     * Every seat field of SeatClimateControlRequest is optional. A level that is null is not
+     * written, and the car keeps that seat as it is: a request made for the passenger's seat must
+     * not carry a level for the driver's that was read a moment earlier and may be out of date.
+     */
     fun encodeSeatClimateControlRequest(
         vehicleId: String,
-        driverHeat: SeatClimateMode,
-        driverVent: SeatClimateMode,
-        passengerHeat: SeatClimateMode,
+        driverHeat: SeatClimateMode?,
+        driverVent: SeatClimateMode?,
+        passengerHeat: SeatClimateMode?,
         /** All three rear seats; null leaves them unchanged. */
         rearHeat: SeatClimateMode? = null,
         /** Null leaves the passenger seat's ventilation unchanged. */
@@ -832,16 +837,22 @@ object LucidProtobufCodec {
     ): ByteArray {
         val writer = ProtoWriter()
         writer.writeStringField(1, vehicleId)
-        writer.writeIntField(2, driverHeat.protoValue) // driver_heat_backrest_zone1
-        writer.writeIntField(3, driverHeat.protoValue) // driver_heat_backrest_zone3
-        writer.writeIntField(4, driverHeat.protoValue) // driver_heat_cushion_zone2
-        writer.writeIntField(5, driverHeat.protoValue) // driver_heat_cushion_zone4
-        writer.writeIntField(6, driverVent.protoValue) // driver_vent_backrest
-        writer.writeIntField(7, driverVent.protoValue) // driver_vent_cushion
-        writer.writeIntField(8, passengerHeat.protoValue) // front_passenger_heat_backrest_zone1
-        writer.writeIntField(9, passengerHeat.protoValue) // front_passenger_heat_backrest_zone3
-        writer.writeIntField(10, passengerHeat.protoValue) // front_passenger_heat_cushion_zone2
-        writer.writeIntField(11, passengerHeat.protoValue) // front_passenger_heat_cushion_zone4
+        if (driverHeat != null) {
+            writer.writeIntField(2, driverHeat.protoValue) // driver_heat_backrest_zone1
+            writer.writeIntField(3, driverHeat.protoValue) // driver_heat_backrest_zone3
+            writer.writeIntField(4, driverHeat.protoValue) // driver_heat_cushion_zone2
+            writer.writeIntField(5, driverHeat.protoValue) // driver_heat_cushion_zone4
+        }
+        if (driverVent != null) {
+            writer.writeIntField(6, driverVent.protoValue) // driver_vent_backrest
+            writer.writeIntField(7, driverVent.protoValue) // driver_vent_cushion
+        }
+        if (passengerHeat != null) {
+            writer.writeIntField(8, passengerHeat.protoValue) // front_passenger_heat_backrest_zone1
+            writer.writeIntField(9, passengerHeat.protoValue) // front_passenger_heat_backrest_zone3
+            writer.writeIntField(10, passengerHeat.protoValue) // front_passenger_heat_cushion_zone2
+            writer.writeIntField(11, passengerHeat.protoValue) // front_passenger_heat_cushion_zone4
+        }
         if (passengerVent != null) {
             writer.writeIntField(12, passengerVent.protoValue) // front_passenger_vent_backrest
             writer.writeIntField(13, passengerVent.protoValue) // front_passenger_vent_cushion

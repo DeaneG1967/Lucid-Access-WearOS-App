@@ -389,20 +389,24 @@ class GravityWatchViewModelTest {
             return snapshot
         }
 
+        /** The front seat levels of each seat request, in order: driver heat, driver vent, passenger heat. */
+        val frontSeatsSent = mutableListOf<List<SeatClimateMode?>>()
+
         override suspend fun setSeatClimate(
             vehicle: GravityVehicleSnapshot,
-            driverHeat: SeatClimateMode,
-            driverVent: SeatClimateMode,
-            passengerHeat: SeatClimateMode,
+            driverHeat: SeatClimateMode?,
+            driverVent: SeatClimateMode?,
+            passengerHeat: SeatClimateMode?,
             rearHeat: SeatClimateMode?,
             passengerVent: SeatClimateMode?
         ): GravityVehicleSnapshot {
+            frontSeatsSent += listOf(listOf(driverHeat, driverVent, passengerHeat))
             rearHeatSent += listOf(rearHeat)
             passengerVentSent += listOf(passengerVent)
             snapshot = snapshot.copy(
-                driverSeatHeatMode = driverHeat,
-                driverSeatVentMode = driverVent,
-                passengerSeatHeatMode = passengerHeat,
+                driverSeatHeatMode = driverHeat ?: snapshot.driverSeatHeatMode,
+                driverSeatVentMode = driverVent ?: snapshot.driverSeatVentMode,
+                passengerSeatHeatMode = passengerHeat ?: snapshot.passengerSeatHeatMode,
                 rearSeatHeatMode = rearHeat ?: snapshot.rearSeatHeatMode,
                 passengerSeatVentMode = passengerVent ?: snapshot.passengerSeatVentMode
             )
@@ -4747,5 +4751,126 @@ class GravityWatchViewModelTest {
         advanceTimeBy(2_000)
         runCurrent()
         assertTrue(viewModel.uiState.value.isSignalCoolingDown)
+    }
+
+    @Test
+    fun seatRequest_carriesOnlyTheSeatsTheWearerChanged_notTheOnesTheDraftRemembers() = runTest {
+        // The driver's seat heat is on High. A passenger taps their own seat on the watch, and in
+        // the second and a half before that is sent the driver turns theirs off in the car.
+        val repo = seatTestRepo().apply {
+            snapshot = snapshot.copy(driverSeatHeatMode = SeatClimateMode.HIGH)
+        }
+        val viewModel = signedIn(repo)
+        runCurrent()
+        viewModel.tapSeat(ClimateSeat.PASSENGER, SeatClimateKind.HEAT)
+        runCurrent()
+        assertEquals(SeatClimateMode.HIGH, viewModel.uiState.value.seatDraft!!.driverHeat)
+
+        repo.snapshot = repo.snapshot.copy(driverSeatHeatMode = SeatClimateMode.OFF)
+        viewModel.refreshVehicles()
+        runCurrent()
+        assertEquals(SeatClimateMode.OFF, viewModel.uiState.value.activeVehicle!!.driverSeatHeatMode)
+
+        advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS + 100)
+        runCurrent()
+
+        // One request, for the passenger's seat heat and nothing else.
+        assertEquals(listOf(listOf(null, null, SeatClimateMode.HIGH)), repo.frontSeatsSent)
+        assertEquals(listOf<SeatClimateMode?>(null), repo.rearHeatSent)
+        assertEquals(listOf<SeatClimateMode?>(null), repo.passengerVentSent)
+        // The driver's seat stays off, and the command is confirmed although that seat is not
+        // where the draft had it.
+        val car = viewModel.uiState.value.activeVehicle!!
+        assertEquals(SeatClimateMode.OFF, car.driverSeatHeatMode)
+        assertEquals(SeatClimateMode.HIGH, car.passengerSeatHeatMode)
+        assertNull(viewModel.uiState.value.errorMessage)
+        assertNull(viewModel.uiState.value.seatDraft)
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+        assertEquals(
+            CommandOutcome("Setting Seats", CommandResult.CONFIRMED),
+            viewModel.uiState.value.recentCommands.first()
+        )
+    }
+
+    @Test
+    fun seatCommand_isConfirmedByTheSeatsItSet_whateverAnotherSeatDoesMeanwhile() = runTest {
+        val repo = seatTestRepo().apply {
+            snapshot = snapshot.copy(driverSeatHeatMode = SeatClimateMode.HIGH)
+        }
+        val viewModel = signedIn(repo)
+        runCurrent()
+        viewModel.tapSeat(ClimateSeat.PASSENGER, SeatClimateKind.HEAT)
+        // The driver turns their seat down in the car. The watch has not read that when it sends.
+        repo.snapshot = repo.snapshot.copy(driverSeatHeatMode = SeatClimateMode.LOW)
+        advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS + 100)
+        runCurrent()
+
+        assertEquals(listOf(listOf(null, null, SeatClimateMode.HIGH)), repo.frontSeatsSent)
+        val car = viewModel.uiState.value.activeVehicle!!
+        assertEquals(SeatClimateMode.LOW, car.driverSeatHeatMode)
+        assertEquals(SeatClimateMode.HIGH, car.passengerSeatHeatMode)
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+        assertEquals(
+            CommandOutcome("Setting Seats", CommandResult.CONFIRMED),
+            viewModel.uiState.value.recentCommands.first()
+        )
+        // And it is not called unconfirmed later.
+        advanceTimeBy(GravityWatchViewModel.STATE_CONFIRMATION_TIMEOUT_MS + 1_000)
+        runCurrent()
+        assertNull(viewModel.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun seatRequest_leavesOutASeatTappedBackToWhereItWas_andOneTheCarHasReachedByItself() = runTest {
+        val repo = seatTestRepo().apply {
+            snapshot = snapshot.copy(driverSeatVentMode = SeatClimateMode.LOW)
+        }
+        val viewModel = signedIn(repo)
+        runCurrent()
+        // Rear: all the way round, back to Off. Passenger: High. Driver: heat on High, which
+        // takes the driver's cooling off with it.
+        repeat(4) { viewModel.tapSeat(ClimateSeat.REAR, SeatClimateKind.HEAT) }
+        viewModel.tapSeat(ClimateSeat.PASSENGER, SeatClimateKind.HEAT)
+        viewModel.tapSeat(ClimateSeat.DRIVER, SeatClimateKind.HEAT)
+        // The passenger sets their seat to High in the car as well, before the watch sends.
+        repo.snapshot = repo.snapshot.copy(passengerSeatHeatMode = SeatClimateMode.HIGH)
+        viewModel.refreshVehicles()
+        runCurrent()
+        advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS + 100)
+        runCurrent()
+
+        assertEquals(listOf(listOf(SeatClimateMode.HIGH, SeatClimateMode.OFF, null)), repo.frontSeatsSent)
+        assertEquals(listOf<SeatClimateMode?>(null), repo.rearHeatSent)
+        assertEquals(listOf<SeatClimateMode?>(null), repo.passengerVentSent)
+        assertNull(viewModel.uiState.value.seatDraft)
+        assertFalse(viewModel.uiState.value.areControlsLocked)
+
+        // Nothing left that differs from the car: nothing is sent at all.
+        repeat(4) { viewModel.tapSeat(ClimateSeat.PASSENGER, SeatClimateKind.HEAT) }
+        advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS + 100)
+        runCurrent()
+        assertEquals(1, repo.frontSeatsSent.size)
+        assertNull(viewModel.uiState.value.seatDraft)
+    }
+
+    @Test
+    fun seatHeatTurnedOn_takesThatSeatsCoolingOff_alsoWhenItCameOnInTheCarMeanwhile() = runTest {
+        val repo = seatTestRepo()
+        val viewModel = signedIn(repo)
+        runCurrent()
+        viewModel.tapSeat(ClimateSeat.DRIVER, SeatClimateKind.HEAT)
+        // The driver switches their seat to cooling in the car before the watch sends.
+        repo.snapshot = repo.snapshot.copy(driverSeatVentMode = SeatClimateMode.MEDIUM)
+        viewModel.refreshVehicles()
+        runCurrent()
+        advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS + 100)
+        runCurrent()
+
+        // Heat on and cooling off for the driver's seat, as one request: never heat on top of cooling.
+        assertEquals(listOf(listOf(SeatClimateMode.HIGH, SeatClimateMode.OFF, null)), repo.frontSeatsSent)
+        val car = viewModel.uiState.value.activeVehicle!!
+        assertEquals(SeatClimateMode.HIGH, car.driverSeatHeatMode)
+        assertEquals(SeatClimateMode.OFF, car.driverSeatVentMode)
+        assertFalse(viewModel.uiState.value.areControlsLocked)
     }
 }

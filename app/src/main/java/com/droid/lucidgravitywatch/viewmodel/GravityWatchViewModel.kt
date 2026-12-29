@@ -406,6 +406,14 @@ class GravityWatchViewModel(
          * not sound the horn in a volley.
          */
         const val SIGNAL_COOLDOWN_MS = 5_000L
+        /** Every seat level the watch can set: a seat's heat, or its cooling. */
+        private val SEAT_LEVELS = listOf(
+            ClimateSeat.DRIVER to SeatClimateKind.HEAT,
+            ClimateSeat.DRIVER to SeatClimateKind.COOL,
+            ClimateSeat.PASSENGER to SeatClimateKind.HEAT,
+            ClimateSeat.PASSENGER to SeatClimateKind.COOL,
+            ClimateSeat.REAR to SeatClimateKind.HEAT
+        )
         private const val FLASH_LABEL = "Flashing headlights"
         private const val HONK_LABEL = "Honking horn"
         /** Commands that change nothing the car reports: Lucid Cloud taking them is all there is to know. */
@@ -521,6 +529,11 @@ class GravityWatchViewModel(
     private var seatSendJob: Job? = null
     /** True once the seat draft has been sent; it is then kept until the command settles. */
     private var seatDraftSent: Boolean = false
+    /**
+     * The car's seat levels when the seat draft was started. A level the draft still has from
+     * here is one the wearer did not change, and is not sent (see [sendSeatDraft]).
+     */
+    private var seatDraftBase: SeatClimateSettings? = null
     /** Set when Max AC / Max Defrost is turned on from the watch; used when turning it off. */
 
     private val reports = LiveReportTracker(elapsedRealtimeMs)
@@ -1992,7 +2005,7 @@ class GravityWatchViewModel(
      */
     fun tapSeat(seat: ClimateSeat, kind: SeatClimateKind) {
         val vehicle = seatDiagramVehicle("tap ${seat.label.lowercase()} seat") ?: return
-        val draft = _uiState.value.seatDraft ?: vehicle.seatClimate
+        val draft = _uiState.value.seatDraft ?: vehicle.seatClimate.also { seatDraftBase = it }
         val next = draft.level(seat, kind).nextTap()
         _uiState.update { it.copy(seatDraft = draft.with(seat, kind, next)) }
         scheduleSeatDraftSend()
@@ -2036,6 +2049,7 @@ class GravityWatchViewModel(
         seatSendJob?.cancel()
         seatSendJob = null
         seatDraftSent = false
+        seatDraftBase = null
         _uiState.update { it.copy(seatDraft = null, steeringDraft = null) }
     }
 
@@ -2047,7 +2061,31 @@ class GravityWatchViewModel(
             discardSeatDraft()
             return
         }
-        val seats = state.seatDraft?.takeUnless { it.sameLevelsAs(vehicle.seatClimate) }
+        // Only the levels the wearer changed are sent. The draft holds all of them, as the car
+        // had them at the first tap: a level it still has from then (seatDraftBase) may have been
+        // changed in the car since, and sending it again would undo that (the driver's seat heat
+        // back on, a second after the driver turned it off, because the passenger's was tapped).
+        // A level the car already reports is not sent either, nor one this car does not have.
+        val draft = state.seatDraft
+        val base = seatDraftBase
+        val car = vehicle.seatClimate
+        val tapped = if (draft == null) emptyList() else SEAT_LEVELS.filter { (seat, kind) ->
+            val wanted = draft.level(seat, kind).bars
+            wanted != car.level(seat, kind).bars &&
+                (base == null || wanted != base.level(seat, kind).bars) &&
+                (seat != ClimateSeat.REAR || vehicle.showsRearSeatHeat) &&
+                (seat != ClimateSeat.PASSENGER || kind != SeatClimateKind.COOL || vehicle.showsSeatCooling)
+        }
+        // A seat runs heat or cooling, not both: one that is turned on takes the other off with
+        // it, also when the other came on in the car after the taps began.
+        val changed = if (draft == null) tapped else tapped + SEAT_LEVELS.filter { (seat, kind) ->
+            (seat to kind) !in tapped && !draft.level(seat, kind).isOn && car.level(seat, kind).isOn &&
+                tapped.any { (other, otherKind) -> other == seat && otherKind != kind && draft.level(other, otherKind).isOn }
+        }
+        val seats = draft?.takeIf { changed.isNotEmpty() }
+        /** The draft's level for a seat that is sent; null leaves that seat out of the request. */
+        fun sent(seat: ClimateSeat, kind: SeatClimateKind): SeatClimateMode? =
+            seats?.level(seat, kind)?.takeIf { (seat to kind) in changed }
         val wheel = state.steeringDraft?.takeUnless { it.bars == vehicle.steeringHeaterSetting.bars }
         if (seats == null && wheel == null) {
             discardSeatDraft()
@@ -2064,28 +2102,29 @@ class GravityWatchViewModel(
             vehicle,
             actionLabel = label,
             expectation = listOfNotNull(
-                seats?.describe(),
+                seats?.let {
+                    changed.joinToString(", ") { (seat, kind) ->
+                        "${seat.label.lowercase()} ${kind.label.lowercase()} ${it.level(seat, kind).displayName}"
+                    }
+                },
                 wheel?.let { "steering heat ${it.displayName}" }
             ).joinToString("; "),
+            // Only what was sent is waited for: a seat somebody sets in the car meanwhile is not
+            // this command's, and must not turn its result into "not confirmed".
             isMet = { polled ->
-                (seats == null || polled.seatClimate.sameLevelsAs(seats)) &&
-                    (wheel == null || polled.steeringHeaterSetting.bars == wheel.bars)
+                (seats == null || changed.all { (seat, kind) ->
+                    polled.seatClimate.level(seat, kind).bars == seats.level(seat, kind).bars
+                }) && (wheel == null || polled.steeringHeaterSetting.bars == wheel.bars)
             }
         ) { target ->
             if (seats != null) {
                 repository.setSeatClimate(
                     vehicle = target,
-                    driverHeat = seats.driverHeat,
-                    driverVent = seats.driverVent,
-                    passengerHeat = seats.passengerHeat,
-                    // Rear heat and passenger cooling are only sent when they change, and only to
-                    // cars that have them.
-                    rearHeat = seats.rearHeat.takeIf {
-                        target.showsRearSeatHeat && it.bars != target.rearSeatHeatMode.bars
-                    },
-                    passengerVent = seats.passengerVent.takeIf {
-                        target.showsSeatCooling && it.bars != target.passengerSeatVentMode.bars
-                    }
+                    driverHeat = sent(ClimateSeat.DRIVER, SeatClimateKind.HEAT),
+                    driverVent = sent(ClimateSeat.DRIVER, SeatClimateKind.COOL),
+                    passengerHeat = sent(ClimateSeat.PASSENGER, SeatClimateKind.HEAT),
+                    rearHeat = sent(ClimateSeat.REAR, SeatClimateKind.HEAT),
+                    passengerVent = sent(ClimateSeat.PASSENGER, SeatClimateKind.COOL)
                 )
             }
             if (wheel != null) {

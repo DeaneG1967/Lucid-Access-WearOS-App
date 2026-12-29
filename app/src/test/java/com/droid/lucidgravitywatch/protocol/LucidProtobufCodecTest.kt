@@ -951,4 +951,47 @@ class LucidProtobufCodecTest {
         assertEquals("token", signedIn.session.idToken)
         assertEquals((1..64).map { "veh-$it" }, signedIn.vehicles.map { it.vehicleId })
     }
+
+    @Test
+    fun seatRequest_writesNoFieldsForASeatThatIsNotSet() {
+        fun request(
+            driverHeat: SeatClimateMode? = null,
+            driverVent: SeatClimateMode? = null,
+            passengerHeat: SeatClimateMode? = null,
+            rearHeat: SeatClimateMode? = null,
+            passengerVent: SeatClimateMode? = null
+        ) = LucidProtobufCodec.encodeSeatClimateControlRequest(
+            vehicleId = "veh-air",
+            driverHeat = driverHeat,
+            driverVent = driverVent,
+            passengerHeat = passengerHeat,
+            rearHeat = rearHeat,
+            passengerVent = passengerVent
+        )
+
+        // The passenger's seat heat alone: the vehicle id and fields 8-11, byte for byte.
+        val passengerOnly = request(passengerHeat = SeatClimateMode.HIGH)
+        val expected = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "veh-air")
+            for (field in 8..11) writeIntField(field, 5)
+        }.toByteArray()
+        assertArrayEquals(expected, passengerOnly)
+
+        fun varintFields(bytes: ByteArray) = LucidProtobufCodec.parseRawFields(bytes).varints.keys
+        assertEquals(setOf(8, 9, 10, 11), varintFields(passengerOnly))
+        assertEquals(setOf(2, 3, 4, 5), varintFields(request(driverHeat = SeatClimateMode.LOW)))
+        assertEquals(setOf(6, 7), varintFields(request(driverVent = SeatClimateMode.MEDIUM)))
+        assertEquals(setOf(12, 13), varintFields(request(passengerVent = SeatClimateMode.HIGH)))
+        assertEquals(setOf(14, 15, 16), varintFields(request(rearHeat = SeatClimateMode.HIGH)))
+
+        // "Off" is a level, and is written: it is "not set" (null) that leaves the seat alone.
+        val driverOff = LucidProtobufCodec.parseRawFields(request(driverHeat = SeatClimateMode.OFF))
+        assertEquals(setOf(2, 3, 4, 5), driverOff.varints.keys)
+        assertEquals(listOf(2L, 2L, 2L, 2L), (2..5).map { driverOff.getVarint(it) })
+
+        // Every request names the car.
+        for (bytes in listOf(passengerOnly, request(driverHeat = SeatClimateMode.OFF), request(rearHeat = SeatClimateMode.LOW))) {
+            assertEquals("veh-air", LucidProtobufCodec.parseRawFields(bytes).getString(1))
+        }
+    }
 }
