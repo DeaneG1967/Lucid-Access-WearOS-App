@@ -151,4 +151,15 @@
     <string name="age_hours">Hace %1$d h</string>
     <string name="age_days">Hace %1$d d</string>
     <string name="report_age">Antigüedad</string>
+    <string name="window_fl">Del. izq.</string>
+    <string name="window_fr">Del. der.</string>
+    <string name="window_rl">Tras. izq.</string>
+    <string name="window_rr">Tras. der.</string>
+    <string name="vented">Ventilada</string>
+    <string name="short_drop">Leve bajada</string>
+    <string name="fully_open">Abierta</string>
+    <string name="fully_closed">Cerrada</string>
+    <string name="reversed">Inversión</string>
+    <string name="window_position">VENTANAS</string>
+    <string name="part_open">Entreabierta</string>
 </resources>

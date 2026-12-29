@@ -390,6 +390,22 @@ data class LucidSession(
     }
 }
 
+enum class WindowPosition {
+    UNKNOWN, CLOSED, SHORT_DROP, PARTIAL, OPEN, VENTED, REVERSING;
+
+    companion object {
+        fun fromCode(code: Int) = when (code) {
+            1 -> CLOSED
+            2, 3, 13 -> SHORT_DROP
+            4, 11, 14 -> PARTIAL
+            5, 10 -> OPEN
+            7 -> REVERSING
+            12 -> VENTED
+            else -> UNKNOWN
+        }
+    }
+}
+
 enum class WindowState(val label: String) {
     UNKNOWN("Unknown"), OPEN("Open"), CLOSED("Closed"), PARTIAL("Partial"), ERROR("Error")
 }
@@ -447,7 +463,7 @@ data class GravityVehicleSnapshot(
     val hasVentilatedFrontSeats: Boolean = false,
     val windowState: WindowState = WindowState.UNKNOWN,
     /** Left front, left rear, right front, right rear. Empty if individual readings are absent. */
-    val windowPositions: List<WindowState> = emptyList(),
+    val windowPositions: List<WindowPosition> = emptyList(),
     /**
      * The most AC current available, in amps (0 when not reported): on an Air with an 80 A charger
      * this stayed 80 while the charge rate was set lower.

@@ -2805,4 +2805,23 @@ class GravityWatchViewModelTest {
         assertTrue(vm.uiState.value.recentCommands.isEmpty())
         runCurrent()
     }
+
+    @Test
+    fun individualPositionsFollowWireOrderAndKeepMissingReadingsUnknown() {
+        val codec = com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
+        val car = awakeUnlockableRepo().snapshot
+        fun message(block: com.droid.lucidgravitywatch.protocol.LucidProtobufCodec.ProtoWriter.() -> Unit) =
+            com.droid.lucidgravitywatch.protocol.LucidProtobufCodec.ProtoWriter().apply(block).toByteArray()
+        val positions = message {
+            writeIntField(1, 1)
+            writeIntField(2, 12)
+            writeIntField(3, 5)
+        }
+        val body = message { writeBytesField(16, positions) }
+        val state = message { writeBytesField(4, body) }
+        val reply = message { writeBytesField(2, state) }
+        val decoded = codec.decodeGetVehicleStateResponse(reply, car)
+        assertEquals(WindowState.PARTIAL, decoded.windowState)
+        assertEquals(listOf("CLOSED", "VENTED", "OPEN", "UNKNOWN"), decoded.windowPositions.map { it.name })
+    }
 }

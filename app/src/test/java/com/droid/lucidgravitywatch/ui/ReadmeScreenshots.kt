@@ -172,8 +172,12 @@ class ReadmeScreenshots {
         shot("reports", state(WatchPage.SETTINGS, gravity.copy(
             lastUpdatedMs = System.currentTimeMillis() - 720_000L
         )).copy(readAtElapsedMs = android.os.SystemClock.elapsedRealtime())) {
-            composeTestRule.onNodeWithTag("details_software").performScrollTo()
+            composeTestRule.onNodeWithTag("window_0").performScrollTo()
         }
+        shot("positions", state(WatchPage.SETTINGS, gravity.copy(
+            windowState = com.droid.lucidgravitywatch.model.WindowState.PARTIAL,
+            windowPositions = listOf(1, 12, 5, 0).map { com.droid.lucidgravitywatch.model.WindowPosition.fromCode(it) }
+        ))) { composeTestRule.onNodeWithTag("details_software").performScrollTo() }
         shot("settings") { composeTestRule.onNodeWithTag("settings_wake_on_open").performScrollTo() }
         shot(
             "vehicle-picker",

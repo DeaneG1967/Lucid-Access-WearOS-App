@@ -6,6 +6,7 @@ import java.util.TimeZone
 import kotlinx.coroutines.delay
 import com.droid.lucidgravitywatch.R
 import com.droid.lucidgravitywatch.model.PollProfile
+import com.droid.lucidgravitywatch.model.WindowPosition
 import com.droid.lucidgravitywatch.viewmodel.CommandResult
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.focusable
@@ -85,6 +86,21 @@ internal fun SettingsPage(
                 InfoRow(stringResource(R.string.ui_doors), statusText(describeDoors(vehicle)), "details_doors")
                 InfoRow(stringResource(R.string.ui_windows), vehicle.windowState.localizedLabel(), "details_windows")
                 TelemetryRows(uiState, vehicle.lastUpdatedMs)
+                SectionLabel(stringResource(R.string.window_position))
+                val labels = listOf(R.string.window_fl, R.string.window_rl, R.string.window_fr, R.string.window_rr)
+                for (index in listOf(0, 2, 1, 3)) {
+                    val position = vehicle.windowPositions.getOrNull(index) ?: WindowPosition.UNKNOWN
+                    val value = when (position) {
+                        WindowPosition.UNKNOWN -> R.string.unknown
+                        WindowPosition.OPEN -> R.string.fully_open
+                        WindowPosition.CLOSED -> R.string.fully_closed
+                        WindowPosition.VENTED -> R.string.vented
+                        WindowPosition.PARTIAL -> R.string.part_open
+                        WindowPosition.REVERSING -> R.string.reversed
+                        WindowPosition.SHORT_DROP -> R.string.short_drop
+                    }
+                    InfoRow(stringResource(labels[index]), stringResource(value), "window_$index")
+                }
                 if (vehicle.softwareVersion.isNotBlank()) {
                     InfoRow(stringResource(R.string.ui_software), vehicle.softwareVersion, "details_software")
                 }

@@ -151,4 +151,15 @@
     <string name="age_hours">%1$d h ago</string>
     <string name="age_days">%1$d d ago</string>
     <string name="report_age">Report age</string>
+    <string name="window_fl">Front left</string>
+    <string name="window_fr">Front right</string>
+    <string name="window_rl">Rear left</string>
+    <string name="window_rr">Rear right</string>
+    <string name="vented">Vented</string>
+    <string name="short_drop">Short drop</string>
+    <string name="fully_open">Fully open</string>
+    <string name="fully_closed">Closed</string>
+    <string name="reversed">Reversing</string>
+    <string name="window_position">WINDOWS</string>
+    <string name="part_open">Partly open</string>
 </resources>

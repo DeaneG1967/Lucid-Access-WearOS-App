@@ -16,6 +16,7 @@ import com.droid.lucidgravitywatch.model.SeatClimateMode
 import com.droid.lucidgravitywatch.model.SteeringHeaterStatus
 import com.droid.lucidgravitywatch.model.SteeringWheelHeaterLevel
 import com.droid.lucidgravitywatch.model.WindowState
+import com.droid.lucidgravitywatch.model.WindowPosition
 import com.droid.lucidgravitywatch.model.VehicleModel
 import com.droid.lucidgravitywatch.model.WalkawayState
 import java.io.ByteArrayInputStream
@@ -671,7 +672,9 @@ object LucidProtobufCodec {
             passengerSeatVentMode = passengerSeatVentMode,
             hasVentilatedFrontSeats = hasVentilatedFrontSeats,
             windowState = windowState,
-            windowPositions = positions,
+            windowPositions = windowPositions?.let { fields ->
+                (1..4).map { WindowPosition.fromCode(fields.getInt(it)) }
+            }.orEmpty(),
             odometerKm = odometerKm,
             softwareVersion = softwareVersion,
             lastUpdatedMs = lastUpdatedMs
