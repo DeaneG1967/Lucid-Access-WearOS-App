@@ -1088,6 +1088,7 @@ class GravityWatchViewModel(
                         errorMessage = null
                     )
                 }
+                scheduleExpiry()
                 if (preferredVehicle != null) {
                     wakeIfAsleep(preferredVehicle)
                 }
@@ -1112,7 +1113,7 @@ class GravityWatchViewModel(
 
     fun refreshVehicles() {
         // One list fetch at a time: Lucid allows only a few a minute, and each tap asked again.
-        if (vehicleListJob?.isActive == true) return
+        if (vehicleListJob?.isActive == true || rateLimitBackoffJob?.isActive == true) return
         vehicleListJob = viewModelScope.launch {
             val showInteractiveDot = _uiState.value.isInteractive
             _uiState.update {
@@ -1126,9 +1127,14 @@ class GravityWatchViewModel(
         }
     }
 
+    private var selectorReadAt: Long? = null
+
     fun openVehicleSelector() {
         AppLog.i(TAG) { "Vehicle selector opened" }
         _uiState.update { it.copy(isSelectingVehicle = true) }
+        val now = elapsedRealtimeMs()
+        if (rateLimitBackoffJob?.isActive == true || selectorReadAt?.let { now - it in 0L until 12_000L } == true) return
+        selectorReadAt = now
         refreshVehicles()
     }
 
@@ -1882,6 +1888,7 @@ class GravityWatchViewModel(
         awaitingPostCommandPoll = false
         errorHeldUntilMs = Long.MIN_VALUE
         freshnessJob?.cancel()
+        selectorReadAt = null
         lastFetchSuccessAtMs = null
         lastListSuccessAtMs = null
         consecutivePollFailures = 0

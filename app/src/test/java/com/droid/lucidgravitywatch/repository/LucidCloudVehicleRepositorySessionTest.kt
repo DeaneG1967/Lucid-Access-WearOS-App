@@ -373,4 +373,27 @@ class LucidCloudVehicleRepositorySessionTest {
         assertTrue(late.exceptionOrNull() is kotlinx.coroutines.CancellationException)
         assertNull(store.loadSession())
     }
+
+    @Test
+    fun foregroundAndBackgroundShareTheReadCooldown() = runTest {
+        val store = InMemorySessionStore().apply { saveSession(session()) }
+        var now = 0L
+        val transport = ScriptedTransport().apply { handler = { throw LucidApiException(8, "limited") } }
+        val repository = LucidCloudVehicleRepository(transport, store, elapsedRealtimeMs = { now })
+        suspend fun read() {
+            try {
+                repository.fetchVehicles()
+                fail("expected rate limit")
+            } catch (err: LucidApiException) {
+                assertEquals(8, err.grpcStatus)
+            }
+        }
+        read()
+        now = 14_999L
+        read()
+        assertEquals(1, transport.methods().size)
+        now++
+        read()
+        assertEquals(2, transport.methods().size)
+    }
 }

@@ -32,6 +32,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -172,13 +173,27 @@ class LucidCloudVehicleRepository(
     private var loginGeneration = 0L
     private var nextRead = 0L
     private var publishedRead = 0L
+    private var retryReadsAt = Long.MIN_VALUE
+    private var listFlight: CompletableDeferred<List<GravityVehicleSnapshot>>? = null
+
+    private suspend fun <T> recordLimits(call: suspend () -> T): T {
+        val generation = synchronized(publicationLock) { loginGeneration }
+        try {
+            return call()
+        } catch (err: LucidApiException) {
+            if (err.grpcStatus == 8) synchronized(publicationLock) {
+                if (loginGeneration == generation) retryReadsAt = elapsedRealtimeMs() + 15_000L
+            }
+            throw err
+        }
+    }
     private var lastReport = 0L
 
     /** When an answer was first dropped for carrying an older report than [lastReport], or null. */
     private var olderReportSince: Long? = null
 
     override fun invalidateReads() {
-        synchronized(publicationLock) { publishedRead = ++nextRead }
+        synchronized(publicationLock) { listFlight = null; publishedRead = ++nextRead }
     }
 
     private suspend fun <T> readVehicles(
@@ -186,7 +201,10 @@ class LucidCloudVehicleRepository(
         snapshots: (T) -> List<GravityVehicleSnapshot>,
         request: suspend () -> T
     ): T {
-        val ticket = synchronized(publicationLock) { ++nextRead }
+        val ticket = synchronized(publicationLock) {
+            if (elapsedRealtimeMs() < retryReadsAt) throw LucidApiException(8, "Cooling down")
+            ++nextRead
+        }
         val result = request()
         synchronized(publicationLock) {
             if (ticket < publishedRead) throw SupersededRead()
@@ -247,6 +265,7 @@ class LucidCloudVehicleRepository(
     override fun setSelectedVehicleId(vehicleId: String) {
         synchronized(publicationLock) {
             if (vehicleId == sessionStore.getSelectedVehicleId()) return
+            listFlight = null
             publishedRead = ++nextRead
             lastReport = 0L
             olderReportSince = null
@@ -422,7 +441,10 @@ class LucidCloudVehicleRepository(
      * it is refreshed and [block] runs once more; a second rejection means the sign-in is no
      * longer usable ([LucidSessionExpiredException]).
      */
-    private suspend fun <T> withSession(block: suspend (LucidSession) -> T): T {
+    private suspend fun <T> withSession(block: suspend (LucidSession) -> T): T =
+        recordLimits { runWithSession(block) }
+
+    private suspend fun <T> runWithSession(block: suspend (LucidSession) -> T): T {
         val session = ensureValidSession()
         if (isDemoSession(session)) return block(session)
         return try {
@@ -463,7 +485,22 @@ class LucidCloudVehicleRepository(
         demo
     }
 
-    override suspend fun fetchVehicles(): List<GravityVehicleSnapshot> =
+    override suspend fun fetchVehicles(): List<GravityVehicleSnapshot> {
+        val mine = CompletableDeferred<List<GravityVehicleSnapshot>>()
+        val shared = synchronized(publicationLock) { listFlight ?: mine.also { listFlight = it } }
+        if (shared !== mine) return shared.await()
+        try {
+            return readList().also { mine.complete(it) }
+        } catch (err: Throwable) {
+            // A cancelled owner must not cancel a different caller's polling loop.
+            mine.completeExceptionally(if (err is CancellationException) SupersededRead() else err)
+            throw err
+        } finally {
+            synchronized(publicationLock) { if (listFlight === mine) listFlight = null }
+        }
+    }
+
+    private suspend fun readList(): List<GravityVehicleSnapshot> =
         readVehicles(list = true, snapshots = { it }) {
             withSession { session ->
                 if (isDemoSession(session)) listOf(demoVehicleSnapshot) else fetchVehiclesInternal(session)
@@ -890,6 +927,8 @@ class LucidCloudVehicleRepository(
     override fun logout() {
         synchronized(publicationLock) {
             loginGeneration++
+            retryReadsAt = Long.MIN_VALUE
+            listFlight = null
             publishedRead = ++nextRead
             lastReport = 0L
             olderReportSince = null

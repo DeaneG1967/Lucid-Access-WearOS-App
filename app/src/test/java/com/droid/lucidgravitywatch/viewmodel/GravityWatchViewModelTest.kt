@@ -2762,4 +2762,20 @@ class GravityWatchViewModelTest {
         val codec = com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
         codec.decodeGetVehicleStateResponse(codec.buildGetVehicleStateResponseBytesForTest("other"), car)
     }
+
+    @Test fun selectorRespectsRateLimit() = runTest {
+        val repo = awakeUnlockableRepo()
+        repo.extraVehicles = listOf(repo.snapshot.copy(vehicleId = "second"))
+        val vm = GravityWatchViewModel(repo)
+        vm.login("test@example.com", "fake")
+        runCurrent()
+        repo.nextStateFetchError = LucidApiException(8, "slow down")
+        vm.setInteractivePowerState(true)
+        runCurrent()
+        assertTrue(vm.uiState.value.isRateLimited)
+        val before = repo.fetchVehiclesCount
+        repeat(6) { vm.openVehicleSelector(); runCurrent(); vm.selectVehicle(repo.snapshot.vehicleId); runCurrent() }
+        vm.suspendPolling()
+        assertEquals("list calls in cooldown", 0, repo.fetchVehiclesCount-before)
+    }
 }
