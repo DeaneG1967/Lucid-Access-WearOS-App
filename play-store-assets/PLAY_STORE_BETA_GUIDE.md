@@ -1,63 +1,63 @@
-# Google Play Store Beta Release Guide — Lucid Cars (Wear OS)
+# Lucid Access for Wear OS • Beta release checklist
 
-## 1. Release Bundle & Signing Files
-- **Signed Release Android App Bundle (`.aab`)**:
-  `/storage/emulated/10/Documents/LucidGravityWatch/LucidCars-release.aab` (also copied to `/storage/emulated/10/Documents/LucidCars-release.aab`)
-- **Signed Release APK (`.apk`)**:
-  `/storage/emulated/10/Documents/LucidGravityWatch/Lucid Cars.apk` (also copied to `/storage/emulated/10/Documents/Lucid Cars.apk`)
-- **Application ID**: `com.droid.wearoslucidwatch`
-- **Version**: `1.0.20` (`versionCode = 21`)
+## Identify the build
 
----
+Start from a clean, reviewed commit and record its SHA, application ID, version name and version code with the upload. Check [app/build.gradle.kts](../app/build.gradle.kts) for the current values. At this revision the package is `com.droid.wearoslucidwatch`, version **2.0.3** (code **32**). Compare the version code with the last uploaded build before packaging. If a new code is needed, update the Gradle file, review the change and rebuild.
 
-## 2. Store Listing Graphics (in `play-store-assets/`)
-- **Hi-Res App Icon (`512 × 512 px` PNG)**: `play-store-assets/app-icon-512x512.png`
-- **Feature Graphic (`1024 × 500 px` 24-bit PNG, no alpha)**: `play-store-assets/feature-graphic-1024x500.png`
-- **Wear OS 1:1 Screenshots (`454 × 454 px` 24-bit PNG, frameless)**:
-  1. `play-store-assets/wear-screenshot-1-dashboard-454x454.png` (Dashboard & Controls)
-  2. `play-store-assets/wear-screenshot-2-charging-454x454.png` (Active Charging Power in kW)
-  3. `play-store-assets/wear-screenshot-3-confirm-454x454.png` (Intentional Press Confirmation Pop-up)
+Use JDK 21 and Android SDK Platform 37.1. The current target is API 36 and the minimum is API 26. Configure `ANDROID_HOME` or `local.properties`. Run the commands below from the repository root. On Windows use `.\gradlew.bat` instead of `./gradlew`.
 
----
+## Verify before signing
 
-## 3. Store Listing Copy (Ready to Paste)
-- **App Name**: `Lucid Cars` *(Note: For Closed/Open Beta review under Google Play's third-party companion policy, if prompted by Google Play reviewers, use `Watch for Lucid (Unofficial)`)*
-- **Short Description (73 / 80 chars)**:
-  `Standalone Wear OS watch control & live battery telemetry for Lucid cars.`
-- **Full Description**:
-  ```
-  Control and monitor your Lucid vehicle directly from your wrist on Wear OS.
+```sh
+git status -sb
+git rev-parse HEAD
+python -B -m unittest discover -s tools
+./gradlew testDebugUnitTest lintDebug lintRelease assembleDebug assembleRelease bundleRelease
+```
 
-  Key Features:
-  • Live Battery State of Charge (%) and active charging power (kW) or Plugged In status
-  • Automatic 3-second telemetry polling while the app is on screen, with accelerated 1-second polling after command actions
-  • Quick-access circular controls for Frunk, Door Lock/Unlock, Rear Trunk, Horn, and Headlight Flash
-  • Intentional-press confirmation prompts for Frunk, Door Unlock, and Trunk commands to prevent accidental activation
-  • Standalone Wear OS operation over HTTPS/gRPC with support for US, EU, SA, and ME regions
-  ```
-- **Disclaimer (paste at the end of the Full Description)**:
-  ```
-  IMPORTANT - PLEASE READ BEFORE INSTALLING
+Keep live API probes disabled for routine checks. Review test and lint reports under `app/build/reports/` and the packaged manifest check in [CI](../.github/workflows/ci.yml). Review the [device validation worksheet](../docs/readiness.md), including Air and Gravity behavior, network transitions, screen reader output and privacy mode. Record pending checks alongside the beta notes.
 
-  This is an independent, unofficial app. It is not affiliated with, authorized, endorsed, sponsored or supported by Lucid Group, Inc. or Lucid Motors. "Lucid", "Lucid Air" and "Lucid Gravity" are trademarks of their owners and are used only to say which cars the app works with.
+## Prepare the upload
 
-  The app talks to Lucid's cloud through an interface that Lucid has not published or approved for use by others. Lucid can change or block it at any time, and using it may be against the terms of your Lucid account. Checking that is your responsibility.
+The release build uses `app/keystore/release.jks` when present together with the environment variables `KEYSTORE_PASSWORD` and `KEY_PASSWORD`. The optional `KEY_ALIAS` defaults to `releaseKey`. Use the designated upload key in the authorized signing environment. Keep keys, passwords and signing logs out of Git and PRs.
 
-  The app is provided "as is", without warranty of any kind. To the fullest extent the law allows, the developers and contributors are not liable for any loss or damage connected with the app or its use. That includes a car that is unlocked, opened or left that way, theft, damage or injury, battery drain, charging that did not start or stopped, lost or exposed account data, and a restricted Lucid account.
+Run `./gradlew clean bundleRelease assembleRelease` in that environment. The app can build successfully without signing material. Check the signature and compare the signer with the expected upload certificate before distributing anything.
 
-  You use the app at your own risk and are responsible for every command sent from your watch. Commands can fail or arrive late, and the state shown can be out of date: check the car yourself. Do not rely on the app as your only key or for anything that affects safety. Keep a screen lock on your watch; anyone who can use your unlocked watch can control your car.
+| Output | Purpose |
+| --- | --- |
+| `app/build/outputs/bundle/release/LucidAccess-release.aab` | Upload candidate after signing verification |
+| `app/build/outputs/apk/release/LucidAccess-release-unsigned.apk` | Local packaging check when signing is absent |
+| `app/build/outputs/apk/debug/LucidAccess-debug.apk` | Development only |
 
-  By installing or using the app you accept these terms. Full text: https://github.com/DeaneG1967/Lucid-Access-WearOS-App#disclaimer
-  ```
-  - It is 1,478 characters; Google Play allows 4,000 for the full description. The listing shows plain text, so it has no formatting.
-  - It is a shorter form of the Disclaimer section of the README. Keep the two in step, and keep the link: the README has the full text.
-  - A short form also fits the short description when there is room, for example `Unofficial. Not affiliated with Lucid.`
+```sh
+jarsigner -verify -verbose -certs app/build/outputs/bundle/release/LucidAccess-release.aab
+```
 
----
+Check the verification output for an actual signature and the intended signer. An unsigned bundle can have the same filename. Check the package and version shown for the uploaded artifact before starting a rollout. Retain the exact build, mapping file and commit for support.
 
-## 4. Google Play Reviewer Credentials (`Policy → App content → App access`)
-Select **"All or some functionality in my app is restricted"** and add these built-in reviewer demo credentials so Google Play reviewers can test all dashboard controls without a physical vehicle:
-- **Username / Email**: `demo@lucidcars.app`
-- **Password**: `GooglePlayReview2026`
-- **Instructions for Reviewer**:
-  `Enter email demo@lucidcars.app and password GooglePlayReview2026 on the sign-in screen: type the email, confirm it on the keyboard, then type the password and confirm it. There is no separate sign-in button. This loads an interactive demo Lucid Gravity GT vehicle allowing full testing of Frunk, Door Unlock and Trunk (with confirmation dialogs), Door Lock, and Horn and Lights (on the page behind the bottom right button).`
+## Store assets and reviewer access
+
+- Prepare the listing icon, feature graphic and watch captures separately. The [screenshots directory](../docs/screenshots/) contains synthetic development examples. Verify dimensions, translations and appearance against the candidate. Use demo data and remove personal information.
+- Test English, Spanish, French and German, including a small round screen, long labels, missing readings, privacy mode and temporary sign-in recovery.
+- Test the local reviewer experience on a clean install. Follow the demo path in [LucidVehicleRepository.kt](../app/src/main/java/com/droid/lucidgravitywatch/repository/LucidVehicleRepository.kt). Supply current demo instructions through the reviewer access form. Never supply a real owner account or use a real car for reviewer access.
+- Check the privacy statement and store disclosures against the actual session, background refresh and cached vehicle behavior. Confirm the reviewer can sign out and see the signed-out watch surfaces.
+
+## Suggested listing
+
+**Lucid Access**
+
+Control and check a supported Lucid Air or Gravity from a Wear OS watch. See battery and charging information, adjust climate settings and access vehicle controls. A Tile and battery complication offer quick access. Availability varies by vehicle and connectivity. The watch uses Lucid’s cloud and may show delayed or incomplete readings. Confirm important outcomes at the vehicle.
+
+**Disclaimer**
+
+IMPORTANT - PLEASE READ BEFORE INSTALLING
+
+This is an independent, unofficial app. It is not affiliated with, authorized, endorsed, sponsored or supported by Lucid Group, Inc. or Lucid Motors. "Lucid", "Lucid Air" and "Lucid Gravity" are trademarks of their owners and are used only to say which cars the app works with.
+
+The app talks to Lucid's cloud through an interface that Lucid has not published or approved for use by others. Lucid can change or block it at any time, and using it may be against the terms of your Lucid account. Checking that is your responsibility.
+
+The app is provided "as is", without warranty of any kind. To the fullest extent the law allows, the developers and contributors are not liable for any loss or damage connected with the app or its use. That includes a car that is unlocked, opened or left that way, theft, damage or injury, battery drain, charging that did not start or stopped, lost or exposed account data, and a restricted Lucid account.
+
+You use the app at your own risk and are responsible for every command sent from your watch. Commands can fail or arrive late, and the state shown can be out of date: check the car yourself. Do not rely on the app as your only key or for anything that affects safety. Keep a screen lock on your watch; anyone who can use your unlocked watch can control your car.
+
+By installing or using the app you accept these terms. Full text: https://github.com/DeaneG1967/Lucid-Access-WearOS-App#disclaimer
