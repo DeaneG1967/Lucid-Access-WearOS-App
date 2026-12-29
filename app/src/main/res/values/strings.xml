@@ -241,6 +241,9 @@
     <string name="ready_rate">Charge Rate %1$s</string>
     <string name="ready_level">Charge Limit %1$s</string>
     <string name="ready_doors">Open: %1$s</string>
+    <string name="closure_frunk">Frunk</string>
+    <string name="closure_trunk">Trunk</string>
+    <string name="ready_car_open">Car open</string>
     <string name="ready_now">just now</string>
     <string name="ready_minutes">%1$dm ago</string>
     <string name="ready_hours">%1$dh ago</string>

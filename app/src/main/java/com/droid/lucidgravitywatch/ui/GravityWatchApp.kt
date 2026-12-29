@@ -1037,7 +1037,10 @@ private fun SimplifiedWatchDashboard(
                 drawableRes = if (isLocked) R.drawable.lock_24px else R.drawable.lock_open_24px,
                 unknown = vehicle.lockState == LockState.UNKNOWN,
                 contentDesc = if (vehicle.lockState == LockState.UNKNOWN) stringResource(R.string.ready_unknown_lock)
-                    else if (isLocked) stringResource(R.string.ui_doors_locked_tap_to_unlock) else stringResource(R.string.ui_doors_unlocked_tap_to_lock),
+                    // "Locked" is not the whole story while a door, the frunk or the trunk is open.
+                    else if (isLocked) stringResource(R.string.ui_doors_locked_tap_to_unlock) +
+                        (vehicle.openClosuresText?.let { ". " + statusText(it) } ?: "")
+                    else stringResource(R.string.ui_doors_unlocked_tap_to_lock),
                 isActive = !isLocked,
                 isPrimaryCenter = true,
                 activeColor = Color(0xFFFFEA00),

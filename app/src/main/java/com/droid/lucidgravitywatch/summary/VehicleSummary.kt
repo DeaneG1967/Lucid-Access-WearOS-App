@@ -22,7 +22,9 @@ data class VehicleSummary(
     val isPluggedIn: Boolean,
     val updatedAtMs: Long,
     /** Vehicle clock, separate from the local cache write. Zero for legacy or undated readings. */
-    val reportedAtMs: Long = 0L
+    val reportedAtMs: Long = 0L,
+    /** A door, the frunk or the trunk was reported open: [lockState] LOCKED is then not a shut car. */
+    val hasOpenClosure: Boolean = false
 ) {
     /** Whether [other] would look different on the tile or complication (time aside). */
     fun differsVisiblyFrom(other: VehicleSummary?): Boolean =
@@ -32,6 +34,7 @@ data class VehicleSummary(
             batteryPercent != other.batteryPercent ||
             rangeKm.roundToInt() != other.rangeKm.roundToInt() ||
             lockState != other.lockState ||
+            hasOpenClosure != other.hasOpenClosure ||
             isCharging != other.isCharging ||
             isPluggedIn != other.isPluggedIn
 
@@ -45,6 +48,7 @@ data class VehicleSummary(
         .put("isPluggedIn", isPluggedIn)
         .put("updatedAtMs", updatedAtMs)
         .put("reportedAtMs", reportedAtMs)
+        .put("hasOpenClosure", hasOpenClosure)
         .toString()
 
     companion object {
@@ -57,7 +61,8 @@ data class VehicleSummary(
             isCharging = snapshot.chargeState.isActivelyCharging,
             isPluggedIn = snapshot.chargeState.isCablePluggedIn,
             updatedAtMs = nowMs,
-            reportedAtMs = snapshot.lastUpdatedMs
+            reportedAtMs = snapshot.lastUpdatedMs,
+            hasOpenClosure = snapshot.openClosuresText != null
         )
 
         fun fromJson(json: String): VehicleSummary? = runCatching {
@@ -74,7 +79,8 @@ data class VehicleSummary(
                 isCharging = obj.optBoolean("isCharging", false),
                 isPluggedIn = obj.optBoolean("isPluggedIn", false),
                 updatedAtMs = obj.optLong("updatedAtMs", 0L),
-                reportedAtMs = obj.optLong("reportedAtMs", 0L)
+                reportedAtMs = obj.optLong("reportedAtMs", 0L),
+                hasOpenClosure = obj.optBoolean("hasOpenClosure", false)
             )
         }.getOrNull()
     }

@@ -527,6 +527,28 @@ data class GravityVehicleSnapshot(
 
     val windowsOpen: Boolean get() = windowState == WindowState.OPEN || windowState == WindowState.PARTIAL
 
+    /**
+     * "Open: FL RR, Frunk, Trunk": the doors (by position, front to back and left to right), the
+     * frunk and the trunk that the car reports open, ajar or failed to close; null when it
+     * reports none. A car that is locked with one of these open is not shut, and the places that
+     * say "locked" in words say this as well.
+     */
+    val openClosuresText: String?
+        get() {
+            val doors = listOfNotNull(
+                "FL".takeIf { frontLeftDoor.isOpen },
+                "FR".takeIf { frontRightDoor.isOpen },
+                "RL".takeIf { rearLeftDoor.isOpen },
+                "RR".takeIf { rearRightDoor.isOpen }
+            ).joinToString(" ")
+            val open = listOfNotNull(
+                doors.takeIf { it.isNotEmpty() },
+                "Frunk".takeIf { frunkState.isOpen },
+                "Trunk".takeIf { rearTrunkState.isOpen }
+            )
+            return if (open.isEmpty()) null else "Open: ${open.joinToString(", ")}"
+        }
+
     val seatClimate: SeatClimateSettings
         get() = SeatClimateSettings(
             driverHeat = driverSeatHeatMode,

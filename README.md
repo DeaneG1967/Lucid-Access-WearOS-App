@@ -109,7 +109,7 @@ sign-outs. Turn it off to resume updates.
 | :---: | :---: |
 | <img src="docs/screenshots/tile.png" width="230" alt="Tile: Gravity GT, 72%, 309 mi, Locked, time of the reading"> | <img src="docs/screenshots/tile-charging.png" width="230" alt="Tile while charging: 84%, 360 mi, Charging, green ring"> |
 
-- **Tile** ("Lucid battery"): battery level with a ring, range, charging state, lock state and the time of the reading. Tap it to open the app. Add it from the watch's tile list.
+- **Tile** ("Lucid battery"): battery level with a ring, range, charging state, lock state and the time of the reading. A locked car with a door, the frunk or the trunk open reads "Car open", not "Locked". Tap it to open the app. Add it from the watch's tile list.
 - **Complication** ("Car battery"): battery level as a gauge or as text, for watch faces that take a ranged-value or short-text complication. Add it when you customize a watch face.
 
 Both draw from the last car state the app has seen. When that is more than ten minutes old they ask Lucid's cloud for the car's latest report. The system redraws each of them about every 30 minutes, so with both in use that is at most about four requests an hour. For a car that has been silent for a while (parked and asleep, no cable in) a reading is kept for up to 30 minutes instead of ten, because its numbers do not change and each request costs battery. This never wakes the car, so a sleeping car shows the state it reported before it went to sleep, with the date when that was not today. Signing out clears what they show.
@@ -153,7 +153,7 @@ When a request fails, the app shows the error and freezes the controls until a n
 
 ### Commands
 
-After a command the app waits for the car itself to report the new state (for example, doors unlocked). Flash and Honk change no state that the car reports, so they count as done once Lucid's cloud accepts them. Until then the status line names the command and the other controls are frozen. If the car has not reported the new state after 45 seconds, the app shows "not confirmed by car".
+After a command the app waits for the car itself to report the new state (for example, doors unlocked). Flash and Honk change no state that the car reports, so they count as done once Lucid's cloud accepts them. Until then the status line names the command and the other controls are frozen. If the car has not reported the new state after 45 seconds, the app shows "not confirmed by car". When the car confirms a Lock while a door, the frunk or the trunk is open, the status line names what is open ("Open: FL, Frunk") and the watch vibrates as for a failure: the car is locked, but not shut.
 
 A command has 20 seconds from the tap to leave the watch. If the network is too slow for that, the command is given up and shown as "failed: Not sent in time". It is never sent later.
 

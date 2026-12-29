@@ -240,7 +240,10 @@ enum class CommandFeedback {
      * state the car reports, Lucid Cloud accepted the command.
      */
     CONFIRMED,
-    /** The command failed, was refused, or the car never confirmed it. */
+    /**
+     * The command failed, was refused, or the car never confirmed it; or it was done and the
+     * result needs a look all the same (the car locked with a door open).
+     */
     FAILED
 }
 
@@ -1060,6 +1063,10 @@ class GravityWatchViewModel(
         val body = polledVehicle.hasBodyReading
         if (body && expectedLockState != null && polledVehicle.lockState == expectedLockState) {
             AppLog.i(TAG) { "Confirmed by car: doors ${polledVehicle.lockState.displayName}" }
+            // Locked with a door, the frunk or the trunk open is not a car that is shut. The
+            // wearer is about to walk away on "locked": name what is open, with the vibration
+            // that asks for a look, in place of a plain success. The command itself is confirmed.
+            if (expectedLockState == LockState.LOCKED) polledVehicle.openClosuresText?.let { showCommandError(it) }
             expectedLockState = null
         }
         if (body && expectedFrunkOpen?.let { polledVehicle.frunkState.confirms(open = it) } == true) {

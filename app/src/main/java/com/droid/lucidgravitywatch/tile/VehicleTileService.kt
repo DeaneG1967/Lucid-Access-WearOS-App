@@ -112,9 +112,13 @@ data class VehicleTileContent(
             } else {
                 "${summary.rangeKm.roundToInt()} km"
             }
-            val lock = when (summary.lockState) {
-                LockState.LOCKED -> (context?.getString(R.string.ready_locked) ?: "Locked")
-                LockState.UNLOCKED -> (context?.getString(R.string.ready_unlocked) ?: "Unlocked")
+            val lock = when {
+                // Locked with a door, the frunk or the trunk open: "Locked" alone would read as
+                // "shut", and there is room for one word here.
+                summary.lockState == LockState.LOCKED && summary.hasOpenClosure ->
+                    (context?.getString(R.string.ready_car_open) ?: "Car open")
+                summary.lockState == LockState.LOCKED -> (context?.getString(R.string.ready_locked) ?: "Locked")
+                summary.lockState == LockState.UNLOCKED -> (context?.getString(R.string.ready_unlocked) ?: "Unlocked")
                 else -> null
             }
             val charge = when {

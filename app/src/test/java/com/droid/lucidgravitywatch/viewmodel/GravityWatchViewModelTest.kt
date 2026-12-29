@@ -4286,4 +4286,72 @@ class GravityWatchViewModelTest {
             viewModel.suspendPolling()
         }
     }
+
+    @Test
+    fun lockConfirmedWhileADoorOrTheFrunkIsOpen_namesWhatIsOpen_insteadOfAPlainSuccess() = runTest {
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(
+                lockState = LockState.UNLOCKED,
+                frontLeftDoor = DoorState.AJAR,
+                frunkState = DoorState.OPEN
+            )
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+
+            // The car locks, and says so, with a door ajar and the frunk open.
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+            assertEquals(LockState.LOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+            assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
+            // Not a plain success: what is open is named, with the vibration that asks for a look.
+            assertEquals("Open: FL, Frunk", viewModel.uiState.value.errorMessage)
+            assertEquals(listOf(CommandFeedback.FAILED), feedback)
+            // The lock command itself was confirmed, and is recorded as such.
+            assertEquals(
+                CommandOutcome("Locking doors", CommandResult.CONFIRMED),
+                viewModel.uiState.value.recentCommands.first()
+            )
+            // The notice outlives the polls that follow, like a command's error.
+            advanceTimeBy(5_000L)
+            runCurrent()
+            assertEquals("Open: FL, Frunk", viewModel.uiState.value.errorMessage)
+
+            // With everything shut a Lock is a plain success.
+            repo.snapshot = repo.snapshot.copy(
+                lockState = LockState.UNLOCKED,
+                frontLeftDoor = DoorState.CLOSED,
+                frunkState = DoorState.CLOSED
+            )
+            advanceTimeBy(15_000L)
+            runCurrent()
+            assertNull(viewModel.uiState.value.errorMessage)
+            feedback.clear()
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            assertNull(viewModel.uiState.value.errorMessage)
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+
+            // Unlocking with a door open has nothing to add.
+            repo.snapshot = repo.snapshot.copy(frontLeftDoor = DoorState.OPEN)
+            advanceTimeBy(5_000L)
+            runCurrent()
+            feedback.clear()
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            assertNull(viewModel.uiState.value.errorMessage)
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
+        }
+    }
 }

@@ -1675,4 +1675,55 @@ class GravityWatchAppUiTest {
         state.value = state.value.copy(isInteractive = true, isAmbient = false)
         composeTestRule.onNodeWithTag("read_age").assertTextEquals("Cloud read", "0 s ago")
     }
+
+    @Test
+    fun lockedCarWithSomethingOpen_saysSoWhereverItSaysLocked() {
+        assertEquals(null, sampleGravity.openClosuresText)
+        // No reading is not "open".
+        assertEquals(
+            null,
+            sampleGravity.copy(frontLeftDoor = DoorState.UNKNOWN, frunkState = DoorState.UNKNOWN).openClosuresText
+        )
+        assertEquals("Open: Trunk", sampleGravity.copy(rearTrunkState = DoorState.OPEN).openClosuresText)
+        val open = sampleGravity.copy(
+            lockState = LockState.LOCKED,
+            frontLeftDoor = DoorState.AJAR,
+            rearRightDoor = DoorState.OPEN,
+            frunkState = DoorState.OPEN,
+            rearTrunkState = DoorState.CLOSE_ERROR
+        )
+        assertEquals("Open: FL RR, Frunk, Trunk", open.openClosuresText)
+
+        // The tile has room for one word: not "Locked". The complication's spoken text has both.
+        val summary = com.droid.lucidgravitywatch.summary.VehicleSummary.from(open, nowMs = 1_792_113_000_000L)
+        assertTrue(summary.hasOpenClosure)
+        val shut = com.droid.lucidgravitywatch.summary.VehicleSummary.from(sampleGravity, nowMs = 1_792_113_000_000L)
+        assertTrue(!shut.hasOpenClosure)
+        assertTrue(summary.differsVisiblyFrom(shut.copy(batteryPercent = summary.batteryPercent, rangeKm = summary.rangeKm)))
+        fun tileLine(value: com.droid.lucidgravitywatch.summary.VehicleSummary) =
+            com.droid.lucidgravitywatch.tile.VehicleTileContent.from(value, true, true, java.util.Locale.US).footnote
+        assertTrue(tileLine(summary), tileLine(summary).startsWith("Car open · "))
+        assertTrue(tileLine(shut), tileLine(shut).startsWith("Locked · "))
+        assertTrue(
+            tileLine(summary.copy(lockState = LockState.UNLOCKED)),
+            tileLine(summary.copy(lockState = LockState.UNLOCKED)).startsWith("Unlocked · ")
+        )
+        val spoken = com.droid.lucidgravitywatch.complication.BatteryComplication.description(summary)
+        assertTrue(spoken, spoken.endsWith(", locked, car open"))
+
+        // The home screen: the notice after a Lock, and the lock button's spoken label.
+        val state = mutableStateOf(dashboardState(WatchPage.HOME, open).copy(errorMessage = open.openClosuresText))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Open: FL RR, Frunk, Trunk")
+        composeTestRule.onNodeWithContentDescription("Doors Locked - Tap to Unlock. Open: FL RR, Frunk, Trunk")
+            .assertIsDisplayed()
+
+        // Everything shut: "locked" stands alone again.
+        state.value = dashboardState(WatchPage.HOME, sampleGravity)
+        composeTestRule.onNodeWithContentDescription("Doors Locked - Tap to Unlock").assertIsDisplayed()
+    }
 }

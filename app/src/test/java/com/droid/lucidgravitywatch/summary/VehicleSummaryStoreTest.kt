@@ -49,4 +49,14 @@ class VehicleSummaryStoreTest {
         val odd = summary.toJson().replace("UNLOCKED", "HALF_LOCKED")
         assertEquals(LockState.UNKNOWN, VehicleSummary.fromJson(odd)?.lockState)
     }
+
+    @Test
+    fun openDoorFlag_isStored_andASummarySavedWithoutItReadsAsShut() {
+        val open = summary.copy(lockState = LockState.LOCKED, hasOpenClosure = true)
+        assertEquals(open, VehicleSummary.fromJson(open.toJson()))
+        // Written by a version that did not know the flag.
+        val legacy = org.json.JSONObject(open.toJson()).apply { remove("hasOpenClosure") }.toString()
+        assertEquals(false, VehicleSummary.fromJson(legacy)?.hasOpenClosure)
+        assertEquals(LockState.LOCKED, VehicleSummary.fromJson(legacy)?.lockState)
+    }
 }

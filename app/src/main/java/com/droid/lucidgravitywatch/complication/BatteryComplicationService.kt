@@ -84,7 +84,9 @@ object BatteryComplication {
     fun description(summary: VehicleSummary?, context: android.content.Context? = null): String {
         if (summary == null) return context?.getString(R.string.ready_nodata) ?: "Car battery unknown. Open Lucid Access."
         val lock = when (summary.lockState) {
-            LockState.LOCKED -> ", " + (context?.getString(R.string.ready_locked) ?: "locked")
+            LockState.LOCKED -> ", " + (context?.getString(R.string.ready_locked) ?: "locked") +
+                // Locked with a door, the frunk or the trunk open is not a shut car.
+                if (summary.hasOpenClosure) ", " + (context?.getString(R.string.ready_car_open) ?: "car open") else ""
             LockState.UNLOCKED -> ", " + (context?.getString(R.string.ready_unlocked) ?: "unlocked")
             else -> ""
         }

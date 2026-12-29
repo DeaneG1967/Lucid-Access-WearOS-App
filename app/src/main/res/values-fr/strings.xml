@@ -241,6 +241,9 @@
     <string name="ready_rate">Intensité %1$s</string>
     <string name="ready_level">Limite de charge %1$s</string>
     <string name="ready_doors">Ouvertes : %1$s</string>
+    <string name="closure_frunk">coffre avant</string>
+    <string name="closure_trunk">coffre</string>
+    <string name="ready_car_open">Véhicule ouvert</string>
     <string name="ready_now">à l’instant</string>
     <string name="ready_minutes">il y a %1$d min</string>
     <string name="ready_hours">il y a %1$d h</string>

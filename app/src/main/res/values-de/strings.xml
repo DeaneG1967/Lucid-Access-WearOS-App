@@ -241,6 +241,9 @@
     <string name="ready_rate">Ladestrom %1$s</string>
     <string name="ready_level">Ladelimit %1$s</string>
     <string name="ready_doors">Offen: %1$s</string>
+    <string name="closure_frunk">Frunk</string>
+    <string name="closure_trunk">Kofferraum</string>
+    <string name="ready_car_open">Auto offen</string>
     <string name="ready_now">gerade</string>
     <string name="ready_minutes">vor %1$d Min.</string>
     <string name="ready_hours">vor %1$d Std.</string>
