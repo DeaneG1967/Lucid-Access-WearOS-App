@@ -52,6 +52,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // A tap that lands here through another app's window drawn on top is dropped: such a
+        // window could show anything over "Unlock Doors?" and its confirm button.
+        window.decorView.filterTouchesWhenObscured = true
         setContent {
             LucidGravityWatchTheme {
                 // The app's background and the default colour for text and icons.
