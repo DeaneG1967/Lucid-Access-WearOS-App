@@ -87,6 +87,9 @@ internal fun SettingsPage(
                 InfoRow(stringResource(R.string.ui_vehicle), vehicle.nickname, "details_car")
                 InfoRow(stringResource(R.string.ui_range), if (vehicle.hasBatteryReading) formatDistance(vehicle.remainingRangeKm, uiState.useMiles) else "--", "details_range")
                 InfoRow(stringResource(R.string.ui_odometer), formatDistance(vehicle.odometerKm, uiState.useMiles), "details_odometer")
+                if (vehicle.softwareVersion.isNotBlank()) {
+                    InfoRow(stringResource(R.string.ui_software), vehicle.softwareVersion, "details_software")
+                }
                 InfoRow(stringResource(R.string.ui_doors), statusText(describeDoors(vehicle)), "details_doors")
                 InfoRow(
                     stringResource(R.string.ui_windows),
@@ -115,9 +118,6 @@ internal fun SettingsPage(
                 InfoRow(stringResource(R.string.window_fr), formatTirePressure(vehicle.frontRightTirePressureBar, uiState.usePsi), "tire_fr")
                 InfoRow(stringResource(R.string.window_rl), formatTirePressure(vehicle.rearLeftTirePressureBar, uiState.usePsi), "tire_rl")
                 InfoRow(stringResource(R.string.window_rr), formatTirePressure(vehicle.rearRightTirePressureBar, uiState.usePsi), "tire_rr")
-                if (vehicle.softwareVersion.isNotBlank()) {
-                    InfoRow(stringResource(R.string.ui_software), vehicle.softwareVersion, "details_software")
-                }
                 if (vehicle.batteryPreconStatus != BatteryPreconStatus.UNAVAILABLE) {
                     ToggleRow(
                         label = stringResource(R.string.ui_battery_precondition),
