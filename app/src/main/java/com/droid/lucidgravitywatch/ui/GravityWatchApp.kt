@@ -830,6 +830,7 @@ private fun SimplifiedWatchDashboard(
             // Tapping the battery level opens the details page (car details, units, sign-out). It is a plain tap target
             // rather than Modifier.clickable so the readouts inside stay separate nodes, and it
             // works whatever state the car or the controls are in.
+            val settingsLabel = stringResource(R.string.ready_settings)
             val openSettings by rememberUpdatedState { onOpenPage(WatchPage.SETTINGS) }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -838,7 +839,7 @@ private fun SimplifiedWatchDashboard(
                     .pointerInput(Unit) { detectTapGestures(onTap = { openSettings() }) }
                     .semantics {
                         role = Role.Button
-                        onClick(label = "Car details and settings") {
+                        onClick(label = settingsLabel) {
                             openSettings()
                             true
                         }
@@ -1113,7 +1114,7 @@ private fun SimplifiedWatchDashboard(
                     .size(6.dp)
                     .clip(CircleShape)
                     .background(Color(0xFFFFEA00))
-                    .semantics { contentDescription = "Polling Lucid API" }
+                    .spokenLabel(stringResource(R.string.ready_poll))
                     .testTag("polling_indicator_dot")
             )
         }
@@ -1291,7 +1292,7 @@ private fun ClimateTempNavButton(
                 .border(if (isActive) 2.dp else 1.dp, if (isActive) activeColor else StealthBorder, CircleShape)
                 .alpha(if (enabled) 1f else 0.35f)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .semantics { contentDescription = "Climate" }
+                .spokenLabel(stringResource(R.string.ready_climate))
                 .testTag(testTag),
             contentAlignment = Alignment.Center
         ) {
@@ -1316,7 +1317,7 @@ private fun SwapVehicleButton(onClick: () -> Unit) {
             .clip(CircleShape)
             .border(1.dp, StealthBorder, CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "Swap vehicle" }
+            .spokenLabel(stringResource(R.string.ready_swap))
             .testTag("swap_vehicle_button"),
         contentAlignment = Alignment.Center
     ) {
@@ -1406,6 +1407,7 @@ private fun VehicleSelectorView(
 }
 
 /** Battery level plus how long ago the car last reported, e.g. "66% · 2m ago". */
+@Composable
 private fun vehicleLastSeenText(
     vehicle: GravityVehicleSnapshot,
     nowMs: Long = System.currentTimeMillis()
@@ -1414,10 +1416,10 @@ private fun vehicleLastSeenText(
     if (vehicle.lastUpdatedMs <= 0L) return battery
     val ageMinutes = ((nowMs - vehicle.lastUpdatedMs) / 60_000L).coerceAtLeast(0L)
     val age = when {
-        ageMinutes < 2 -> "just now"
-        ageMinutes < 60 -> "${ageMinutes}m ago"
-        ageMinutes < 48 * 60 -> "${ageMinutes / 60}h ago"
-        else -> "${ageMinutes / (24 * 60)}d ago"
+        ageMinutes < 2 -> stringResource(R.string.ready_now)
+        ageMinutes < 60 -> stringResource(R.string.ready_minutes, ageMinutes)
+        ageMinutes < 48 * 60 -> stringResource(R.string.ready_hours, ageMinutes / 60)
+        else -> stringResource(R.string.ready_days, ageMinutes / (24 * 60))
     }
     return "$battery · $age"
 }

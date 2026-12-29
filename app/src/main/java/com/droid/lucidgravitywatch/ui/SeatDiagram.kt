@@ -25,8 +25,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -161,6 +159,12 @@ private fun SeatZone(
     height: Dp,
     onTap: () -> Unit
 ) {
+    val zoneName = stringResource(when (seat) {
+        ClimateSeat.DRIVER -> R.string.ready_driver
+        ClimateSeat.PASSENGER -> R.string.ready_passenger
+        ClimateSeat.REAR -> R.string.ui_rear
+    })
+    val function = stringResource(if (kind == SeatClimateKind.HEAT) R.string.ui_seat_heat else R.string.ui_seat_cooling)
     val levelName = when (bars) {
         3 -> stringResource(R.string.ui_high)
         2 -> stringResource(R.string.ui_med)
@@ -172,9 +176,7 @@ private fun SeatZone(
             .offset(x, y)
             .size(width, height)
             .clickable(enabled = enabled, onClick = onTap)
-            .semantics {
-                contentDescription = "${seat.label} seat ${kind.label.lowercase()} $levelName"
-            }
+            .spokenLabel("$zoneName, $function, $levelName")
             .testTag("seat_zone_${seat.name.lowercase()}")
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -288,7 +290,7 @@ private fun SteeringWheelZone(
             .offset(x, y)
             .size(36.dp, 32.dp)
             .clickable(enabled = enabled, onClick = onTap)
-            .semantics { contentDescription = "Steering wheel heat ${if (on) "on" else "off"}" }
+            .spokenState(stringResource(R.string.ready_wheel_heat), on)
             .testTag("seat_zone_steering_wheel")
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {

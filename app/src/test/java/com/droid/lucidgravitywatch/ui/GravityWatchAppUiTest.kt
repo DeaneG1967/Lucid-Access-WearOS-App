@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -1314,7 +1315,7 @@ class GravityWatchAppUiTest {
         uiState.value = dashboardState(WatchPage.SETTINGS)
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithContentDescription("Sign Out").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithContentDescription("Wake car on open on").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Wake car on open").performScrollTo().assertIsDisplayed().assertIsOn()
     }
 
     @Test

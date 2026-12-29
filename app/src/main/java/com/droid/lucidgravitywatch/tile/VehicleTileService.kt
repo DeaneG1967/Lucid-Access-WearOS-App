@@ -53,7 +53,8 @@ class VehicleTileService : TileService() {
                 } else VehicleTileContent.from(
                     summary = summary,
                     signedIn = services.repository.getActiveSession() != null,
-                    useMiles = services.sessionStore.isMilesPreferred()
+                    useMiles = services.sessionStore.isMilesPreferred(),
+                    context = this@VehicleTileService
                 )
                 completer.set(VehicleTileRenderer.tile(content, packageName, MainActivity::class.java.name))
             }
@@ -97,13 +98,14 @@ data class VehicleTileContent(
             useMiles: Boolean,
             locale: Locale = Locale.getDefault(),
             nowMs: Long = System.currentTimeMillis(),
-            timeZone: TimeZone = TimeZone.getDefault()
+            timeZone: TimeZone = TimeZone.getDefault(),
+            context: android.content.Context? = null
         ): VehicleTileContent {
             if (!signedIn) {
-                return VehicleTileContent("Lucid Access", "--", "Not signed in", "Tap to open", null, false)
+                return VehicleTileContent("Lucid Access", "--", (context?.getString(R.string.ready_out) ?: "Not signed in"), (context?.getString(R.string.ready_tap) ?: "Tap to open"), null, false)
             }
             if (summary == null) {
-                return VehicleTileContent("Lucid Access", "--", "No car data yet", "Tap to open", null, false)
+                return VehicleTileContent("Lucid Access", "--", (context?.getString(R.string.ready_none) ?: "No car data yet"), (context?.getString(R.string.ready_tap) ?: "Tap to open"), null, false)
             }
             val range = if (useMiles) {
                 "${(summary.rangeKm * UnitDefaults.KM_TO_MILES).roundToInt()} mi"
@@ -111,13 +113,13 @@ data class VehicleTileContent(
                 "${summary.rangeKm.roundToInt()} km"
             }
             val lock = when (summary.lockState) {
-                LockState.LOCKED -> "Locked"
-                LockState.UNLOCKED -> "Unlocked"
+                LockState.LOCKED -> (context?.getString(R.string.ready_locked) ?: "Locked")
+                LockState.UNLOCKED -> (context?.getString(R.string.ready_unlocked) ?: "Unlocked")
                 else -> null
             }
             val charge = when {
-                summary.isCharging -> "Charging"
-                summary.isPluggedIn -> "Plugged in"
+                summary.isCharging -> (context?.getString(R.string.ready_charging) ?: "Charging")
+                summary.isPluggedIn -> (context?.getString(R.string.ready_plugged) ?: "Plugged in")
                 else -> null
             }
             val reported = summary.reportedAtMs.takeIf { it > 0L }
@@ -126,8 +128,8 @@ data class VehicleTileContent(
             // With a date in it the line is too long for a small round screen: the date already
             // says that this is an old reading, so "as of" goes.
             val label = when {
-                reported == null -> "Checked "
-                isSameDay(timestamp, nowMs, timeZone) -> "as of "
+                reported == null -> (context?.getString(R.string.ready_checked) ?: "Checked") + " "
+                isSameDay(timestamp, nowMs, timeZone) -> (context?.getString(R.string.ready_asof) ?: "as of") + " "
                 else -> ""
             }
             return VehicleTileContent(

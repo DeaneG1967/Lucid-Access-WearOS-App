@@ -63,6 +63,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -194,7 +196,7 @@ internal fun ClimatePage(
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(onClick = onToggleTemperatureUnit)
                         .padding(horizontal = 10.dp)
-                        .semantics { contentDescription = "Temperatures, tap to switch units" }
+                        .spokenLabel(stringResource(R.string.ready_units))
                         .testTag("climate_unit_toggle"),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -431,7 +433,7 @@ internal fun ChargingPage(
                     modifier = Modifier.testTag("charging_battery")
                 )
                 Text(
-                    text = chargingSummary(vehicle),
+                    text = localizedChargingSummary(vehicle),
                     color = chargingSummaryColor(vehicle),
                     fontSize = 11.sp,
                     lineHeight = 12.sp,
@@ -703,13 +705,11 @@ private fun ChargePortPill(
             .border(1.dp, (if (open) StatusYellow else StealthBorder).dimmedUnless(shown), shape)
             .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp)
-            .semantics {
-                contentDescription = when {
-                    unknown -> "Charge port state unknown"
-                    open -> "Charge port open"
-                    else -> "Charge port closed"
-                }
-            }
+            .spokenLabel(stringResource(when {
+                unknown -> R.string.ready_unknown
+                open -> R.string.ready_opened
+                else -> R.string.ready_closed
+            }))
             .testTag(if (readOnly) "charging_port_status" else "charging_port_toggle"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -739,6 +739,18 @@ internal fun chargingSummaryColor(vehicle: GravityVehicleSnapshot): Color = when
     vehicle.chargeState.isV2xMode -> CryoBlue
     vehicle.chargeState.isActivelyCharging -> AuroraGreen
     else -> LucidSilver
+}
+
+@Composable
+private fun localizedChargingSummary(vehicle: GravityVehicleSnapshot): String {
+    val parts = chargingSummary(vehicle).split(" · ")
+    val labels = mutableListOf(statusText(parts.first()))
+    for (part in parts.drop(1)) {
+        labels += if (part.endsWith(" left")) {
+            stringResource(R.string.ready_left, part.removeSuffix(" left"))
+        } else part
+    }
+    return labels.joinToString(" · ")
 }
 
 internal fun chargingSummary(vehicle: GravityVehicleSnapshot): String {
@@ -1022,9 +1034,7 @@ private fun SplitCapsule(halves: List<CapsuleHalf>, enabled: Boolean) =
                             if (half.isActive) half.accent.copy(alpha = 0.22f).dimmedUnless(enabled) else Color.Transparent
                         )
                         .clickable(enabled = enabled, onClick = half.onClick)
-                        .semantics {
-                            contentDescription = "${half.contentDesc} ${if (half.isActive) "on" else "off"}"
-                        }
+                        .spokenState(half.contentDesc, half.isActive)
                         .testTag(half.testTag),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1055,7 +1065,7 @@ private fun WindowsPill(state: WindowState, enabled: Boolean, onClick: () -> Uni
             .border(1.dp, (if (open) StatusYellow else StealthBorder).dimmedUnless(enabled), shape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp)
-            .semantics { contentDescription = "Windows ${state.label.lowercase()}" }
+            .spokenLabel(stringResource(R.string.ui_windows) + " " + state.localizedLabel().lowercase())
             .testTag("climate_windows_button"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1115,7 +1125,7 @@ private fun ClimateTargetPill(
                 .clip(CircleShape)
                 .background((if (climateOn) AuroraGreen.copy(alpha = 0.25f) else StealthSurface).dimmedUnless(enabled))
                 .clickable(enabled = enabled, onClick = onTogglePower)
-                .semantics { contentDescription = "Climate ${if (climateOn) "on" else "off"}" }
+                .spokenState(stringResource(R.string.ready_climate), climateOn)
                 .testTag("climate_power_toggle"),
             contentAlignment = Alignment.Center
         ) {
@@ -1197,7 +1207,10 @@ internal fun ToggleRow(
             )
             .clickable(enabled = enabled, role = if (showsState) Role.Switch else Role.Button, onClick = onClick)
             .padding(horizontal = horizontalPadding, vertical = 9.dp)
-            .semantics { contentDescription = if (showsState) "$label ${if (isOn) "on" else "off"}" else label }
+            .semantics {
+                contentDescription = label
+                if (showsState) toggleableState = ToggleableState(isOn)
+            }
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -1212,10 +1225,10 @@ internal fun ToggleRow(
         if (detail != null) {
             Text(
                 text = detail,
-                color = LucidSilver.dimmedUnless(enabled),
-                fontSize = 9.sp,
-                textAlign = TextAlign.Center,
-                maxLines = 2
+                color = LucidPlatinum.dimmedUnless(enabled),
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                textAlign = TextAlign.Center
             )
         }
     }

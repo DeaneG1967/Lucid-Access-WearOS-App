@@ -1,6 +1,9 @@
 package com.droid.lucidgravitywatch.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import com.droid.lucidgravitywatch.R
 
@@ -14,7 +17,12 @@ internal fun statusText(message: String): String {
         return stringResource(R.string.failed_action, statusText(message.substringBefore(" failed: ")),
             statusText(message.substringAfter(" failed: ")))
     }
-    val key = when (message.removeSuffix("…")) {
+    val action = message.removeSuffix("…")
+    val suffix = if (action == message) "" else "…"
+    if (action.startsWith("Charge Limit ")) return stringResource(R.string.ready_level, action.removePrefix("Charge Limit ")) + suffix
+    if (action.startsWith("Charge Rate ")) return stringResource(R.string.ready_rate, action.removePrefix("Charge Rate ")) + suffix
+    if (action.startsWith("Open: ")) return stringResource(R.string.ready_doors, action.removePrefix("Open: "))
+    val key = when (action) {
         "Car asleep" -> R.string.status_car_asleep
         "Reading car status" -> R.string.status_reading_car_status
         "Waking car" -> R.string.status_waking_car
@@ -49,8 +57,63 @@ internal fun statusText(message: String): String {
         "Flashing lights" -> R.string.status_flashing_lights
         "Honking horn" -> R.string.status_honking_horn
         "All closed" -> R.string.status_all_closed
+        "Starting Climate" -> R.string.ready_start
+        "Stopping Climate" -> R.string.ready_stop
+        "Setting Cabin Temp" -> R.string.ready_temp
+        "Enabling Max AC" -> R.string.ready_max
+        "Disabling Max AC" -> R.string.ready_nomax
+        "Enabling Max Defrost" -> R.string.ready_defrost
+        "Disabling Defrost" -> R.string.ready_nodefrost
+        "Setting Seats & Wheel" -> R.string.ready_both
+        "Setting Seats" -> R.string.ready_seats
+        "Steering Heat On" -> R.string.ready_wheel
+        "Steering Heat Off" -> R.string.ready_nowheel
+        "Starting Battery Precon" -> R.string.ready_pre
+        "Stopping Battery Precon" -> R.string.ready_nopre
+        "Wake" -> R.string.ready_wake
+        "Sign-in expired" -> R.string.ready_expired
+        "Could not restore sign-in" -> R.string.ready_restore
+        "Not supported by cloud" -> R.string.ready_unsupported
+        "Enter your Lucid account email and password." -> R.string.ready_enter
+        "Unplugged" -> R.string.ready_unplug
+        "Discharging (V2X)" -> R.string.ready_v2x
+        "Plugged In" -> R.string.ready_connected
+        "Connecting" -> R.string.ready_connect
+        "Authorizing PnC" -> R.string.ready_pnc
+        "Authorizing" -> R.string.ready_auth
+        "Authorized" -> R.string.ready_ok
+        "Preparing" -> R.string.ready_prep
+        "Complete" -> R.string.ready_complete
+        "Charge Error" -> R.string.ready_error
+        "Charger Fault" -> R.string.ready_fault
+        "Not Authorized" -> R.string.ready_denied
+        "Stopped" -> R.string.ready_stopped
+        "Paused" -> R.string.ready_paused
+        "Charge Fault" -> R.string.ready_bad
+        "Ready to Discharge" -> R.string.ready_ready
+        "Preparing Discharge" -> R.string.ready_prepd
+        "Discharging" -> R.string.ready_dis
+        "Discharge Complete" -> R.string.ready_done
+        "Discharge Stopped" -> R.string.ready_halt
+        "Discharge Fault" -> R.string.ready_dfault
+        "Discharge Unavailable" -> R.string.ready_na
+        "Low Voltage" -> R.string.ready_low
+        "Cable Lock Fault" -> R.string.ready_cablelock
+        "Cable Fault" -> R.string.ready_cable
+        "Temperature Limit" -> R.string.ready_limit
+        "Scheduled" -> R.string.ready_scheduled
+        "Charging" -> R.string.ready_charging
+        "Flashing headlights" -> R.string.status_flashing_lights
         else -> return message
     }
     val text = stringResource(key)
     return if (message.endsWith("…") && !text.endsWith("…")) "$text…" else text
+}
+
+internal fun Modifier.spokenLabel(label: String) = semantics { contentDescription = label }
+
+@Composable
+internal fun Modifier.spokenState(label: String, enabled: Boolean): Modifier {
+    val state = stringResource(if (enabled) R.string.ready_on else R.string.ready_off)
+    return spokenLabel("$label $state")
 }

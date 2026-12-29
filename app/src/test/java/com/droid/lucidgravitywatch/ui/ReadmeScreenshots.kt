@@ -130,6 +130,14 @@ class ReadmeScreenshots {
     @Config(qualifiers = "es-w192dp-h192dp-small-notlong-round-watch-xhdpi")
     fun spanishSmallWatch() = render("es-")
 
+    @Test
+    @Config(qualifiers = "fr-w192dp-h192dp-small-notlong-round-watch-xhdpi")
+    fun frSmallWatch() = render("fr-")
+
+    @Test
+    @Config(qualifiers = "de-w192dp-h192dp-small-notlong-round-watch-xhdpi")
+    fun deSmallWatch() = render("de-")
+
     private fun render(prefix: String) {
         assumeTrue("LUCID_SCREENSHOT_DIR is not set", outputDir != null)
         val dir = outputDir!!.apply { mkdirs() }

@@ -27,14 +27,14 @@ import com.droid.lucidgravitywatch.summary.VehicleSummary
 class BatteryComplicationService : SuspendingComplicationDataSourceService() {
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? =
-        BatteryComplication.dataFor(PREVIEW_SUMMARY, type, icon = icon(), tapAction = null)
+        BatteryComplication.dataFor(PREVIEW_SUMMARY, type, icon = icon(), tapAction = null, context = this)
 
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         val summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val services = LucidServices.get(applicationContext)
             services.summaryTracker.currentOrRefreshed(services.repository)
         }
-        return BatteryComplication.dataFor(summary, request.complicationType, icon(), openAppIntent(this))
+        return BatteryComplication.dataFor(summary, request.complicationType, icon(), openAppIntent(this), this)
     }
 
     private fun icon(): MonochromaticImage =
@@ -65,24 +65,26 @@ class BatteryComplicationService : SuspendingComplicationDataSourceService() {
 object BatteryComplication {
 
     /** What a screen reader says; also the only place the lock state appears. */
-    fun description(summary: VehicleSummary?): String {
-        if (summary == null) return "Car battery unknown. Open Lucid Access."
+    fun description(summary: VehicleSummary?, context: android.content.Context? = null): String {
+        if (summary == null) return context?.getString(R.string.ready_nodata) ?: "Car battery unknown. Open Lucid Access."
         val lock = when (summary.lockState) {
-            LockState.LOCKED -> ", locked"
-            LockState.UNLOCKED -> ", unlocked"
+            LockState.LOCKED -> ", " + (context?.getString(R.string.ready_locked) ?: "locked")
+            LockState.UNLOCKED -> ", " + (context?.getString(R.string.ready_unlocked) ?: "unlocked")
             else -> ""
         }
-        val charging = if (summary.isCharging) ", charging" else ""
-        return "Car battery ${summary.batteryPercent} percent$charging$lock"
+        val charging = if (summary.isCharging) ", " + (context?.getString(R.string.ready_charging) ?: "charging") else ""
+        return (context?.getString(R.string.ready_battery, summary.batteryPercent.toString())
+            ?: "Car battery ${summary.batteryPercent} percent") + charging + lock
     }
 
     fun dataFor(
         summary: VehicleSummary?,
         type: ComplicationType,
         icon: MonochromaticImage?,
-        tapAction: PendingIntent?
+        tapAction: PendingIntent?,
+        context: android.content.Context? = null
     ): ComplicationData? {
-        val description = PlainComplicationText.Builder(description(summary)).build()
+        val description = PlainComplicationText.Builder(description(summary, context)).build()
         return when (type) {
             ComplicationType.RANGED_VALUE -> {
                 if (summary == null) return noData(type, description, icon, tapAction)
