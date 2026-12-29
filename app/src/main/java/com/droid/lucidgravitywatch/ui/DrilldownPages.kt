@@ -1,5 +1,6 @@
 package com.droid.lucidgravitywatch.ui
 
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -151,7 +152,7 @@ internal fun ClimatePage(
     if (editingTarget) {
         val scale = TemperatureScale.of(useF)
         ValueEditor(
-            title = if (climateOn) "TARGET TEMP" else "START CLIMATE AT",
+            title = if (climateOn) stringResource(R.string.ui_target_temp) else stringResource(R.string.ui_start_climate_at),
             initialValue = scale.fromCelsius(vehicle.targetTempCelsius),
             minValue = scale.min,
             maxValue = scale.max,
@@ -205,7 +206,7 @@ internal fun ClimatePage(
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "${vehicle.formatTemperature(vehicle.exteriorTempCelsius, useF)} out",
+                        text = stringResource(R.string.outside_temp, vehicle.formatTemperature(vehicle.exteriorTempCelsius, useF)),
                         color = temperatureDisplayColor(vehicle.exteriorTempCelsius, useF),
                         fontSize = 11.sp,
                         lineHeight = 12.sp
@@ -232,7 +233,7 @@ internal fun ClimatePage(
                         halves = listOf(
                             CapsuleHalf(
                                 iconRes = R.drawable.climate_defrost_24px,
-                                contentDesc = "Max Defrost",
+                                contentDesc = stringResource(R.string.ui_max_defrost),
                                 isActive = vehicle.defrostState.isEnabled,
                                 accent = AuroraGreen,
                                 onClick = onToggleDefrost,
@@ -240,7 +241,7 @@ internal fun ClimatePage(
                             ),
                             CapsuleHalf(
                                 iconRes = R.drawable.climate_max_ac_24px,
-                                contentDesc = "Max AC",
+                                contentDesc = stringResource(R.string.ui_max_ac),
                                 isActive = vehicle.maxAcEnabled,
                                 accent = SeatCoolBlue,
                                 onClick = onToggleMaxAc,
@@ -256,7 +257,7 @@ internal fun ClimatePage(
                     halves = listOfNotNull(
                         CapsuleHalf(
                             iconRes = R.drawable.seat_heat_24px,
-                            contentDesc = "Seat Heat",
+                            contentDesc = stringResource(R.string.ui_seat_heat),
                             isActive = ClimateSeat.entries.any { seats.level(it, SeatClimateKind.HEAT).isOn } ||
                                 vehicle.isSteeringHeaterOn,
                             accent = SeatClimateKind.HEAT.accent(),
@@ -265,7 +266,7 @@ internal fun ClimatePage(
                         ),
                         CapsuleHalf(
                             iconRes = R.drawable.seat_cool_24px,
-                            contentDesc = "Seat Cooling",
+                            contentDesc = stringResource(R.string.ui_seat_cooling),
                             isActive = ClimateSeat.entries.any { seats.level(it, SeatClimateKind.COOL).isOn },
                             accent = SeatClimateKind.COOL.accent(),
                             onClick = { onOpenPage(WatchPage.SEAT_COOLING) },
@@ -286,7 +287,7 @@ internal fun ClimatePage(
         if (confirmVent) {
             ConfirmationOverlay(
                 vehicleName = vehicle.nickname,
-                prompt = "Crack Windows?",
+                prompt = stringResource(R.string.ui_crack_windows_prompt),
                 onCancel = { confirmVent = false },
                 onConfirm = {
                     confirmVent = false
@@ -348,7 +349,7 @@ internal fun ChargingPage(
 
     if (editingLimit) {
         ValueEditor(
-            title = "CHARGE LIMIT",
+            title = stringResource(R.string.ui_charge_limit),
             initialValue = vehicle.chargeLimitPercent
                 .coerceIn(
                     GravityWatchViewModel.MIN_CHARGE_LIMIT_PERCENT,
@@ -376,7 +377,7 @@ internal fun ChargingPage(
     val maxRateAmps = GravityWatchViewModel.maxChargeCurrentAmps(vehicle)
     if (editingRate) {
         ValueEditor(
-            title = "CHARGE RATE",
+            title = stringResource(R.string.ui_charge_rate),
             initialValue = currentLimitAmps
                 .takeIf { it > 0 }
                 ?.coerceIn(GravityWatchViewModel.MIN_CHARGE_CURRENT_AMPS, maxRateAmps)
@@ -473,7 +474,7 @@ internal fun ChargingPage(
         if (confirmStop) {
             ConfirmationOverlay(
                 vehicleName = vehicle.nickname,
-                prompt = "Stop Charging?",
+                prompt = stringResource(R.string.ui_stop_charging_prompt),
                 onCancel = { confirmStop = false },
                 onConfirm = {
                     confirmStop = false
@@ -561,7 +562,7 @@ private fun ChargeSettingsPill(
         verticalAlignment = Alignment.CenterVertically
     ) {
         PillValue(
-            label = "LIMIT",
+            label = stringResource(R.string.ui_limit),
             value = "$limitPercent%",
             enabled = enabled,
             onClick = onEditLimit,
@@ -575,7 +576,7 @@ private fun ChargeSettingsPill(
                 .background(StealthBorder.dimmedUnless(enabled))
         )
         PillValue(
-            label = "RATE",
+            label = stringResource(R.string.ui_rate),
             value = if (currentLimitAmps > 0) "$currentLimitAmps A" else "--",
             enabled = enabled,
             onClick = onEditRate,
@@ -625,7 +626,7 @@ private fun PillValue(
 
 /**
  * Start or stop charging, spelled out; only shown with a cable connected. Stopping asks first.
- * While the car works towards charging ([starting]: Connecting ... Preparing) it reads "Starting…"
+ * While the car works towards charging ([starting]: Connecting ... Preparing) it reads stringResource(R.string.ui_starting)
  * and can't be tapped, so a start isn't sent twice.
  */
 @Composable
@@ -634,9 +635,9 @@ private fun ChargingSessionPill(charging: Boolean, starting: Boolean, enabled: B
         val shape = RoundedCornerShape(18.dp)
         val accent = if (charging) CrimsonAlert else AuroraGreen
         val label = when {
-            charging -> "Stop Charging"
-            starting -> "Starting…"
-            else -> "Start Charging"
+            charging -> stringResource(R.string.ui_stop_charging)
+            starting -> stringResource(R.string.ui_starting)
+            else -> stringResource(R.string.ui_start_charging)
         }
         val tappable = enabled && !starting
         Row(
@@ -678,10 +679,10 @@ private fun ChargingSessionPill(charging: Boolean, starting: Boolean, enabled: B
     }
 
 /**
- * Charge port (only offered unplugged), styled apart like the windows pill: amber "Port Open" while
- * open. With no [onClick] (a car with a manual port door) it is a read-only status: "Port Closed"
- * or "Port Open", never dimmed by locked controls, since there is nothing to press. When the car
- * hasn't reported the port's state ([known] false) the read-only status is a dimmed "Port --".
+ * Charge port (only offered unplugged), styled apart like the windows pill: amber stringResource(R.string.ui_port_open) while
+ * open. With no [onClick] (a car with a manual port door) it is a read-only status: stringResource(R.string.ui_port_closed)
+ * or stringResource(R.string.ui_port_open), never dimmed by locked controls, since there is nothing to press. When the car
+ * hasn't reported the port's state ([known] false) the read-only status is a dimmed stringResource(R.string.ui_port).
  */
 @Composable
 private fun ChargePortPill(
@@ -721,10 +722,10 @@ private fun ChargePortPill(
         )
         Text(
             text = when {
-                unknown -> "Port --"
-                open -> "Port Open"
-                readOnly -> "Port Closed"
-                else -> "Port"
+                unknown -> stringResource(R.string.ui_port)
+                open -> stringResource(R.string.ui_port_open)
+                readOnly -> stringResource(R.string.ui_port_closed)
+                else -> stringResource(R.string.ui_port)
             },
             color = color,
             fontSize = 12.sp,
@@ -787,7 +788,7 @@ internal fun FlonkPage(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 ControlIconButton(
                     drawableRes = R.drawable.btn_lights,
-                    contentDesc = "Flash Lights Button",
+                    contentDesc = stringResource(R.string.ui_flash_lights_button),
                     isActive = false,
                     isPrimaryCenter = false,
                     activeColor = EurekaGold,
@@ -797,12 +798,12 @@ internal fun FlonkPage(
                     testTag = "flonk_lights_button"
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("Flash", color = LucidSilver, fontSize = 13.2.sp)
+                Text(stringResource(R.string.ui_flash), color = LucidSilver, fontSize = 13.2.sp)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 ControlIconButton(
                     drawableRes = R.drawable.btn_horn,
-                    contentDesc = "Honk Horn Button",
+                    contentDesc = stringResource(R.string.ui_honk_horn_button),
                     isActive = false,
                     isPrimaryCenter = false,
                     activeColor = EurekaGold,
@@ -812,7 +813,7 @@ internal fun FlonkPage(
                     testTag = "flonk_horn_button"
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("Honk", color = LucidSilver, fontSize = 13.2.sp)
+                Text(stringResource(R.string.ui_honk), color = LucidSilver, fontSize = 13.2.sp)
             }
         }
     }
@@ -908,7 +909,7 @@ internal fun PageTitle(title: String) {
 internal fun PageStatusLine(uiState: GravityWatchUiState, atScreenTop: Boolean = false) {
     val text = uiState.errorMessage ?: uiState.controlsLockedReason ?: return
     Text(
-        text = text,
+        text = statusText(text),
         color = if (uiState.errorMessage != null && !uiState.isRateLimited) CrimsonAlert else StatusYellow,
         fontSize = 10.sp,
         lineHeight = 12.sp,
@@ -1066,7 +1067,7 @@ private fun WindowsPill(state: WindowState, enabled: Boolean, onClick: () -> Uni
             modifier = Modifier.size(18.dp)
         )
         Text(
-            text = if (state == WindowState.CLOSED) "Windows" else state.label,
+            text = if (state == WindowState.CLOSED) stringResource(R.string.ui_windows) else state.localizedLabel(),
             color = color,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
@@ -1139,7 +1140,7 @@ private fun ClimateTargetPill(
             verticalArrangement = Arrangement.Center
         ) {
             Text(
-                text = "TGT",
+                text = stringResource(R.string.ui_tgt),
                 color = LucidSilver.dimmedUnless(enabled),
                 fontSize = 8.sp,
                 lineHeight = 8.sp,
@@ -1327,7 +1328,7 @@ private fun ValueEditor(
         Row(verticalAlignment = Alignment.CenterVertically) {
             RoundIconButton(
                 icon = Icons.Default.Remove,
-                contentDesc = "Decrease",
+                contentDesc = stringResource(R.string.ui_decrease),
                 enabled = value > minValue,
                 onClick = { press(up = false) },
                 testTag = "${testTagPrefix}_decrease"
@@ -1344,7 +1345,7 @@ private fun ValueEditor(
             )
             RoundIconButton(
                 icon = Icons.Default.Add,
-                contentDesc = "Increase",
+                contentDesc = stringResource(R.string.ui_increase),
                 enabled = value < maxValue,
                 onClick = { press(up = true) },
                 testTag = "${testTagPrefix}_increase"
@@ -1354,14 +1355,14 @@ private fun ValueEditor(
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             RoundIconButton(
                 icon = Icons.Default.Close,
-                contentDesc = "Cancel",
+                contentDesc = stringResource(R.string.ui_cancel),
                 enabled = true,
                 onClick = onCancel,
                 testTag = "${testTagPrefix}_cancel"
             )
             RoundIconButton(
                 icon = Icons.Default.Check,
-                contentDesc = "Confirm",
+                contentDesc = stringResource(R.string.ui_confirm),
                 enabled = confirmEnabled,
                 filled = true,
                 onClick = { onConfirm(value) },
@@ -1558,7 +1559,7 @@ internal fun ConfirmationOverlay(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Cancel",
+                        contentDescription = stringResource(R.string.ui_cancel),
                         tint = LucidPlatinum,
                         modifier = Modifier.size(22.dp)
                     )
@@ -1575,7 +1576,7 @@ internal fun ConfirmationOverlay(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Check,
-                        contentDescription = "Confirm",
+                        contentDescription = stringResource(R.string.ui_confirm),
                         tint = ObsidianBlack,
                         modifier = Modifier.size(22.dp)
                     )
@@ -1584,3 +1585,12 @@ internal fun ConfirmationOverlay(
         }
     }
 }
+
+@Composable
+internal fun WindowState.localizedLabel() = stringResource(when (this) {
+    WindowState.UNKNOWN -> R.string.unknown
+    WindowState.CLOSED -> R.string.closed
+    WindowState.PARTIAL -> R.string.partial
+    WindowState.OPEN -> R.string.open
+    WindowState.ERROR -> R.string.error
+})

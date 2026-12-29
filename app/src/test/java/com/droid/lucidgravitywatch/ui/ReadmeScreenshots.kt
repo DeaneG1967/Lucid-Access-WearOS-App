@@ -124,7 +124,13 @@ class ReadmeScreenshots {
     )
 
     @Test
-    fun drawReadmeScreenshots() {
+    fun drawReadmeScreenshots() = render("")
+
+    @Test
+    @Config(qualifiers = "es-w192dp-h192dp-small-notlong-round-watch-xhdpi")
+    fun spanishSmallWatch() = render("es-")
+
+    private fun render(prefix: String) {
         assumeTrue("LUCID_SCREENSHOT_DIR is not set", outputDir != null)
         val dir = outputDir!!.apply { mkdirs() }
         val uiState = mutableStateOf(state(WatchPage.HOME))
@@ -139,7 +145,9 @@ class ReadmeScreenshots {
             composeTestRule.waitForIdle()
             prepare()
             composeTestRule.waitForIdle()
-            save(File(dir, "$name.png"))
+            if (prefix.isEmpty() || name in setOf("confirm-unlock", "settings", "climate")) {
+                save(File(dir, "$prefix$name.png"))
+            }
         }
 
         shot("home")

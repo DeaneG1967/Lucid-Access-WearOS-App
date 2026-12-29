@@ -1,5 +1,7 @@
 package com.droid.lucidgravitywatch.ui
 
+import com.droid.lucidgravitywatch.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -83,7 +85,7 @@ internal fun SeatClimatePage(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        PageTitle(if (isHeat) "SEAT HEAT" else "SEAT COOLING")
+        PageTitle(if (isHeat) stringResource(R.string.ui_seat_heat_page) else stringResource(R.string.ui_seat_cooling_page))
         // No caption while taps are queued; once sent, the status line shows the command.
         PageStatusLine(uiState)
         Spacer(modifier = Modifier.height(6.dp))
@@ -160,10 +162,10 @@ private fun SeatZone(
     onTap: () -> Unit
 ) {
     val levelName = when (bars) {
-        3 -> "High"
-        2 -> "Med"
-        1 -> "Low"
-        else -> "Off"
+        3 -> stringResource(R.string.ui_high)
+        2 -> stringResource(R.string.ui_med)
+        1 -> stringResource(R.string.ui_low)
+        else -> stringResource(R.string.ui_off)
     }
     Box(
         modifier = Modifier
@@ -193,9 +195,9 @@ private fun SeatZone(
         ) {
             Text(
                 text = when (seat) {
-                    ClimateSeat.DRIVER -> "Left"
-                    ClimateSeat.PASSENGER -> "Right"
-                    ClimateSeat.REAR -> "Rear"
+                    ClimateSeat.DRIVER -> stringResource(R.string.ui_left)
+                    ClimateSeat.PASSENGER -> stringResource(R.string.ui_right)
+                    ClimateSeat.REAR -> stringResource(R.string.ui_rear)
                 },
                 color = (if (bars > 0) accent else LucidSilver).dimmedUnless(enabled),
                 fontSize = 8.sp,

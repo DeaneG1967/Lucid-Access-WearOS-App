@@ -1,5 +1,9 @@
 package com.droid.lucidgravitywatch.ui
 
+import com.droid.lucidgravitywatch.R
+import com.droid.lucidgravitywatch.model.PollProfile
+import com.droid.lucidgravitywatch.viewmodel.CommandResult
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -68,71 +72,80 @@ internal fun SettingsPage(
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        ScrollablePage(title = "DETAILS", uiState = uiState, testTag = "settings_page") {
+        ScrollablePage(title = stringResource(R.string.ui_details), uiState = uiState, testTag = "settings_page") {
             uiState.activeVehicle?.let { vehicle ->
-                SectionLabel("CAR")
-                InfoRow("Vehicle", vehicle.nickname, "details_car")
-                InfoRow("Range", formatDistance(vehicle.remainingRangeKm, uiState.useMiles), "details_range")
-                InfoRow("Odometer", formatDistance(vehicle.odometerKm, uiState.useMiles), "details_odometer")
-                InfoRow("Doors", describeDoors(vehicle), "details_doors")
-                InfoRow("Windows", vehicle.windowState.label, "details_windows")
+                SectionLabel(stringResource(R.string.ui_car))
+                InfoRow(stringResource(R.string.ui_vehicle), vehicle.nickname, "details_car")
+                InfoRow(stringResource(R.string.ui_range), formatDistance(vehicle.remainingRangeKm, uiState.useMiles), "details_range")
+                InfoRow(stringResource(R.string.ui_odometer), formatDistance(vehicle.odometerKm, uiState.useMiles), "details_odometer")
+                InfoRow(stringResource(R.string.ui_doors), statusText(describeDoors(vehicle)), "details_doors")
+                InfoRow(stringResource(R.string.ui_windows), vehicle.windowState.localizedLabel(), "details_windows")
                 if (vehicle.softwareVersion.isNotBlank()) {
-                    InfoRow("Software", vehicle.softwareVersion, "details_software")
+                    InfoRow(stringResource(R.string.ui_software), vehicle.softwareVersion, "details_software")
                 }
                 if (vehicle.batteryPreconStatus != BatteryPreconStatus.UNAVAILABLE) {
                     ToggleRow(
-                        label = "Battery precondition",
+                        label = stringResource(R.string.ui_battery_precondition),
                         isOn = vehicle.batteryPreconStatus.isEnabled,
                         enabled = !uiState.areControlsLocked,
                         onClick = onToggleBatteryPrecon,
                         testTag = "details_battery_precon",
-                        detail = "warms the battery for fast charging"
+                        detail = stringResource(R.string.ui_warms_the_battery_for_fast_charging)
                     )
                 }
             }
             if (uiState.recentCommands.isNotEmpty()) {
-                SectionLabel("RECENT")
+                SectionLabel(stringResource(R.string.ui_recent))
                 uiState.recentCommands.forEachIndexed { index, outcome ->
-                    InfoRow(outcome.label, outcome.result.name.lowercase(), "command_$index")
+                    InfoRow(statusText(outcome.label), stringResource(when (outcome.result) {
+                        CommandResult.ACCEPTED -> R.string.accepted
+                        CommandResult.CONFIRMED -> R.string.confirmed
+                        CommandResult.FAILED -> R.string.failed
+                        CommandResult.UNCONFIRMED -> R.string.unconfirmed
+                    }), "command_$index")
                 }
             }
-            SectionLabel("SETTINGS")
+            SectionLabel(stringResource(R.string.ui_settings))
             ValueRow(
-                label = "Temperature",
+                label = stringResource(R.string.ui_temperature),
                 value = if (uiState.useFahrenheit) "°F" else "°C",
                 enabled = true,
                 onClick = onToggleTemperatureUnit,
                 testTag = "settings_temperature_unit"
             )
             ValueRow(
-                label = "Distance",
+                label = stringResource(R.string.ui_distance),
                 value = if (uiState.useMiles) "mi" else "km",
                 enabled = true,
                 onClick = onToggleDistanceUnit,
                 testTag = "settings_distance_unit"
             )
             ValueRow(
-                label = "Polling",
-                value = uiState.pollProfile.name.lowercase().replaceFirstChar { it.uppercase() },
+                label = stringResource(R.string.ui_polling),
+                value = stringResource(when (uiState.pollProfile) {
+                    PollProfile.BALANCED -> R.string.balanced
+                    PollProfile.SAVER -> R.string.saver
+                    PollProfile.RESPONSIVE -> R.string.responsive
+                }),
                 enabled = true,
                 onClick = onCyclePolling,
                 testTag = "settings_poll_profile"
             )
             ToggleRow(
-                label = "Watch lock needed",
+                label = stringResource(R.string.ui_watch_lock_needed),
                 isOn = uiState.requireScreenLock,
                 enabled = true,
                 onClick = onToggleScreenLockRequired,
                 testTag = "settings_screen_lock",
-                detail = "to unlock or open the car"
+                detail = stringResource(R.string.ui_to_unlock_or_open_the_car)
             )
             ToggleRow(
-                label = "Wake car on open",
+                label = stringResource(R.string.ui_wake_car_on_open),
                 isOn = uiState.wakeOnOpen,
                 enabled = true,
                 onClick = onToggleWakeOnOpen,
                 testTag = "settings_wake_on_open",
-                detail = "off: tap Car asleep to wake"
+                detail = stringResource(R.string.ui_off_tap_car_asleep_to_wake)
             )
             if (uiState.userEmail.isNotBlank()) {
                 Text(
@@ -147,7 +160,7 @@ internal fun SettingsPage(
                 )
             }
             ToggleRow(
-                label = "Sign Out",
+                label = stringResource(R.string.ui_sign_out),
                 isOn = false,
                 showsState = false,
                 enabled = true,
@@ -163,7 +176,7 @@ internal fun SettingsPage(
                 modifier = Modifier.padding(top = 4.dp)
             )
             Text(
-                text = ABOUT_NOTICE,
+                text = stringResource(R.string.about_notice),
                 color = LucidSilver,
                 fontSize = 8.5.sp,
                 lineHeight = 10.sp,
@@ -177,7 +190,7 @@ internal fun SettingsPage(
         }
         if (confirmSignOut) {
             ConfirmationOverlay(
-                prompt = "Sign Out?",
+                prompt = stringResource(R.string.ui_sign_out_prompt),
                 onCancel = { confirmSignOut = false },
                 onConfirm = {
                     confirmSignOut = false

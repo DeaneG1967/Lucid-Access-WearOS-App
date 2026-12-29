@@ -1248,7 +1248,7 @@ class GravityWatchAppUiTest {
             }
         }
         // Still fetching: no reason to show yet, and no buttons for the first seconds.
-        composeTestRule.onNodeWithText("Contacting Cloud...").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Contacting Cloud…").assertIsDisplayed()
         composeTestRule.onNodeWithTag("empty_refresh_button").assertDoesNotExist()
 
         // The fetch failed: say so and offer Refresh and Sign Out without the wait.
@@ -1329,5 +1329,22 @@ class GravityWatchAppUiTest {
             }
         }
         composeTestRule.onNodeWithText(ABOUT_NOTICE).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "es")
+    fun spanishUnlockPromptNamesTheVehicle() {
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.HOME),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithText("¿Desbloquear?").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("confirmation_vehicle", useUnmergedTree = true).assertIsDisplayed()
     }
 }
