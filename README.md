@@ -71,7 +71,7 @@ Swipe right, or press the watch's back button, to go back from a page. In a valu
 | :---: | :---: |
 | <img src="docs/screenshots/climate.png" width="230" alt="Climate page"> | <img src="docs/screenshots/seat-heat.png" width="230" alt="Seat heat page: steering wheel heater and the two front seats"> |
 
-- The large number is the cabin temperature, with the outside temperature below it.
+- The large number is the cabin temperature, with the outside temperature below it. Both are the car's own readings. A car that stops sending one (a dozing car sends a placeholder in its place) shows the last reading for a minute and then `--`, so an old temperature is not shown as the current one.
 - In the pill on the left, the round button turns climate preconditioning on and off. The rest of the pill shows the target temperature and opens the value picker to change it. The pill is outlined green while climate is on.
 - The other buttons are defrost, Max A/C, seat heat, seat cooling (on cars with cooled seats) and windows. Venting and closing the windows both ask first, and neither is sent while the window state is unknown.
 - Turning Max A/C or defrost off leaves climate as it is, as in Lucid's app. Turn climate off with its own button.

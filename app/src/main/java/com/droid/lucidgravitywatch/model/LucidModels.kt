@@ -514,7 +514,15 @@ data class GravityVehicleSnapshot(
     val frontLeftTirePressureBar: Double = Double.NaN,
     val frontRightTirePressureBar: Double = Double.NaN,
     val rearLeftTirePressureBar: Double = Double.NaN,
-    val rearRightTirePressureBar: Double = Double.NaN
+    val rearRightTirePressureBar: Double = Double.NaN,
+    /**
+     * The car's time ([lastUpdatedMs]) of the report [interiorTempCelsius] was read from, 0 when
+     * there is no reading. A later report without a usable reading may still show this one, but
+     * only for [CABIN_READING_HOLD_MS] of the car's time.
+     */
+    val interiorTempReportedAtMs: Long = if (interiorTempCelsius.isNaN()) 0L else lastUpdatedMs,
+    /** As [interiorTempReportedAtMs], for [exteriorTempCelsius]. */
+    val exteriorTempReportedAtMs: Long = if (exteriorTempCelsius.isNaN()) 0L else lastUpdatedMs
 ) {
     /**
      * The car is being driven, or may be: it reports a speed, a gear other than Park, or it is
@@ -635,3 +643,10 @@ data class GravityVehicleSnapshot(
 
 /** Above this the car is rolling; below it is sensor noise at rest. About 1 km/h. */
 const val MOVING_SPEED_MPS = 0.3
+
+/**
+ * How long, in the car's own report time, a cabin or outside temperature may stand in for a
+ * report that has none. It bridges the few reports of a waking car; a dozing car can send the
+ * placeholder for hours, and the reading from before must not be shown as the cabin's for that long.
+ */
+const val CABIN_READING_HOLD_MS = 60_000L
