@@ -346,4 +346,48 @@ class SmallScreenLayoutTest {
         val button = composeTestRule.onNodeWithTag("primary_lock_toggle_button").getUnclippedBoundsInRoot()
         assertTrue("the line ends at ${text.bottom}, the buttons start at ${button.top}", text.bottom <= button.top)
     }
+
+    @Test
+    @Config(qualifiers = "+fr")
+    fun home_sleepingCarWithFourOpenDoors_namesThemAboveTheWakeLine_withLargeText() {
+        // Two lines where there is one otherwise, next to the car switch, on the smallest screen.
+        val asleep = allDoorsOpen.copy(powerState = PowerState.SLEEP)
+        show(
+            state(WatchPage.HOME, asleep).copy(vehicles = listOf(asleep, air), wakeOnOpen = false),
+            fontScale = 1.24f
+        )
+
+        composeTestRule.onNodeWithTag("swap_vehicle_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vehicle_status_text")
+            .assertTextEquals("Ouvertes : FL FR RL RR\nVéhicule en veille · réveiller")
+        assertFalse("a door or the wake line is cut off", isCut("vehicle_status_text"))
+        val text = composeTestRule.onNodeWithTag("vehicle_status_text").getUnclippedBoundsInRoot()
+        val button = composeTestRule.onNodeWithTag("primary_lock_toggle_button").getUnclippedBoundsInRoot()
+        assertTrue("the lines end at ${text.bottom}, the buttons start at ${button.top}", text.bottom <= button.top)
+        assertTrue("a line is off the round screen", linesAreOnRoundScreen("vehicle_status_text"))
+        assertTrue("the car switch is off the round screen", isOnRoundScreen("swap_vehicle_button"))
+    }
+
+    /**
+     * Each line of the text with [tag] is on a round screen of this size, corner by corner. For a
+     * centred text of two lines the box as a whole says too little: its corners belong to no line.
+     */
+    private fun linesAreOnRoundScreen(tag: String): Boolean {
+        val node = composeTestRule.onNodeWithTag(tag, useUnmergedTree = true)
+        val box = node.getUnclippedBoundsInRoot()
+        val results = mutableListOf<TextLayoutResult>()
+        node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(results)
+        val layout = results.single()
+        val pxPerDp = composeTestRule.density.density
+        val radius = 96f
+        return (0 until layout.lineCount).all { line ->
+            listOf(layout.getLineLeft(line), layout.getLineRight(line)).all { x ->
+                listOf(layout.getLineTop(line), layout.getLineBottom(line)).all { y ->
+                    val dx = box.left.value + x / pxPerDp - radius
+                    val dy = box.top.value + y / pxPerDp - radius
+                    dx * dx + dy * dy <= radius * radius
+                }
+            }
+        }
+    }
 }
