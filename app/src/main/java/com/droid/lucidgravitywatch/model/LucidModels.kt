@@ -515,6 +515,8 @@ data class GravityVehicleSnapshot(
     val frontRightTirePressureBar: Double = Double.NaN,
     val rearLeftTirePressureBar: Double = Double.NaN,
     val rearRightTirePressureBar: Double = Double.NaN,
+    /** Battery health percentage from BatteryState.battery_health_level; NaN when absent or outside 20..110%. */
+    val batteryHealthPercent: Double = Double.NaN,
     /**
      * The car's time ([lastUpdatedMs]) of the report [interiorTempCelsius] was read from, 0 when
      * there is no reading. A later report without a usable reading may still show this one, but

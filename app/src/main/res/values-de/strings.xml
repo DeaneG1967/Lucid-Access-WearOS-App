@@ -8,6 +8,7 @@
     <string name="ui_vehicle">Fahrzeug</string>
     <string name="ui_range">Reichweite</string>
     <string name="ui_odometer">Kilometerstand</string>
+    <string name="ui_battery_health">Akkuzustand</string>
     <string name="ui_doors">Türen</string>
     <string name="ui_windows">Fenster</string>
     <string name="ui_software">Software</string>

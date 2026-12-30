@@ -1182,4 +1182,53 @@ class LucidProtobufCodecTest {
             LucidProtobufCodec.decodeLoginResponse(login("veh-1"), LucidRegion.US).vehicles.map { it.vehicleId }
         )
     }
+
+    @Test
+    fun batteryHealthLevel_decodesValidRange_rejectsOutOfBounds_andCarriesOverWhenBatteryMissing() {
+        val base = LucidProtobufCodec.decodeGetUserVehiclesResponse(
+            LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+                vehicleId = "v-1", vin = "50EA1GBA7RA000001", nickname = "GT", modelCode = 2, powerCode = 9, lockCode = 2
+            )
+        ).single()
+
+        fun decodeWithBattery(batteryBytes: ByteArray?, previous: GravityVehicleSnapshot = base): GravityVehicleSnapshot {
+            val state = LucidProtobufCodec.ProtoWriter().apply {
+                writeIntField(2, 9)
+                writeVarintField(5, 1792113060000L)
+                if (batteryBytes != null) writeBytesField(1, batteryBytes)
+            }.toByteArray()
+            val reply = LucidProtobufCodec.ProtoWriter().apply {
+                writeStringField(1, "v-1")
+                writeBytesField(2, state)
+            }.toByteArray()
+            return LucidProtobufCodec.decodeGetVehicleStateResponse(reply, previous)
+        }
+
+        fun batteryWithDoubleHealth(health: Double?) = LucidProtobufCodec.ProtoWriter().apply {
+            writeDoubleField(2, 80.0)
+            if (health != null) writeDoubleField(11, health)
+        }.toByteArray()
+
+        // Valid readings (double & float, including boundaries 20% and 110%)
+        assertEquals(95.2, decodeWithBattery(batteryWithDoubleHealth(95.2)).batteryHealthPercent, 0.001)
+        assertEquals(20.0, decodeWithBattery(batteryWithDoubleHealth(20.0)).batteryHealthPercent, 0.001)
+        assertEquals(110.0, decodeWithBattery(batteryWithDoubleHealth(110.0)).batteryHealthPercent, 0.001)
+
+        val floatBattery = LucidProtobufCodec.ProtoWriter().apply {
+            writeDoubleField(2, 80.0)
+            writeFloatField(11, 97.6f)
+        }.toByteArray()
+        val fromFloat = decodeWithBattery(floatBattery)
+        assertEquals(97.6, fromFloat.batteryHealthPercent, 0.01)
+
+        // Missing, < 20%, and > 110% become NaN
+        assertTrue(decodeWithBattery(batteryWithDoubleHealth(null)).batteryHealthPercent.isNaN())
+        assertTrue(decodeWithBattery(batteryWithDoubleHealth(19.9)).batteryHealthPercent.isNaN())
+        assertTrue(decodeWithBattery(batteryWithDoubleHealth(110.1)).batteryHealthPercent.isNaN())
+        assertTrue(decodeWithBattery(batteryWithDoubleHealth(255.0)).batteryHealthPercent.isNaN())
+
+        // Missing BatteryState carries forward the previous health reading
+        val carried = decodeWithBattery(null, previous = fromFloat)
+        assertEquals(97.6, carried.batteryHealthPercent, 0.01)
+    }
 }

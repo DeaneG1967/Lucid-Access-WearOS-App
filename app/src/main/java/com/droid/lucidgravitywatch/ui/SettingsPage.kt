@@ -87,6 +87,7 @@ internal fun SettingsPage(
                 InfoRow(stringResource(R.string.ui_vehicle), vehicle.nickname, "details_car")
                 InfoRow(stringResource(R.string.ui_range), if (vehicle.hasBatteryReading) formatDistance(vehicle.remainingRangeKm, uiState.useMiles) else "--", "details_range")
                 InfoRow(stringResource(R.string.ui_odometer), formatDistance(vehicle.odometerKm, uiState.useMiles), "details_odometer")
+                InfoRow(stringResource(R.string.ui_battery_health), formatBatteryHealth(vehicle.batteryHealthPercent), "details_battery_health")
                 if (vehicle.softwareVersion.isNotBlank()) {
                     InfoRow(stringResource(R.string.ui_software), vehicle.softwareVersion, "details_software")
                 }
@@ -261,6 +262,12 @@ internal fun formatDistance(km: Double, useMiles: Boolean): String {
     if (!km.isFinite() || km <= 0.0) return "--"
     val value = if (useMiles) km * UnitDefaults.KM_TO_MILES else km
     return "%,d %s".format(Locale.getDefault(), value.roundToLong(), if (useMiles) "mi" else "km")
+}
+
+/** Battery health percentage from the API; missing, < 20%, or > 110% displays "--". */
+internal fun formatBatteryHealth(percent: Double): String {
+    if (!percent.isFinite() || percent < 20.0 || percent > 110.0) return "--"
+    return "%d%%".format(Locale.getDefault(), percent.roundToInt())
 }
 
 /** A tire pressure the car reports in bar, in the user's unit. Non-positive or non-finite means unknown. */

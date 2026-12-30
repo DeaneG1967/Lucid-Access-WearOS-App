@@ -20,8 +20,8 @@ android {
         applicationId = "com.droid.wearoslucidwatch"
         minSdk = 26
         targetSdk = 36
-        versionCode = 34
-        versionName = "2.1.1"
+        versionCode = 35
+        versionName = "2.1.2"
     }
 
     // Release signing is optional: it needs the private keystore (never committed) and its

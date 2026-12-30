@@ -1032,6 +1032,37 @@ class GravityWatchAppUiTest {
     }
 
     @Test
+    fun detailsPage_displaysBatteryHealthOrDashesOutside20To110Range() {
+        assertEquals("--", formatBatteryHealth(Double.NaN))
+        assertEquals("--", formatBatteryHealth(19.9))
+        assertEquals("20%", formatBatteryHealth(20.0))
+        assertEquals("95%", formatBatteryHealth(95.2))
+        assertEquals("110%", formatBatteryHealth(110.0))
+        assertEquals("--", formatBatteryHealth(110.1))
+
+        val state = mutableStateOf(
+            dashboardState(WatchPage.SETTINGS, sampleGravity.copy(batteryHealthPercent = 96.4))
+        )
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("details_battery_health").performScrollTo()
+            .assertTextEquals("Battery Health", "96%")
+
+        state.value = dashboardState(WatchPage.SETTINGS, sampleGravity.copy(batteryHealthPercent = 15.0))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("details_battery_health").performScrollTo()
+            .assertTextEquals("Battery Health", "--")
+
+        state.value = dashboardState(WatchPage.SETTINGS, sampleGravity.copy(batteryHealthPercent = 115.0))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("details_battery_health").performScrollTo()
+            .assertTextEquals("Battery Health", "--")
+    }
+
+    @Test
     fun detailsPage_batteryPreconditioning_isAControlOnlyWhileTheCarCanBeControlled() {
         val state = mutableStateOf(dashboardState(WatchPage.SETTINGS))
         var preconToggles = 0

@@ -45,6 +45,9 @@ object LucidProtobufCodec {
     /** Tire pressures (in bar) outside this range are zero/placeholders, not readings. */
     private val PLAUSIBLE_TIRE_PRESSURE_BAR = 0.1..10.0
 
+    /** Battery health percentages outside 20..110% are treated as unknown/invalid. */
+    private val PLAUSIBLE_BATTERY_HEALTH_PERCENT = 20.0..110.0
+
     /**
      * WindowPositionStatus values that count as open: below the short drop (the small drop
      * frameless windows make when a door opens), vent drop, long drop, fully open, hard stop down,
@@ -491,6 +494,7 @@ object LucidProtobufCodec {
                 batteryKwh = previous.batteryKwh,
                 batteryCapacityKwh = previous.batteryCapacityKwh,
                 batteryPreconStatus = previous.batteryPreconStatus,
+                batteryHealthPercent = previous.batteryHealthPercent,
                 // The values are the previous report's; this one had none.
                 hasBatteryReading = false
             )
@@ -631,6 +635,12 @@ object LucidProtobufCodec {
         val hasBatteryReading = battery?.fixed64s?.get(2)?.lastOrNull()?.let(Double::fromBits)
             ?.let { it in 0.0..100.0 } == true
         val batteryPreconStatus = BatteryPreconStatus.fromProto(battery?.getInt(9) ?: 0)
+        val rawBatteryHealth = battery?.getFloatOrDouble(11, default = Double.NaN)
+            ?.takeIf { !it.isNaN() }
+            ?: battery?.varints?.get(11)?.lastOrNull()?.toDouble()
+            ?: Double.NaN
+        val batteryHealthPercent = rawBatteryHealth
+            .takeIf { it in PLAUSIBLE_BATTERY_HEALTH_PERCENT } ?: Double.NaN
 
         // A missing cabin block and out-of-range readings become NaN ("no reading"): merging a
         // GetVehicleState then keeps the previous value, and with nothing to keep the screen shows
@@ -773,6 +783,7 @@ object LucidProtobufCodec {
             frontRightTirePressureBar = frontRightTirePressureBar,
             rearLeftTirePressureBar = rearLeftTirePressureBar,
             rearRightTirePressureBar = rearRightTirePressureBar,
+            batteryHealthPercent = batteryHealthPercent,
             lastUpdatedMs = lastUpdatedMs,
             hasBatteryReading = hasBatteryReading,
             // The same test keepSectionsMissingFrom uses for a section that was left out.

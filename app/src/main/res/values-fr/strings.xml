@@ -8,6 +8,7 @@
     <string name="ui_vehicle">Véhicule</string>
     <string name="ui_range">Autonomie</string>
     <string name="ui_odometer">Compteur</string>
+    <string name="ui_battery_health">Santé batterie</string>
     <string name="ui_doors">Portes</string>
     <string name="ui_windows">Vitres</string>
     <string name="ui_software">Logiciel</string>

@@ -1092,6 +1092,7 @@ class LucidCloudVehicleRepository(
             frontRightTirePressureBar = 3.45,
             rearLeftTirePressureBar = 3.52,
             rearRightTirePressureBar = 3.52,
+            batteryHealthPercent = 98.0,
             lastUpdatedMs = System.currentTimeMillis()
         )
 
