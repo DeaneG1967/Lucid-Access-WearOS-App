@@ -34,6 +34,7 @@ class BatteryComplicationService : SuspendingComplicationDataSourceService() {
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         val summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val services = LucidServices.get(applicationContext)
+            services.screenLockCheck.noteMissingLock()
             services.summaryTracker.currentOrRefreshed(services.repository)
         }
         val now = System.currentTimeMillis()
