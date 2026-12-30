@@ -86,6 +86,13 @@ android {
                 }
                 // Lets Robolectric (GraphicsMode.NATIVE) render real pixels for captureToImage()
                 it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+                // With LUCID_SCREENSHOT_DIR set, a test also writes the README pictures there.
+                // Gradle has to know: otherwise a run whose results come from the build cache
+                // (a change to the docs or to a workflow only) draws nothing, and the check for
+                // the pictures in CI fails although nothing is wrong.
+                val screenshotDir = providers.environmentVariable("LUCID_SCREENSHOT_DIR").orNull.orEmpty()
+                it.inputs.property("lucidScreenshotDir", screenshotDir)
+                if (screenshotDir.isNotEmpty()) it.outputs.dir(screenshotDir)
             }
         }
     }
