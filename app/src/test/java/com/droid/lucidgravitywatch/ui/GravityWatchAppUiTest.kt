@@ -1964,7 +1964,7 @@ class GravityWatchAppUiTest {
                 speedMps = 3.0
             )
         )
-        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car is moving")
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car is in gear")
         state.value = dashboardState(WatchPage.HOME, doorsOpen).copy(isAmbient = true)
         composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Reading car status…")
 
