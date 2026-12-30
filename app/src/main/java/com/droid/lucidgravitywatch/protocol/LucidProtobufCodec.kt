@@ -1,6 +1,7 @@
 package com.droid.lucidgravitywatch.protocol
 
 import com.droid.lucidgravitywatch.model.BatteryPreconStatus
+import com.droid.lucidgravitywatch.model.CABIN_READING_HOLD_MS
 import com.droid.lucidgravitywatch.model.ChargeAction
 import com.droid.lucidgravitywatch.model.ChargeState
 import com.droid.lucidgravitywatch.model.DefrostState
@@ -472,19 +473,26 @@ object LucidProtobufCodec {
                 hasBatteryReading = false
             )
         }
-        if (missing(3)) {
+        // A report can come without a usable cabin reading: the block left out, or 329.4 °C
+        // (shown as 625 °F) in place of the cabin, seen from a waking Air and from a dozing
+        // Gravity. The last reading bridges that, but only for a minute of the car's own time:
+        // kept without limit it stood on the Climate page as the cabin's temperature long after
+        // the car had stopped reporting one. After that the screen shows "--".
+        val reportMs = if (lastUpdatedMs != 0L) lastUpdatedMs else previous.lastUpdatedMs
+        fun stillHeld(readAtMs: Long) = readAtMs > 0L && reportMs - readAtMs in 0L..CABIN_READING_HOLD_MS
+        if (merged.interiorTempCelsius !in PLAUSIBLE_TEMP_C) {
+            val held = previous.interiorTempCelsius in PLAUSIBLE_TEMP_C && stillHeld(previous.interiorTempReportedAtMs)
             merged = merged.copy(
-                interiorTempCelsius = previous.interiorTempCelsius,
-                exteriorTempCelsius = previous.exteriorTempCelsius
+                interiorTempCelsius = if (held) previous.interiorTempCelsius else Double.NaN,
+                interiorTempReportedAtMs = if (held) previous.interiorTempReportedAtMs else 0L
             )
         }
-        // A waking Air briefly reported the cabin at 329.4 °C (shown as 625 °F): keep the last
-        // reading instead of an impossible one.
-        if (merged.interiorTempCelsius !in PLAUSIBLE_TEMP_C) {
-            merged = merged.copy(interiorTempCelsius = previous.interiorTempCelsius)
-        }
         if (merged.exteriorTempCelsius !in PLAUSIBLE_TEMP_C) {
-            merged = merged.copy(exteriorTempCelsius = previous.exteriorTempCelsius)
+            val held = previous.exteriorTempCelsius in PLAUSIBLE_TEMP_C && stillHeld(previous.exteriorTempReportedAtMs)
+            merged = merged.copy(
+                exteriorTempCelsius = if (held) previous.exteriorTempCelsius else Double.NaN,
+                exteriorTempReportedAtMs = if (held) previous.exteriorTempReportedAtMs else 0L
+            )
         }
         if (missing(4)) {
             merged = merged.copy(
@@ -1087,7 +1095,8 @@ object LucidProtobufCodec {
         interiorTempC: Double = 21.0,
         exteriorTempC: Double = 18.0,
         windowStatusCode: Int = 0,
-        acCurrentLimitAmps: Int = 0
+        acCurrentLimitAmps: Int = 0,
+        lastUpdatedMs: Long = 1792113000000L
     ): ByteArray {
         val vehicleBytes = buildVehicleProtoBytes(
             vehicleId = vehicleId,
@@ -1100,7 +1109,8 @@ object LucidProtobufCodec {
             interiorTempC = interiorTempC,
             exteriorTempC = exteriorTempC,
             windowStatusCode = windowStatusCode,
-            acCurrentLimitAmps = acCurrentLimitAmps
+            acCurrentLimitAmps = acCurrentLimitAmps,
+            lastUpdatedMs = lastUpdatedMs
         )
         val stateBytes = parseRawFields(vehicleBytes).bytesList.getValue(4).last()
         return ProtoWriter().apply {

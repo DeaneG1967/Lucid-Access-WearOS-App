@@ -590,6 +590,88 @@ class LucidProtobufCodecTest {
     }
 
     @Test
+    fun aCabinReadingTheCarStoppedSending_bridgesAMinuteOfTheCarsTime_andIsThenGone() {
+        val t0 = 1792113000000L
+        fun report(atMs: Long, interiorC: Double, exteriorC: Double = 14.0) =
+            LucidProtobufCodec.buildGetVehicleStateResponseBytesForTest(
+                vehicleId = "v-1",
+                interiorTempC = interiorC,
+                exteriorTempC = exteriorC,
+                lastUpdatedMs = atMs
+            )
+        val known = LucidProtobufCodec.decodeGetUserVehiclesResponse(
+            LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(vehicleId = "v-1", vin = "VIN", nickname = "Car")
+        ).single()
+        // The car reports 29.4 °C (85 °F) once, then 329.4 °C in place of the cabin from then on.
+        val read = LucidProtobufCodec.decodeGetVehicleStateResponse(report(t0, 29.4), known)
+        assertEquals(29.4, read.interiorTempCelsius, 0.01)
+        assertEquals(t0, read.interiorTempReportedAtMs)
+
+        // Within a minute of the car's time the reading bridges the gap, under its own time.
+        val bridged = LucidProtobufCodec.decodeGetVehicleStateResponse(report(t0 + 40_000, 329.4), read)
+        assertEquals(29.4, bridged.interiorTempCelsius, 0.01)
+        assertEquals(t0, bridged.interiorTempReportedAtMs)
+        assertEquals(14.0, bridged.exteriorTempCelsius, 0.01)
+        assertEquals(t0 + 40_000, bridged.exteriorTempReportedAtMs)
+
+        // A bridged reading does not renew itself: 80 s after it was read it is gone, although
+        // the report before this one (40 s earlier) still showed it.
+        val gone = LucidProtobufCodec.decodeGetVehicleStateResponse(report(t0 + 80_000, 329.4), bridged)
+        assertTrue(gone.interiorTempCelsius.isNaN())
+        assertEquals(0L, gone.interiorTempReportedAtMs)
+        assertEquals("--°F", gone.formatTemperature(gone.interiorTempCelsius, useFahrenheit = true))
+        assertEquals(14.0, gone.exteriorTempCelsius, 0.01)
+
+        // Nor does it come back with the next placeholder, and a real reading replaces it at once.
+        val stillGone = LucidProtobufCodec.decodeGetVehicleStateResponse(report(t0 + 85_000, 329.4), gone)
+        assertTrue(stillGone.interiorTempCelsius.isNaN())
+        val fresh = LucidProtobufCodec.decodeGetVehicleStateResponse(report(t0 + 90_000, 24.4), stillGone)
+        assertEquals(24.4, fresh.interiorTempCelsius, 0.01)
+        assertEquals(t0 + 90_000, fresh.interiorTempReportedAtMs)
+
+        // The outside temperature is held to the same limit, and a report whose clock runs
+        // backwards vouches for nothing.
+        val outsideGone = LucidProtobufCodec.decodeGetVehicleStateResponse(report(t0 + 61_000, 24.0, exteriorC = 400.0), read)
+        assertTrue(outsideGone.exteriorTempCelsius.isNaN())
+        val earlier = LucidProtobufCodec.decodeGetVehicleStateResponse(report(t0 - 5_000, 329.4), read)
+        assertTrue(earlier.interiorTempCelsius.isNaN())
+    }
+
+    @Test
+    fun aReportWithoutTheCabinBlock_showsTheLastReadingForAMinute_notForGood() {
+        val t0 = 1792113000000L
+        val known = LucidProtobufCodec.decodeGetUserVehiclesResponse(
+            LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(vehicleId = "v-1", vin = "VIN", nickname = "Car")
+        ).single()
+        val read = LucidProtobufCodec.decodeGetVehicleStateResponse(
+            LucidProtobufCodec.buildGetVehicleStateResponseBytesForTest(
+                vehicleId = "v-1", interiorTempC = 22.0, exteriorTempC = 9.0, lastUpdatedMs = t0
+            ),
+            known
+        )
+        // Power state, report time and the body section only: no cabin block at all.
+        fun withoutCabin(atMs: Long) = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "v-1")
+            writeBytesField(
+                2,
+                LucidProtobufCodec.ProtoWriter().apply {
+                    writeIntField(2, 11) // MONITOR
+                    writeBytesField(4, LucidProtobufCodec.ProtoWriter().apply { writeIntField(1, 2) }.toByteArray())
+                    writeVarintField(5, atMs)
+                }.toByteArray()
+            )
+        }.toByteArray()
+
+        val soon = LucidProtobufCodec.decodeGetVehicleStateResponse(withoutCabin(t0 + 60_000), read)
+        assertEquals(22.0, soon.interiorTempCelsius, 0.01)
+        assertEquals(9.0, soon.exteriorTempCelsius, 0.01)
+
+        val later = LucidProtobufCodec.decodeGetVehicleStateResponse(withoutCabin(t0 + 60_001), soon)
+        assertTrue(later.interiorTempCelsius.isNaN())
+        assertTrue(later.exteriorTempCelsius.isNaN())
+    }
+
+    @Test
     fun freezingCabin_isShownAsZero_notAsMissingOrThePreviousReading() {
         val previous = LucidProtobufCodec.decodeGetUserVehiclesResponse(
             LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
