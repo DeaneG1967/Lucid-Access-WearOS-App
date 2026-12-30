@@ -229,10 +229,14 @@ data class GravityWatchUiState(
             }
         }
 
-    /** The car is asleep (or says nothing of its power state) and nothing is trying to wake it: the user can ask for a wake-up. */
+    /**
+     * The car is asleep (or says nothing of its power state, or went silent with an old report)
+     * and nothing is trying to wake it: the user can tap the status line to ask for a wake-up.
+     */
     val canWakeManually: Boolean
         get() = activeVehicle != null && awaitingVehicleStateLabel == null && !isCommandPending &&
-            hasFreshTelemetry && !isAmbient && !isVehicleReachable && !isWakingVehicle
+            hasFreshTelemetry && !isAmbient && !isWakingVehicle &&
+            (!isVehicleReachable || drivingHazardReason == GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE)
 }
 
 /** A poll abandoned after [GravityWatchViewModel.POLL_TIMEOUT_MS] without an answer. */
@@ -957,12 +961,13 @@ class GravityWatchViewModel(
             }
             val liveReports = polledVehicle?.let { reports.observe(it.vehicleId, it.lastUpdatedMs) } ?: false
             val reportOld = polledVehicle != null && isReportOld(polledVehicle)
+            val silentReport = polledVehicle != null && !polledVehicle.isInMotion && reportOld && !liveReports
             val reachable = polledVehicle?.powerState?.isAwake == true || liveReports
             val now = elapsedRealtimeMs()
             lastFetchSuccessAtMs = now
             if (readsList) lastListSuccessAtMs = now
             consecutivePollFailures = 0
-            if (reachable) autoWakeAttempts = 0
+            if (reachable && !silentReport) autoWakeAttempts = 0
             // A command's error outlives the polls that follow it (see showCommandError).
             val keepError = readableTimeMs() < errorHeldUntilMs
 
@@ -976,7 +981,7 @@ class GravityWatchViewModel(
                     readAtElapsedMs = lastFetchSuccessAtMs,
                     hasLiveReports = liveReports,
                     isReportOld = reportOld,
-                    isWakingVehicle = it.isWakingVehicle && !reachable,
+                    isWakingVehicle = it.isWakingVehicle && (!reachable || silentReport),
                     isWakeSettling = wakeSettle.isSettling,
                     isRateLimited = false,
                     statusBanner = "Telemetry synced",
@@ -1188,7 +1193,8 @@ class GravityWatchViewModel(
     }
 
     private fun wakeIfAsleep(vehicle: GravityVehicleSnapshot) {
-        if (vehicle.powerState.isAwake || _uiState.value.hasLiveReports) return
+        val silentReport = !vehicle.isInMotion && _uiState.value.isReportOld && !_uiState.value.hasLiveReports
+        if ((vehicle.powerState.isAwake && !silentReport) || _uiState.value.hasLiveReports) return
         if (vehicle.powerState == PowerState.SLEEP_UPDATE) {
             // The car is installing software: leave it alone. The user can still tap to wake it,
             // and a wake-up they asked for keeps its "Waking car…" until that attempt is over.
@@ -1242,9 +1248,11 @@ class GravityWatchViewModel(
                 holdMs = WAKE_FAILED_RETRY_MS
             }
             delay(holdMs)
-            // Still asleep and no further automatic attempt will follow: stop saying "Waking car…"
-            // (and polling every second for it).
-            if (!_uiState.value.isVehicleReachable && !mayAutoWake()) {
+            // Still asleep (or silent with an old report) and no further automatic attempt will
+            // follow: stop saying "Waking car…" (and polling every second for it).
+            val stillNeedsWake = !_uiState.value.isVehicleReachable ||
+                _uiState.value.drivingHazardReason == NO_RECENT_REPORT_MESSAGE
+            if (stillNeedsWake && !mayAutoWake()) {
                 AppLog.i(TAG) { "Car did not wake; waiting for the user to ask again" }
                 _uiState.update { it.copy(isWakingVehicle = false) }
             }

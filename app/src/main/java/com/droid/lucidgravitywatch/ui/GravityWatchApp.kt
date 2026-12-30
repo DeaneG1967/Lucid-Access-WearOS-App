@@ -935,19 +935,24 @@ private fun SimplifiedWatchDashboard(
                     Spacer(modifier = Modifier.width(4.dp))
                 }
                 if (statusLine != null) {
-                    // "Car asleep" with nothing waking the car is a button: tap to wake it.
-                    val offerWake = uiState.errorMessage == null && controlsLockedReason != null &&
+                    val wakingSilent = statusLine == GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE &&
+                        uiState.isWakingVehicle
+                    val displayStatus = if (wakingSilent) "Waking car…" else statusLine
+                    // "Car asleep" or "No recent report" with nothing waking the car is a button: tap to wake it.
+                    val offerWake = uiState.errorMessage == null &&
+                        (controlsLockedReason != null || drivingHazard == GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE) &&
                         uiState.canWakeManually
                     // A car sleeps for hours, and its "asleep" line would keep an open door off
                     // this screen for as long: the doors get a line of their own above it.
                     val doorsAboveWake = openDoors.takeIf { offerWake }
                     val twoLines = uiState.errorMessage != null || doorsAboveWake != null ||
-                        statusLine == GravityWatchViewModel.AMBIENT_MESSAGE
+                        statusLine == GravityWatchViewModel.AMBIENT_MESSAGE ||
+                        (offerWake && statusLine == GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE)
                     val smallError = shortScreen && twoLines
-                    val wakeText = if (offerWake) stringResource(R.string.tap_wake, statusText(statusLine)) else null
+                    val wakeText = if (offerWake) stringResource(R.string.tap_wake, statusText(displayStatus)) else null
                     Text(
                         text = when {
-                            wakeText == null -> statusText(statusLine)
+                            wakeText == null -> statusText(displayStatus)
                             doorsAboveWake != null -> statusText(doorsAboveWake) + "\n" + wakeText
                             else -> wakeText
                         },

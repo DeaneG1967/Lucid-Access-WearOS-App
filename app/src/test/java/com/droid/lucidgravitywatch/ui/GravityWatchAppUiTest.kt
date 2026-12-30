@@ -1759,6 +1759,36 @@ class GravityWatchAppUiTest {
     }
 
     @Test
+    fun silentCarWithOldReport_offersTapToWake_andShowsWakingWhileWakeRuns() {
+        var wakeRequests = 0
+        val state = mutableStateOf(
+            dashboardState(WatchPage.HOME).copy(
+                isReportOld = true,
+                hasLiveReports = false,
+                isWakingVehicle = false
+            )
+        )
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onWakeVehicle = { wakeRequests++ }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_status_text")
+            .assertTextEquals("No recent report · tap to wake")
+            .performClick()
+        assertEquals(1, wakeRequests)
+
+        state.value = state.value.copy(isWakingVehicle = true)
+        composeTestRule.onNodeWithTag("vehicle_status_text")
+            .assertTextEquals("Waking car…")
+    }
+
+    @Test
     fun dimmedScreen_saysReadingCarStatus_dimsTheControls_andShowsNoAges() {
         val state = mutableStateOf(
             dashboardState(WatchPage.HOME).copy(isInteractive = true, readAtElapsedMs = android.os.SystemClock.elapsedRealtime())

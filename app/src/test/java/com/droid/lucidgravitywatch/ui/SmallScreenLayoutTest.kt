@@ -383,6 +383,21 @@ class SmallScreenLayoutTest {
         assertTrue("a line is off the round screen", linesAreOnRoundScreen("vehicle_status_text"))
     }
 
+    @Test
+    fun home_noRecentReportTapToWake_fitsOnSmallRoundScreen_withLargeText() {
+        show(
+            state(WatchPage.HOME).copy(isReportOld = true, hasLiveReports = false, isWakingVehicle = false),
+            fontScale = 1.24f
+        )
+
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("No recent report · tap to wake")
+        assertFalse("the silent-report prompt is cut off", isCut("vehicle_status_text"))
+        val text = composeTestRule.onNodeWithTag("vehicle_status_text").getUnclippedBoundsInRoot()
+        val button = composeTestRule.onNodeWithTag("primary_lock_toggle_button").getUnclippedBoundsInRoot()
+        assertTrue("the lines end at ${text.bottom}, the buttons start at ${button.top}", text.bottom <= button.top)
+        assertTrue("a line is off the round screen", linesAreOnRoundScreen("vehicle_status_text"))
+    }
+
     /**
      * Each line of the text with [tag] is on a round screen of this size, corner by corner. For a
      * centred text of two lines the box as a whole says too little: its corners belong to no line.

@@ -3600,10 +3600,51 @@ class GravityWatchViewModelTest {
             advanceTimeBy(20_000)
             runCurrent()
             assertNull(viewModel.uiState.value.drivingHazardReason)
+            assertFalse(viewModel.uiState.value.isWakingVehicle)
             viewModel.clearMessages()
             viewModel.setLock(LockState.UNLOCKED)
             runCurrent()
             assertEquals(listOf(LockState.LOCKED, LockState.UNLOCKED), repo.lockStatesSent)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun silentCarWithOldReport_autoWakesWhenWakeOnOpenEnabled_andAllowsManualWakeWhenNot() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            wakeOnOpenPref = false
+            snapshot = snapshot.copy(lastUpdatedMs = wallStart - 10 * 60_000L)
+        }
+        val viewModel = GravityWatchViewModel.Factory(
+            repo,
+            elapsedRealtimeMs = { testScheduler.currentTime },
+            wallClockMs = { wallStart + testScheduler.currentTime }
+        ).create(GravityWatchViewModel::class.java)
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        viewModel.setInteractivePowerState(true)
+        runCurrent()
+        try {
+            // With wakeOnOpen off: does not auto-wake, and offers manual tap-to-wake.
+            assertEquals(0, repo.wakeCount)
+            assertEquals(GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE, viewModel.uiState.value.drivingHazardReason)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+            assertFalse(viewModel.uiState.value.isWakingVehicle)
+
+            // Tapping "No recent report · tap to wake" sends a wake-up and enters waking state.
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertTrue(viewModel.uiState.value.isWakingVehicle)
+            assertFalse(viewModel.uiState.value.canWakeManually)
+
+            // If the car still doesn't answer after the wake hold, manual tap-to-wake returns.
+            advanceTimeBy(GravityWatchViewModel.WAKE_RETRY_INTERVAL_MS + 1_000L)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.isWakingVehicle)
+            assertTrue(viewModel.uiState.value.canWakeManually)
         } finally {
             viewModel.suspendPolling()
         }

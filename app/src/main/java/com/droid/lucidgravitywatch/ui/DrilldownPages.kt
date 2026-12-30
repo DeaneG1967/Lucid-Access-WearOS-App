@@ -1005,7 +1005,12 @@ internal fun PageStatusLine(
     atScreenTop: Boolean = false,
     extraStatus: String? = null
 ) {
-    val text = uiState.errorMessage ?: uiState.controlsLockedReason ?: uiState.drivingHazardReason ?: extraStatus ?: return
+    val rawText = uiState.errorMessage ?: uiState.controlsLockedReason ?: uiState.drivingHazardReason ?: extraStatus ?: return
+    val text = if (rawText == GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE && uiState.isWakingVehicle) {
+        "Waking car…"
+    } else {
+        rawText
+    }
     Text(
         text = statusText(text),
         color = if (uiState.errorMessage != null && !uiState.isRateLimited) CrimsonAlert else StatusYellow,
