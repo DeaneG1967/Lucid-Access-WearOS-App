@@ -1,10 +1,12 @@
 package com.droid.lucidgravitywatch.protocol
 
 import com.droid.lucidgravitywatch.model.BatteryPreconStatus
+import com.droid.lucidgravitywatch.model.CABIN_READING_HOLD_MS
 import com.droid.lucidgravitywatch.model.ChargeAction
 import com.droid.lucidgravitywatch.model.ChargeState
 import com.droid.lucidgravitywatch.model.DefrostState
 import com.droid.lucidgravitywatch.model.DoorState
+import com.droid.lucidgravitywatch.model.GearPosition
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.model.HvacPower
 import com.droid.lucidgravitywatch.model.LightAction
@@ -15,6 +17,8 @@ import com.droid.lucidgravitywatch.model.PowerState
 import com.droid.lucidgravitywatch.model.SeatClimateMode
 import com.droid.lucidgravitywatch.model.SteeringHeaterStatus
 import com.droid.lucidgravitywatch.model.SteeringWheelHeaterLevel
+import com.droid.lucidgravitywatch.model.WindowState
+import com.droid.lucidgravitywatch.model.WindowPosition
 import com.droid.lucidgravitywatch.model.VehicleModel
 import com.droid.lucidgravitywatch.model.WalkawayState
 import java.io.ByteArrayInputStream
@@ -38,12 +42,19 @@ object LucidProtobufCodec {
     /** Cabin/outside temperatures outside this range are placeholders, not readings. */
     private val PLAUSIBLE_TEMP_C = -50.0..80.0
 
+    /** Tire pressures (in bar) outside this range are zero/placeholders, not readings. */
+    private val PLAUSIBLE_TIRE_PRESSURE_BAR = 0.1..10.0
+
+    /** Battery health percentages outside 20..110% are treated as unknown/invalid. */
+    private val PLAUSIBLE_BATTERY_HEALTH_PERCENT = 20.0..110.0
+
     /**
      * WindowPositionStatus values that count as open: below the short drop (the small drop
      * frameless windows make when a door opens), vent drop, long drop, fully open, hard stop down,
      * and anywhere between the short drop and fully open.
      */
-    private val OPEN_WINDOW_STATUSES = setOf(4, 5, 10, 11, 12, 14)
+    // Also 7: a window that reversed on an obstruction did not close.
+    private val OPEN_WINDOW_STATUSES = setOf(4, 5, 7, 10, 11, 12, 14)
 
     data class DecodedLoginResult(
         val session: LucidSession,
@@ -62,9 +73,24 @@ object LucidProtobufCodec {
         fun getInt(fieldNumber: Int, default: Int = 0): Int =
             getVarint(fieldNumber, default.toLong()).toInt()
 
-        fun getDouble(fieldNumber: Int, default: Double = 0.0): Double {
+        /**
+         * [default] when the field is absent. NaN and infinity are never a reading, and passed on
+         * they crash the first roundToInt: they become [ifNotFinite].
+         */
+        fun getDouble(fieldNumber: Int, default: Double = 0.0, ifNotFinite: Double = default): Double {
             val bits = fixed64s[fieldNumber]?.lastOrNull() ?: return default
-            return Double.fromBits(bits)
+            return Double.fromBits(bits).takeIf { it.isFinite() } ?: ifNotFinite
+        }
+
+        /** Reads a floating-point field encoded as either proto `double` (fixed64) or `float` (fixed32). */
+        fun getFloatOrDouble(fieldNumber: Int, default: Double = Double.NaN, ifNotFinite: Double = default): Double {
+            fixed64s[fieldNumber]?.lastOrNull()?.let { bits ->
+                return Double.fromBits(bits).takeIf { it.isFinite() } ?: ifNotFinite
+            }
+            fixed32s[fieldNumber]?.lastOrNull()?.let { bits ->
+                return Float.fromBits(bits).toDouble().takeIf { it.isFinite() } ?: ifNotFinite
+            }
+            return default
         }
 
         fun getString(fieldNumber: Int, default: String = ""): String {
@@ -77,9 +103,10 @@ object LucidProtobufCodec {
             return parseRawFields(bytes)
         }
 
-        fun getSubMessages(fieldNumber: Int): List<ProtoFieldMap> {
+        /** The first [limit] entries of a repeated message field. */
+        fun getSubMessages(fieldNumber: Int, limit: Int = Int.MAX_VALUE): List<ProtoFieldMap> {
             val list = bytesList[fieldNumber] ?: return emptyList()
-            return list.map { parseRawFields(it) }
+            return list.take(limit).map { parseRawFields(it) }
         }
     }
 
@@ -126,6 +153,14 @@ object LucidProtobufCodec {
             out.write(buf.array())
         }
 
+        fun writeFloatField(fieldNumber: Int, value: Float) {
+            if (value == 0f) return
+            writeTag(fieldNumber, WIRE_FIXED32)
+            val buf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(value.toRawBits())
+            out.write(buf.array())
+        }
+
         fun writeStringField(fieldNumber: Int, value: String) {
             if (value.isEmpty()) return
             val bytes = value.toByteArray(Charsets.UTF_8)
@@ -154,6 +189,21 @@ object LucidProtobufCodec {
         return frame
     }
 
+    /** Largest message accepted after decompression. Real messages are a few kilobytes. */
+    const val MAX_MESSAGE_BYTES = 1024 * 1024
+
+    /**
+     * Most cars taken from one account's list; the rest of a longer list is left out. An account
+     * has a handful. A reply of [MAX_MESSAGE_BYTES] could name hundreds of thousands, each one
+     * decoded and kept in memory, on a watch.
+     */
+    const val MAX_VEHICLES = 64
+
+    /**
+     * The message inside a gRPC frame. Throws [IllegalArgumentException] when the frame is cut
+     * short (fewer bytes than its header declares), compressed in an unknown way, or larger than
+     * [MAX_MESSAGE_BYTES]: a partial message would decode into a car state with made-up defaults.
+     */
     fun decodeGrpcFrame(framedBytes: ByteArray): ByteArray {
         if (framedBytes.isEmpty()) return ByteArray(0)
         if (framedBytes.size < 5) {
@@ -164,14 +214,43 @@ object LucidProtobufCodec {
             ((framedBytes[2].toInt() and 0xFF) shl 16) or
             ((framedBytes[3].toInt() and 0xFF) shl 8) or
             (framedBytes[4].toInt() and 0xFF)
+        // A length with the top bit set arrives here as a negative number.
+        if (length < 0 || length > framedBytes.size - 5) {
+            throw IllegalArgumentException(
+                "Truncated gRPC frame: header declares $length bytes, ${framedBytes.size - 5} received"
+            )
+        }
+        if (length > MAX_MESSAGE_BYTES) {
+            throw IllegalArgumentException("gRPC message too large: $length bytes")
+        }
         if (length == 0) return ByteArray(0)
-        val end = (5 + length).coerceAtMost(framedBytes.size)
-        val payload = framedBytes.copyOfRange(5, end)
+        val payload = framedBytes.copyOfRange(5, 5 + length)
         return when (compressed) {
             0 -> payload
-            1 -> GZIPInputStream(ByteArrayInputStream(payload)).use { it.readBytes() }
+            1 -> gunzip(payload)
             else -> throw IllegalArgumentException("Unsupported gRPC compression flag: $compressed")
         }
+    }
+
+    /** Decompresses [payload], refusing to produce more than [MAX_MESSAGE_BYTES]. */
+    private fun gunzip(payload: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        try {
+            GZIPInputStream(ByteArrayInputStream(payload)).use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (out.size() + read > MAX_MESSAGE_BYTES) {
+                        throw IllegalArgumentException("gRPC message too large after decompression")
+                    }
+                    out.write(buffer, 0, read)
+                }
+            }
+        } catch (err: java.io.IOException) {
+            throw IllegalArgumentException("Invalid compressed gRPC message", err)
+        }
+        return out.toByteArray()
     }
 
     fun parseRawFields(bytes: ByteArray): ProtoFieldMap {
@@ -207,7 +286,7 @@ object LucidProtobufCodec {
                     varints.getOrPut(fieldNumber) { mutableListOf() }.add(v)
                 }
                 WIRE_FIXED64 -> {
-                    if (index + 8 <= limit) {
+                    if (limit - index >= 8) {
                         val buf = ByteBuffer.wrap(bytes, index, 8).order(ByteOrder.LITTLE_ENDIAN)
                         fixed64s.getOrPut(fieldNumber) { mutableListOf() }.add(buf.long)
                         index += 8
@@ -217,7 +296,8 @@ object LucidProtobufCodec {
                 }
                 WIRE_LENGTH_DELIMITED -> {
                     val len = readVarint().toInt()
-                    if (len >= 0 && index + len <= limit) {
+                    // Written as a subtraction: index + len overflows for a huge declared length.
+                    if (len >= 0 && len <= limit - index) {
                         val sub = bytes.copyOfRange(index, index + len)
                         bytesList.getOrPut(fieldNumber) { mutableListOf() }.add(sub)
                         index += len
@@ -226,7 +306,7 @@ object LucidProtobufCodec {
                     }
                 }
                 WIRE_FIXED32 -> {
-                    if (index + 4 <= limit) {
+                    if (limit - index >= 4) {
                         val buf = ByteBuffer.wrap(bytes, index, 4).order(ByteOrder.LITTLE_ENDIAN)
                         fixed32s.getOrPut(fieldNumber) { mutableListOf() }.add(buf.int)
                         index += 4
@@ -277,7 +357,9 @@ object LucidProtobufCodec {
         val firstName = profileSub?.getString(5).orEmpty()
         val lastName = profileSub?.getString(6).orEmpty()
 
-        val vehicles = root.getSubMessages(4).map { decodeVehicleMessage(it) }
+        // A car without an id cannot be addressed (see decodeGetUserVehiclesResponse).
+        val vehicles = root.getSubMessages(4, limit = MAX_VEHICLES).map { decodeVehicleMessage(it) }
+            .filter { it.vehicleId.isNotBlank() }
 
         return DecodedLoginResult(
             session = LucidSession(
@@ -301,10 +383,15 @@ object LucidProtobufCodec {
         return writer.toByteArray()
     }
 
-    fun decodeGetNewJwtTokenResponse(bytes: ByteArray, existingSession: LucidSession): LucidSession {
+    /**
+     * The session with the new ID token in it, or null when the reply carries none. Such a reply
+     * is no refresh: taken for one, the old token is saved as new, rejected again, and the app
+     * signs the user out although the sign-in may be good.
+     */
+    fun decodeGetNewJwtTokenResponse(bytes: ByteArray, existingSession: LucidSession): LucidSession? {
         val root = parseRawFields(bytes)
-        val sessionSub = root.getSubMessage(1) ?: return existingSession
-        val newIdToken = sessionSub.getString(1).ifEmpty { existingSession.idToken }
+        val sessionSub = root.getSubMessage(1) ?: return null
+        val newIdToken = sessionSub.getString(1).ifEmpty { return null }
         val newExpiry = sessionSub.getInt(2, existingSession.expiryTimeSec)
         val newRefresh = sessionSub.getString(3).ifEmpty { existingSession.refreshToken }
         val newGigya = sessionSub.getString(4).ifEmpty { existingSession.gigyaJwt }
@@ -316,11 +403,36 @@ object LucidProtobufCodec {
         )
     }
 
+    /** LogoutRequest: the notification token registered at sign-in (the watch's device id). */
+    fun encodeLogoutRequest(notificationDeviceToken: String): ByteArray {
+        val writer = ProtoWriter()
+        writer.writeStringField(1, notificationDeviceToken)
+        return writer.toByteArray()
+    }
+
     fun encodeGetUserVehiclesRequest(): ByteArray = ByteArray(0)
 
-    fun decodeGetUserVehiclesResponse(bytes: ByteArray): List<GravityVehicleSnapshot> {
+    /**
+     * The account's cars. A waking car's entry is as incomplete here as in GetVehicleState (it is
+     * the same VehicleState message), so sections it leaves out are taken from [previous]'s
+     * snapshot of that car when there is one, as [decodeGetVehicleStateResponse] does. Either
+     * way [GravityVehicleSnapshot.hasBatteryReading] says that the entry had no battery reading.
+     *
+     * An entry without a vehicle id is left out: every request for it would go out naming no car
+     * (an empty string is not written), so it can be neither read nor commanded.
+     */
+    fun decodeGetUserVehiclesResponse(
+        bytes: ByteArray,
+        previous: (vehicleId: String) -> GravityVehicleSnapshot? = { null }
+    ): List<GravityVehicleSnapshot> {
         val root = parseRawFields(bytes)
-        return root.getSubMessages(1).map { decodeVehicleMessage(it) }
+        return root.getSubMessages(1, limit = MAX_VEHICLES).map { entry ->
+            val decoded = decodeVehicleMessage(entry)
+            val known = previous(decoded.vehicleId) ?: return@map decoded
+            val state = entry.getSubMessage(4)
+                ?: return@map decoded.keepSectionsMissingFrom(EMPTY_FIELDS, battery = null, previous = known)
+            decoded.keepSectionsMissingFrom(state, state.getSubMessage(1), previous = known)
+        }.filter { it.vehicleId.isNotBlank() }
     }
 
     fun encodeGetVehicleStateRequest(vehicleId: String): ByteArray {
@@ -337,8 +449,18 @@ object LucidProtobufCodec {
      * decode as 0%), so any section missing from the response keeps its value from [vehicle].
      */
     fun decodeGetVehicleStateResponse(bytes: ByteArray, vehicle: GravityVehicleSnapshot): GravityVehicleSnapshot {
-        val state = parseRawFields(bytes).getSubMessage(2) ?: return vehicle
+        val response = parseRawFields(bytes)
+        // Older replies can omit the ID. Never relabel an explicitly different vehicle.
+        val returnedId = response.getString(1)
+        if (returnedId.isNotEmpty() && returnedId != vehicle.vehicleId) {
+            throw java.io.IOException("Unexpected vehicle in state response")
+        }
+        val state = response.getSubMessage(2)
+            ?.takeIf { it.varints.isNotEmpty() || it.bytesList.isNotEmpty() }
+            ?: throw java.io.IOException("Missing vehicle state")
+        val battery = state.getSubMessage(1)
         val decoded = decodeVehicleState(
+            battery = battery,
             hasHeatedRearSeats = vehicle.hasHeatedRearSeats,
             hasVentilatedFrontSeats = vehicle.hasVentilatedFrontSeats,
             state = state,
@@ -349,11 +471,12 @@ object LucidProtobufCodec {
             variantName = vehicle.variantName,
             paintColorName = vehicle.paintColorName
         )
-        return decoded.keepSectionsMissingFrom(state, previous = vehicle)
+        return decoded.keepSectionsMissingFrom(state, battery, previous = vehicle)
     }
 
     private fun GravityVehicleSnapshot.keepSectionsMissingFrom(
         state: ProtoFieldMap,
+        battery: ProtoFieldMap?,
         previous: GravityVehicleSnapshot
     ): GravityVehicleSnapshot {
         fun missing(fieldNumber: Int) = state.bytesList[fieldNumber].isNullOrEmpty()
@@ -363,29 +486,39 @@ object LucidProtobufCodec {
         }
         // While the car's battery management is still booting after a wake, the battery block
         // carries placeholder values (255% charge, 655 kWh) rather than being omitted.
-        val rawBatteryPercent = state.getSubMessage(1)?.fixed64s?.get(2)?.lastOrNull()?.let(Double::fromBits)
+        val rawBatteryPercent = battery?.fixed64s?.get(2)?.lastOrNull()?.let(Double::fromBits)
         if (missing(1) || rawBatteryPercent == null || rawBatteryPercent !in 0.0..100.0) {
             merged = merged.copy(
                 batteryPercent = previous.batteryPercent,
                 remainingRangeKm = previous.remainingRangeKm,
                 batteryKwh = previous.batteryKwh,
                 batteryCapacityKwh = previous.batteryCapacityKwh,
-                batteryPreconStatus = previous.batteryPreconStatus
+                batteryPreconStatus = previous.batteryPreconStatus,
+                batteryHealthPercent = previous.batteryHealthPercent,
+                // The values are the previous report's; this one had none.
+                hasBatteryReading = false
             )
         }
-        if (missing(3)) {
-            merged = merged.copy(
-                interiorTempCelsius = previous.interiorTempCelsius,
-                exteriorTempCelsius = previous.exteriorTempCelsius
-            )
-        }
-        // A waking Air briefly reported the cabin at 329.4 °C (shown as 625 °F): keep the last
-        // reading instead of an impossible one.
+        // A report can come without a usable cabin reading: the block left out, or 329.4 °C
+        // (shown as 625 °F) in place of the cabin, seen from a waking Air and from a dozing
+        // Gravity. The last reading bridges that, but only for a minute of the car's own time:
+        // kept without limit it stood on the Climate page as the cabin's temperature long after
+        // the car had stopped reporting one. After that the screen shows "--".
+        val reportMs = if (lastUpdatedMs != 0L) lastUpdatedMs else previous.lastUpdatedMs
+        fun stillHeld(readAtMs: Long) = readAtMs > 0L && reportMs - readAtMs in 0L..CABIN_READING_HOLD_MS
         if (merged.interiorTempCelsius !in PLAUSIBLE_TEMP_C) {
-            merged = merged.copy(interiorTempCelsius = previous.interiorTempCelsius)
+            val held = previous.interiorTempCelsius in PLAUSIBLE_TEMP_C && stillHeld(previous.interiorTempReportedAtMs)
+            merged = merged.copy(
+                interiorTempCelsius = if (held) previous.interiorTempCelsius else Double.NaN,
+                interiorTempReportedAtMs = if (held) previous.interiorTempReportedAtMs else 0L
+            )
         }
         if (merged.exteriorTempCelsius !in PLAUSIBLE_TEMP_C) {
-            merged = merged.copy(exteriorTempCelsius = previous.exteriorTempCelsius)
+            val held = previous.exteriorTempCelsius in PLAUSIBLE_TEMP_C && stillHeld(previous.exteriorTempReportedAtMs)
+            merged = merged.copy(
+                exteriorTempCelsius = if (held) previous.exteriorTempCelsius else Double.NaN,
+                exteriorTempReportedAtMs = if (held) previous.exteriorTempReportedAtMs else 0L
+            )
         }
         if (missing(4)) {
             merged = merged.copy(
@@ -398,11 +531,19 @@ object LucidProtobufCodec {
                 frontRightDoor = previous.frontRightDoor,
                 rearLeftDoor = previous.rearLeftDoor,
                 rearRightDoor = previous.rearRightDoor,
-                windowsOpen = previous.windowsOpen
+                // The values are the previous report's; this one had none.
+                hasBodyReading = false
             )
         }
         if (missing(6)) {
-            merged = merged.copy(odometerKm = previous.odometerKm, softwareVersion = previous.softwareVersion)
+            merged = merged.copy(
+                odometerKm = previous.odometerKm,
+                softwareVersion = previous.softwareVersion,
+                frontLeftTirePressureBar = previous.frontLeftTirePressureBar,
+                frontRightTirePressureBar = previous.frontRightTirePressureBar,
+                rearLeftTirePressureBar = previous.rearLeftTirePressureBar,
+                rearRightTirePressureBar = previous.rearRightTirePressureBar
+            )
         }
         if (missing(8)) {
             merged = merged.copy(
@@ -472,9 +613,9 @@ object LucidProtobufCodec {
         nickname: String,
         model: VehicleModel,
         variantName: String,
-        paintColorName: String
+        paintColorName: String,
+        battery: ProtoFieldMap? = state?.getSubMessage(1)
     ): GravityVehicleSnapshot {
-        val battery = state?.getSubMessage(1)
         val powerStateCode = state?.getInt(2) ?: 0
         val powerState = PowerState.fromProto(powerStateCode)
         val cabin = state?.getSubMessage(3)
@@ -490,12 +631,22 @@ object LucidProtobufCodec {
         }
         val batteryKwh = battery?.getDouble(3) ?: 0.0
         val batteryCapacityKwh = battery?.getDouble(4) ?: 0.0
+        // The same test keepSectionsMissingFrom uses to tell a reading from a placeholder.
+        val hasBatteryReading = battery?.fixed64s?.get(2)?.lastOrNull()?.let(Double::fromBits)
+            ?.let { it in 0.0..100.0 } == true
         val batteryPreconStatus = BatteryPreconStatus.fromProto(battery?.getInt(9) ?: 0)
+        val rawBatteryHealth = battery?.getFloatOrDouble(11, default = Double.NaN)
+            ?.takeIf { !it.isNaN() }
+            ?: battery?.varints?.get(11)?.lastOrNull()?.toDouble()
+            ?: Double.NaN
+        val batteryHealthPercent = rawBatteryHealth
+            .takeIf { it in PLAUSIBLE_BATTERY_HEALTH_PERCENT } ?: Double.NaN
 
-        // Out-of-range readings become NaN ("no reading"): merging a GetVehicleState then keeps
-        // the previous value, and with nothing to keep the screen shows "--".
-        val interiorTempCelsius = (cabin?.getDouble(1) ?: 21.0).takeIf { it in PLAUSIBLE_TEMP_C } ?: Double.NaN
-        val exteriorTempCelsius = (cabin?.getDouble(2) ?: 20.0).takeIf { it in PLAUSIBLE_TEMP_C } ?: Double.NaN
+        // A missing cabin block and out-of-range readings become NaN ("no reading"): merging a
+        // GetVehicleState then keeps the previous value, and with nothing to keep the screen shows
+        // "--" instead of an invented room temperature.
+        val interiorTempCelsius = (cabin?.getDouble(1, ifNotFinite = Double.NaN) ?: Double.NaN).takeIf { it in PLAUSIBLE_TEMP_C } ?: Double.NaN
+        val exteriorTempCelsius = (cabin?.getDouble(2, ifNotFinite = Double.NaN) ?: Double.NaN).takeIf { it in PLAUSIBLE_TEMP_C } ?: Double.NaN
 
         val lockState = LockState.fromProto(body?.getInt(1) ?: 0)
         val frunkState = DoorState.fromProto(body?.getInt(2) ?: 0)
@@ -507,10 +658,38 @@ object LucidProtobufCodec {
         val chargePortState = DoorState.fromProto(body?.getInt(8) ?: 0)
         val walkawayState = WalkawayState.fromProto(body?.getInt(9) ?: 0)
         val windowPositions = body?.getSubMessage(16)
-        val windowsOpen = (body?.getInt(14) ?: 0) == 2 || // ALL_WINDOW_POSITION_OPEN
-            (1..4).any { (windowPositions?.getInt(it) ?: 0) in OPEN_WINDOW_STATUSES }
+        val positions = windowPositions?.let { fields ->
+            (1..4).map { index ->
+                when (fields.getInt(index)) {
+                    1 -> WindowState.CLOSED
+                    in OPEN_WINDOW_STATUSES -> WindowState.OPEN
+                    else -> WindowState.UNKNOWN
+                }
+            }
+        }.orEmpty()
+        // Never inherit confirmation evidence from a previous report.
+        val aggregate = body?.getInt(14)
+        val windowState = when {
+            aggregate == 4 -> WindowState.ERROR
+            positions.contains(WindowState.OPEN) && positions.any { it != WindowState.OPEN } -> WindowState.PARTIAL
+            positions.contains(WindowState.OPEN) || aggregate == 2 -> WindowState.OPEN
+            aggregate == 3 || positions.count { it == WindowState.CLOSED } == 4 -> WindowState.CLOSED
+            else -> WindowState.UNKNOWN
+        }
 
         val odometerKm = chassis?.getDouble(1) ?: 0.0
+        fun ProtoFieldMap?.tirePressureBar(field: Int): Double =
+            (this?.getFloatOrDouble(field, default = Double.NaN) ?: Double.NaN)
+                .takeIf { it in PLAUSIBLE_TIRE_PRESSURE_BAR } ?: Double.NaN
+        val frontLeftTirePressureBar = chassis.tirePressureBar(2)
+        val frontRightTirePressureBar = chassis.tirePressureBar(3)
+        val rearLeftTirePressureBar = chassis.tirePressureBar(4)
+        val rearRightTirePressureBar = chassis.tirePressureBar(5)
+        // Gear and speed say whether the car is being driven. Both are read from this report
+        // alone: an old gear must never vouch for a car that has since driven off.
+        val gearPosition = GearPosition.fromProto(state?.getInt(20) ?: 0)
+        val speedMps = chassis?.fixed64s?.get(29)?.lastOrNull()?.let(Double::fromBits)
+            ?.takeIf { it.isFinite() } ?: Double.NaN
         val softwareVersion = chassis?.getString(16).orEmpty()
 
         val chargeState = ChargeState.fromProto(charging?.getInt(1) ?: 0)
@@ -522,9 +701,9 @@ object LucidProtobufCodec {
         // SetACCurrLimit changes field 29; field 30 stayed at the charger's 80 A.
         val sessionAcCurrentLimitAmps = charging?.getInt(29) ?: 0 // active_session_ac_current_limit
         val acCurrentLimitAmps = charging?.getInt(30) ?: 0 // energy_ac_current_limit
-        val resolvedChargeLimit = if (chargeLimitDouble > 0.0) {
+        val resolvedChargeLimit = if (chargeLimitDouble in 1.0..100.0) {
             chargeLimitDouble.roundToInt()
-        } else if (chargeLimitInt > 0) {
+        } else if (chargeLimitInt in 1..100) {
             chargeLimitInt
         } else {
             80
@@ -592,12 +771,29 @@ object LucidProtobufCodec {
             hasHeatedRearSeats = hasHeatedRearSeats,
             passengerSeatVentMode = passengerSeatVentMode,
             hasVentilatedFrontSeats = hasVentilatedFrontSeats,
-            windowsOpen = windowsOpen,
+            windowState = windowState,
+            windowPositions = windowPositions?.let { fields ->
+                (1..4).map { WindowPosition.fromCode(fields.getInt(it)) }
+            }.orEmpty(),
             odometerKm = odometerKm,
             softwareVersion = softwareVersion,
-            lastUpdatedMs = lastUpdatedMs
+            gearPosition = gearPosition,
+            speedMps = speedMps,
+            frontLeftTirePressureBar = frontLeftTirePressureBar,
+            frontRightTirePressureBar = frontRightTirePressureBar,
+            rearLeftTirePressureBar = rearLeftTirePressureBar,
+            rearRightTirePressureBar = rearRightTirePressureBar,
+            batteryHealthPercent = batteryHealthPercent,
+            lastUpdatedMs = lastUpdatedMs,
+            hasBatteryReading = hasBatteryReading,
+            // The same test keepSectionsMissingFrom uses for a section that was left out.
+            hasBodyReading = !state?.bytesList?.get(4).isNullOrEmpty(),
+            hasChargeLimit = chargeLimitDouble in 1.0..100.0 || chargeLimitInt in 1..100,
+            hasCabinTarget = hvac?.getDouble(13)?.let { it in 15.0..30.0 } == true
         )
     }
+
+    private val EMPTY_FIELDS = ProtoFieldMap(emptyMap(), emptyMap(), emptyMap(), emptyMap())
 
     private fun variantNameFromProto(code: Int): String = when (code) {
         1 -> "Dream Edition"
@@ -688,11 +884,16 @@ object LucidProtobufCodec {
         return writer.toByteArray()
     }
 
+    /**
+     * Every seat field of SeatClimateControlRequest is optional. A level that is null is not
+     * written, and the car keeps that seat as it is: a request made for the passenger's seat must
+     * not carry a level for the driver's that was read a moment earlier and may be out of date.
+     */
     fun encodeSeatClimateControlRequest(
         vehicleId: String,
-        driverHeat: SeatClimateMode,
-        driverVent: SeatClimateMode,
-        passengerHeat: SeatClimateMode,
+        driverHeat: SeatClimateMode?,
+        driverVent: SeatClimateMode?,
+        passengerHeat: SeatClimateMode?,
         /** All three rear seats; null leaves them unchanged. */
         rearHeat: SeatClimateMode? = null,
         /** Null leaves the passenger seat's ventilation unchanged. */
@@ -700,16 +901,22 @@ object LucidProtobufCodec {
     ): ByteArray {
         val writer = ProtoWriter()
         writer.writeStringField(1, vehicleId)
-        writer.writeIntField(2, driverHeat.protoValue) // driver_heat_backrest_zone1
-        writer.writeIntField(3, driverHeat.protoValue) // driver_heat_backrest_zone3
-        writer.writeIntField(4, driverHeat.protoValue) // driver_heat_cushion_zone2
-        writer.writeIntField(5, driverHeat.protoValue) // driver_heat_cushion_zone4
-        writer.writeIntField(6, driverVent.protoValue) // driver_vent_backrest
-        writer.writeIntField(7, driverVent.protoValue) // driver_vent_cushion
-        writer.writeIntField(8, passengerHeat.protoValue) // front_passenger_heat_backrest_zone1
-        writer.writeIntField(9, passengerHeat.protoValue) // front_passenger_heat_backrest_zone3
-        writer.writeIntField(10, passengerHeat.protoValue) // front_passenger_heat_cushion_zone2
-        writer.writeIntField(11, passengerHeat.protoValue) // front_passenger_heat_cushion_zone4
+        if (driverHeat != null) {
+            writer.writeIntField(2, driverHeat.protoValue) // driver_heat_backrest_zone1
+            writer.writeIntField(3, driverHeat.protoValue) // driver_heat_backrest_zone3
+            writer.writeIntField(4, driverHeat.protoValue) // driver_heat_cushion_zone2
+            writer.writeIntField(5, driverHeat.protoValue) // driver_heat_cushion_zone4
+        }
+        if (driverVent != null) {
+            writer.writeIntField(6, driverVent.protoValue) // driver_vent_backrest
+            writer.writeIntField(7, driverVent.protoValue) // driver_vent_cushion
+        }
+        if (passengerHeat != null) {
+            writer.writeIntField(8, passengerHeat.protoValue) // front_passenger_heat_backrest_zone1
+            writer.writeIntField(9, passengerHeat.protoValue) // front_passenger_heat_backrest_zone3
+            writer.writeIntField(10, passengerHeat.protoValue) // front_passenger_heat_cushion_zone2
+            writer.writeIntField(11, passengerHeat.protoValue) // front_passenger_heat_cushion_zone4
+        }
         if (passengerVent != null) {
             writer.writeIntField(12, passengerVent.protoValue) // front_passenger_vent_backrest
             writer.writeIntField(13, passengerVent.protoValue) // front_passenger_vent_cushion
@@ -913,7 +1120,8 @@ object LucidProtobufCodec {
         nickname: String,
         modelCode: Int = 2,
         powerCode: Int = 9,
-        lockCode: Int = 2
+        lockCode: Int = 2,
+        lastUpdatedMs: Long = 1792113000000L
     ): ByteArray {
         val vehicleBytes = buildVehicleProtoBytes(
             vehicleId = vehicleId,
@@ -921,7 +1129,8 @@ object LucidProtobufCodec {
             nickname = nickname,
             modelCode = modelCode,
             powerCode = powerCode,
-            lockCode = lockCode
+            lockCode = lockCode,
+            lastUpdatedMs = lastUpdatedMs
         )
         return ProtoWriter().apply {
             writeBytesField(1, vehicleBytes)
@@ -937,7 +1146,8 @@ object LucidProtobufCodec {
         interiorTempC: Double = 21.0,
         exteriorTempC: Double = 18.0,
         windowStatusCode: Int = 0,
-        acCurrentLimitAmps: Int = 0
+        acCurrentLimitAmps: Int = 0,
+        lastUpdatedMs: Long = 1792113000000L
     ): ByteArray {
         val vehicleBytes = buildVehicleProtoBytes(
             vehicleId = vehicleId,
@@ -950,7 +1160,8 @@ object LucidProtobufCodec {
             interiorTempC = interiorTempC,
             exteriorTempC = exteriorTempC,
             windowStatusCode = windowStatusCode,
-            acCurrentLimitAmps = acCurrentLimitAmps
+            acCurrentLimitAmps = acCurrentLimitAmps,
+            lastUpdatedMs = lastUpdatedMs
         )
         val stateBytes = parseRawFields(vehicleBytes).bytesList.getValue(4).last()
         return ProtoWriter().apply {

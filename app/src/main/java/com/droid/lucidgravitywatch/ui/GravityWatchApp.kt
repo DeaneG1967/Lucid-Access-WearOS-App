@@ -1,5 +1,9 @@
 package com.droid.lucidgravitywatch.ui
 
+import androidx.compose.ui.res.stringResource
+import android.annotation.SuppressLint
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import android.app.Activity
 import android.app.RemoteInput
 import android.view.inputmethod.EditorInfo
@@ -13,11 +17,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,22 +43,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Watch
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,22 +64,36 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.ProgressIndicatorDefaults
+import androidx.wear.compose.material3.Text
 import com.droid.lucidgravitywatch.R
 import com.droid.lucidgravitywatch.model.ChargeState
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.model.ClimateSeat
 import com.droid.lucidgravitywatch.model.SeatClimateKind
+import com.droid.lucidgravitywatch.model.DoorState
 import com.droid.lucidgravitywatch.model.LockState
 import com.droid.lucidgravitywatch.model.LucidRegion
 import com.droid.lucidgravitywatch.model.VehicleModel
@@ -91,39 +108,62 @@ import com.droid.lucidgravitywatch.theme.StealthBorder
 import com.droid.lucidgravitywatch.theme.StealthCard
 import com.droid.lucidgravitywatch.theme.StealthSurface
 import com.droid.lucidgravitywatch.theme.ThermalAmber
+import com.droid.lucidgravitywatch.viewmodel.CommandFeedback
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchUiState
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel
 import com.droid.lucidgravitywatch.viewmodel.WatchPage
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
+/** The system vibration pattern for [feedback]; Android 10 and lower have no confirm/reject. */
+@SuppressLint("InlinedApi") // CONFIRM and REJECT are only returned when sdkInt is 30 or higher
+internal fun hapticConstantFor(feedback: CommandFeedback, sdkInt: Int = Build.VERSION.SDK_INT): Int = when {
+    sdkInt < Build.VERSION_CODES.R ->
+        if (feedback == CommandFeedback.CONFIRMED) HapticFeedbackConstants.VIRTUAL_KEY else HapticFeedbackConstants.LONG_PRESS
+    feedback == CommandFeedback.CONFIRMED -> HapticFeedbackConstants.CONFIRM
+    else -> HapticFeedbackConstants.REJECT
+}
+
 @Composable
 fun GravityWatchApp(viewModel: GravityWatchViewModel) {
     val uiState by viewModel.uiState.collectAsState()
+    // A command's outcome can be felt: the wrist is usually down again before the car answers.
+    val view = LocalView.current
+    LaunchedEffect(viewModel, view) {
+        viewModel.commandFeedback.collect { feedback ->
+            view.performHapticFeedback(hapticConstantFor(feedback))
+        }
+    }
     GravityWatchScreen(
         uiState = uiState,
         onSelectRegion = viewModel::selectRegion,
         onLogin = viewModel::login,
+        onRetryRestore = viewModel::retryRestore,
         onOpenPage = viewModel::openPage,
         onToggleTemperatureUnit = viewModel::toggleTemperatureUnit,
+        onToggleDistanceUnit = viewModel::toggleDistanceUnit,
+        onTogglePressureUnit = viewModel::togglePressureUnit,
+        onToggleScreenLockRequired = viewModel::toggleScreenLockRequired,
+        onTogglePrivacy = viewModel::togglePrivacy,
+        onToggleWakeOnOpen = viewModel::toggleWakeOnOpen,
         onToggleWatchBezelFrame = viewModel::toggleWatchBezelFrame,
         onRefresh = viewModel::refreshVehicles,
         onWakeVehicle = viewModel::wakeVehicle,
-        onToggleLock = viewModel::toggleLock,
-        onToggleFrunk = viewModel::toggleFrunk,
-        onToggleRearTrunk = viewModel::toggleRearTrunk,
-        onToggleChargePort = viewModel::toggleChargePort,
-        onToggleClimatePrecondition = viewModel::toggleClimatePrecondition,
+        onSetLock = viewModel::setLock,
+        onSetFrunkOpen = viewModel::setFrunkOpen,
+        onSetRearTrunkOpen = viewModel::setRearTrunkOpen,
+        onSetChargePortOpen = viewModel::setChargePortOpen,
+        onSetClimate = viewModel::setClimate,
         onSetTargetTemperature = viewModel::setCabinTargetTemperature,
-        onToggleDefrost = viewModel::toggleDefrost,
-        onToggleMaxAc = viewModel::toggleMaxAc,
+        onSetDefrost = viewModel::setDefrost,
+        onSetMaxAc = viewModel::setMaxAc,
         onSetAllWindows = viewModel::setAllWindows,
         onTapSeat = viewModel::tapSeat,
         onTapSteeringWheel = viewModel::tapSteeringWheel,
-        onToggleBatteryPrecon = viewModel::toggleBatteryPreconditioning,
+        onSetBatteryPrecon = viewModel::setBatteryPreconditioning,
         onSetChargeLimit = viewModel::setChargeLimit,
         onSetChargeCurrentLimit = viewModel::setChargeCurrentLimit,
-        onToggleCharging = viewModel::toggleCharging,
+        onSetCharging = viewModel::setCharging,
         onFlashLights = viewModel::flashLights,
         onHonkHorn = viewModel::honkHorn,
         onSelectVehicle = viewModel::selectVehicle,
@@ -138,26 +178,32 @@ fun GravityWatchScreen(
     uiState: GravityWatchUiState,
     onSelectRegion: (LucidRegion) -> Unit,
     onLogin: (String, String, LucidRegion) -> Unit,
+    onRetryRestore: () -> Unit = {},
     onOpenPage: (WatchPage) -> Unit = {},
     onToggleTemperatureUnit: () -> Unit = {},
+    onToggleDistanceUnit: () -> Unit = {},
+    onTogglePressureUnit: () -> Unit = {},
+    onToggleScreenLockRequired: () -> Unit = {},
+    onTogglePrivacy: () -> Unit = {},
+    onToggleWakeOnOpen: () -> Unit = {},
     onToggleWatchBezelFrame: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onWakeVehicle: () -> Unit = {},
-    onToggleLock: () -> Unit = {},
-    onToggleFrunk: () -> Unit = {},
-    onToggleRearTrunk: () -> Unit = {},
-    onToggleChargePort: () -> Unit = {},
-    onToggleClimatePrecondition: () -> Unit = {},
+    onSetLock: (LockState) -> Unit = {},
+    onSetFrunkOpen: (Boolean) -> Unit = {},
+    onSetRearTrunkOpen: (Boolean) -> Unit = {},
+    onSetChargePortOpen: (Boolean) -> Unit = {},
+    onSetClimate: (Boolean) -> Unit = {},
     onSetTargetTemperature: (Double) -> Unit = {},
-    onToggleDefrost: () -> Unit = {},
-    onToggleMaxAc: () -> Unit = {},
+    onSetDefrost: (Boolean) -> Unit = {},
+    onSetMaxAc: (Boolean) -> Unit = {},
     onSetAllWindows: (Boolean) -> Unit = {},
     onTapSeat: (ClimateSeat, SeatClimateKind) -> Unit = { _, _ -> },
     onTapSteeringWheel: () -> Unit = {},
-    onToggleBatteryPrecon: () -> Unit = {},
+    onSetBatteryPrecon: (Boolean) -> Unit = {},
     onSetChargeLimit: (Int) -> Unit = {},
     onSetChargeCurrentLimit: (Int) -> Unit = {},
-    onToggleCharging: () -> Unit = {},
+    onSetCharging: (Boolean) -> Unit = {},
     onFlashLights: () -> Unit = {},
     onHonkHorn: () -> Unit = {},
     onSelectVehicle: (String) -> Unit = {},
@@ -172,7 +218,7 @@ fun GravityWatchScreen(
         contentAlignment = Alignment.Center
     ) {
         val isLargeDisplay = maxWidth > 320.dp && maxHeight > 320.dp
-        var selectedWatchSizeDp by rememberSaveable { mutableStateOf(227) }
+        var selectedWatchSizeDp by rememberSaveable { mutableIntStateOf(227) }
 
         Column(
             modifier = Modifier
@@ -214,7 +260,18 @@ fun GravityWatchScreen(
             ) {
                 val activeVehicle = uiState.activeVehicle
 
-                if (!uiState.isAuthenticated) {
+                if (uiState.isRestoringSession) {
+                    CircularProgressIndicator(colors = progressColors())
+                } else if (uiState.restoreUnavailable) {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(stringResource(R.string.ready_busy), color = Color.White, textAlign = TextAlign.Center)
+                        SmallChipButton(stringResource(R.string.ready_retry), false, onRetryRestore, "restore_retry")
+                    }
+                } else if (!uiState.isAuthenticated) {
                     LucidWatchLoginView(
                         uiState = uiState,
                         onSelectRegion = onSelectRegion,
@@ -226,31 +283,33 @@ fun GravityWatchScreen(
                         onSelectVehicle = onSelectVehicle,
                         onCancel = onCancelVehicleSelection
                     )
-                } else {
+                } else key(activeVehicle?.vehicleId) {
+                    // A confirmation or edit belongs to the car that opened it.
                     val dashboard: @Composable () -> Unit = {
                         SimplifiedWatchDashboard(
                             uiState = uiState,
                             vehicle = activeVehicle,
                             onRefresh = onRefresh,
+                            onWakeVehicle = onWakeVehicle,
                             onOpenVehicleSelector = onOpenVehicleSelector,
-                            onToggleFrunk = onToggleFrunk,
-                            onToggleLock = onToggleLock,
-                            onToggleRearTrunk = onToggleRearTrunk,
+                            onSetFrunkOpen = onSetFrunkOpen,
+                            onSetLock = onSetLock,
+                            onSetRearTrunkOpen = onSetRearTrunkOpen,
                             onOpenPage = onOpenPage,
                             onLogout = onLogout
                         )
                     }
                     // Drill-down pages need a vehicle; without one the dashboard shows its
-                    // "Contacting Cloud..." state instead.
+                    // stringResource(R.string.ui_contacting_cloud) state instead.
                     val page = if (activeVehicle == null) WatchPage.HOME else uiState.currentPage
                     val climatePage: @Composable () -> Unit = {
                         ClimatePage(
                             uiState = uiState,
                             vehicle = activeVehicle!!,
-                            onToggleClimate = onToggleClimatePrecondition,
+                            onSetClimate = onSetClimate,
                             onSetTargetTemperature = onSetTargetTemperature,
-                            onToggleDefrost = onToggleDefrost,
-                            onToggleMaxAc = onToggleMaxAc,
+                            onSetDefrost = onSetDefrost,
+                            onSetMaxAc = onSetMaxAc,
                             onSetAllWindows = onSetAllWindows,
                             onOpenPage = onOpenPage,
                             onToggleTemperatureUnit = onToggleTemperatureUnit
@@ -278,13 +337,24 @@ fun GravityWatchScreen(
                                     vehicle = activeVehicle!!,
                                     onSetChargeLimit = onSetChargeLimit,
                                     onSetChargeCurrentLimit = onSetChargeCurrentLimit,
-                                    onToggleCharging = onToggleCharging,
-                                    onToggleChargePort = onToggleChargePort
+                                    onSetCharging = onSetCharging,
+                                    onSetChargePortOpen = onSetChargePortOpen
                                 )
                                 WatchPage.FLONK -> FlonkPage(
                                     uiState = uiState,
                                     onHonkHorn = onHonkHorn,
                                     onFlashLights = onFlashLights
+                                )
+                                WatchPage.SETTINGS -> SettingsPage(
+                                    uiState = uiState,
+                                    onSetBatteryPrecon = onSetBatteryPrecon,
+                                    onToggleTemperatureUnit = onToggleTemperatureUnit,
+                                    onToggleDistanceUnit = onToggleDistanceUnit,
+                                    onTogglePressureUnit = onTogglePressureUnit,
+                                    onToggleScreenLockRequired = onToggleScreenLockRequired,
+                                    onTogglePrivacy = onTogglePrivacy,
+                                    onToggleWakeOnOpen = onToggleWakeOnOpen,
+                                    onLogout = onLogout
                                 )
                                 WatchPage.HOME -> Unit
                             }
@@ -332,33 +402,33 @@ private fun HostCompanionTopBar(
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (uiState.watchBezelFrameEnabled) {
                 SmallChipButton(
-                    label = "Small",
+                    label = stringResource(R.string.ui_small),
                     active = selectedWatchSizeDp == 192,
                     onClick = { onSelectWatchSizeDp(192) },
                     testTag = "watch_size_small_button"
                 )
                 SmallChipButton(
-                    label = "Medium",
+                    label = stringResource(R.string.ui_medium),
                     active = selectedWatchSizeDp == 213,
                     onClick = { onSelectWatchSizeDp(213) },
                     testTag = "watch_size_medium_button"
                 )
                 SmallChipButton(
-                    label = "Large",
+                    label = stringResource(R.string.ui_large),
                     active = selectedWatchSizeDp == 227,
                     onClick = { onSelectWatchSizeDp(227) },
                     testTag = "watch_size_large_button"
                 )
             }
             SmallChipButton(
-                label = if (uiState.watchBezelFrameEnabled) "Round Watch" else "Expanded",
+                label = if (uiState.watchBezelFrameEnabled) stringResource(R.string.ui_round_watch) else stringResource(R.string.ui_expanded),
                 active = uiState.watchBezelFrameEnabled,
                 onClick = onToggleWatchBezelFrame,
                 testTag = "bezel_toggle_button"
             )
             if (uiState.isAuthenticated) {
                 SmallChipButton(
-                    label = "Sign Out",
+                    label = stringResource(R.string.ui_sign_out),
                     active = false,
                     onClick = onLogout,
                     testTag = "vehicle_logout_button"
@@ -375,7 +445,6 @@ private fun LucidWatchLoginView(
     onLogin: (String, String, LucidRegion) -> Unit
 ) {
     var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
     var isPasswordStep by rememberSaveable { mutableStateOf(false) }
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -389,19 +458,18 @@ private fun LucidWatchLoginView(
             pageKey = "login_password",
             onBack = backToEmail,
             background = {
-                LoginForm(uiState, false, email, password, localError, onSelectRegion, {}, {}, {})
+                LoginForm(uiState, false, email, localError, onSelectRegion, {}, {}, {}, scrollsWithCrown = false)
             }
         ) {
             LoginForm(
                 uiState = uiState,
                 showPassword = true,
                 email = email,
-                password = password,
                 localError = localError,
                 onSelectRegion = onSelectRegion,
                 onEmailEntered = {},
                 onPasswordEntered = { entered ->
-                    password = entered.replace("\n", "")
+                    val password = entered.replace("\n", "")
                     if (!uiState.isLoading) {
                         if (password.isEmpty()) {
                             localError = "Enter your Lucid account password"
@@ -419,7 +487,6 @@ private fun LucidWatchLoginView(
             uiState = uiState,
             showPassword = false,
             email = email,
-            password = password,
             localError = localError,
             onSelectRegion = onSelectRegion,
             onEmailEntered = { entered ->
@@ -443,17 +510,21 @@ private fun LoginForm(
     uiState: GravityWatchUiState,
     showPassword: Boolean,
     email: String,
-    password: String,
     localError: String?,
     onSelectRegion: (LucidRegion) -> Unit,
     onEmailEntered: (String) -> Unit,
     onPasswordEntered: (String) -> Unit,
-    onEditEmail: () -> Unit
+    onEditEmail: () -> Unit,
+    /** False for the copy drawn behind a swipe: only the page in front takes the crown. */
+    scrollsWithCrown: Boolean = true
 ) {
+    val scrollState = rememberScrollState()
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            // On a small screen the notice is below the fold: the crown or bezel reaches it too.
+            .then(if (scrollsWithCrown) Modifier.rotaryScroll(scrollState) else Modifier)
+            .verticalScroll(scrollState)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -488,10 +559,9 @@ private fun LoginForm(
             // Wear keyboards run full-screen; a phone-style TextField loses sync with them,
             // so text entry goes through the system RemoteInput activity instead.
             WatchTextEntryField(
-                label = "Lucid account email",
+                label = stringResource(R.string.ui_lucid_account_email),
                 value = email,
                 inputKey = LOGIN_EMAIL_INPUT_KEY,
-                masked = false,
                 testTag = "login_email_input",
                 onValueEntered = onEmailEntered
             )
@@ -500,9 +570,10 @@ private fun LoginForm(
             if (!displayedError.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = displayedError,
+                    text = statusText(displayedError),
                     color = CrimsonAlert,
                     fontSize = 10.sp,
+                    lineHeight = 12.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.testTag("login_error_text")
                 )
@@ -520,10 +591,10 @@ private fun LoginForm(
                     .testTag("login_email_summary")
             )
             WatchTextEntryField(
-                label = "Lucid account password",
-                value = password,
+                label = stringResource(R.string.ui_lucid_account_password),
+                value = if (uiState.isLoading) stringResource(R.string.ui_signing_in) else "",
                 inputKey = LOGIN_PASSWORD_INPUT_KEY,
-                masked = true,
+                enabled = !uiState.isLoading,
                 testTag = "login_password_input",
                 onValueEntered = onPasswordEntered
             )
@@ -532,8 +603,8 @@ private fun LoginForm(
                 Spacer(modifier = Modifier.height(6.dp))
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = EurekaGold
+                    colors = progressColors(),
+                    strokeWidth = 2.dp
                 )
             }
 
@@ -541,16 +612,55 @@ private fun LoginForm(
             if (!displayedError.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = displayedError,
+                    text = statusText(displayedError),
                     color = CrimsonAlert,
                     fontSize = 10.sp,
+                    lineHeight = 12.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.testTag("login_error_text")
                 )
             }
         }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.sign_in_notice),
+            color = LucidSilver,
+            fontSize = 8.5.sp,
+            lineHeight = 10.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                // Room below, so the last line can be scrolled clear of the round corner when an
+                // error message has pushed the notice down.
+                .testTag("login_notice")
+                .padding(bottom = 30.dp)
+                .widthIn(max = 150.dp)
+        )
     }
 }
+
+/**
+ * This text size with the system's text scaling limited to [maxScale]. For text inside fixed
+ * geometry (the home dial, the pills): there larger text cannot reflow, it is cut or hidden.
+ * Scrolling pages keep the full system text size.
+ */
+@Composable
+internal fun TextUnit.atMostScaled(maxScale: Float): TextUnit {
+    val density = LocalDensity.current
+    if (density.fontScale <= maxScale) return this
+    // Through pixels, not by dividing: Android scales large text less than small text.
+    val limitPx = value * density.density * maxScale
+    val size = this
+    return with(density) { if (size.toPx() <= limitPx) size else limitPx.toSp() }
+}
+
+/** Shown before sign-in, so nobody signs in without having been told. See the README Disclaimer. */
+internal const val SIGN_IN_NOTICE =
+    "Unofficial app, not affiliated with Lucid. No warranty. By signing in you accept that you use it at your own risk."
+
+/** The same notice for the Details page, where it stays readable after sign-in. */
+internal const val ABOUT_NOTICE =
+    "Unofficial app, not affiliated with Lucid. Provided as is, with no warranty. You use it at your own risk."
 
 internal const val LOGIN_EMAIL_INPUT_KEY = "lucid_login_email"
 internal const val LOGIN_PASSWORD_INPUT_KEY = "lucid_login_password"
@@ -560,10 +670,11 @@ private fun WatchTextEntryField(
     label: String,
     value: String,
     inputKey: String,
-    masked: Boolean,
+    enabled: Boolean = true,
     testTag: String,
     onValueEntered: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -581,7 +692,7 @@ private fun WatchTextEntryField(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .border(1.dp, StealthBorder, RoundedCornerShape(12.dp))
-            .clickable {
+            .clickable(enabled = enabled) {
                 val remoteInput = RemoteInput.Builder(inputKey)
                     .setLabel(label)
                     .wearableExtender {
@@ -591,18 +702,15 @@ private fun WatchTextEntryField(
                     .build()
                 val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
                 RemoteInputIntentHelper.putRemoteInputsExtra(intent, listOf(remoteInput))
-                launcher.launch(intent)
+                // The password is typed there: only the watch's own text entry screen gets it.
+                launcher.launch(intent.onlyForSystemTextEntry(context))
             }
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag(testTag)
     ) {
         Text(text = label, color = LucidSilver, fontSize = 10.sp)
         Text(
-            text = when {
-                value.isEmpty() -> "Tap to enter"
-                masked -> "•".repeat(value.length)
-                else -> value
-            },
+            text = value.ifEmpty { stringResource(R.string.ui_tap_to_enter) },
             color = if (value.isEmpty()) LucidSilver else LucidPlatinum,
             fontSize = 13.sp,
             maxLines = 1,
@@ -611,10 +719,16 @@ private fun WatchTextEntryField(
     }
 }
 
-private enum class PendingConfirmationAction {
-    FRUNK,
-    UNLOCK,
-    TRUNK
+/**
+ * What the user is being asked to confirm. Each value names the exact command, so "Yes" always
+ * sends what the question said, even if the car's state changes while it is on screen.
+ */
+private enum class PendingConfirmationAction(val prompt: Int, val opens: Boolean) {
+    OPEN_FRUNK(R.string.open_frunk, opens = true),
+    CLOSE_FRUNK(R.string.close_frunk, opens = false),
+    UNLOCK(R.string.unlock, opens = true),
+    OPEN_TRUNK(R.string.open_trunk, opens = true),
+    CLOSE_TRUNK(R.string.close_trunk, opens = false)
 }
 
 /**
@@ -632,10 +746,11 @@ private fun SimplifiedWatchDashboard(
     uiState: GravityWatchUiState,
     vehicle: GravityVehicleSnapshot?,
     onRefresh: () -> Unit,
+    onWakeVehicle: () -> Unit,
     onOpenVehicleSelector: () -> Unit,
-    onToggleFrunk: () -> Unit,
-    onToggleLock: () -> Unit,
-    onToggleRearTrunk: () -> Unit,
+    onSetFrunkOpen: (Boolean) -> Unit,
+    onSetLock: (LockState) -> Unit,
+    onSetRearTrunkOpen: (Boolean) -> Unit,
     onOpenPage: (WatchPage) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -652,38 +767,56 @@ private fun SimplifiedWatchDashboard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            // Say why there is no car to show: the fetch failed, the account has none, or it is
+            // still being fetched.
+            val failure = uiState.errorMessage
+            val noCar = failure == null && uiState.hasFreshTelemetry && uiState.vehicles.isEmpty() &&
+                !uiState.isLoading
             Text(
-                text = "Contacting Cloud...",
-                color = LucidSilver,
+                text = failure?.let { statusText(it) }
+                    ?: if (noCar) stringResource(R.string.ui_no_car_on_this_lucid_account) else stringResource(R.string.ui_contacting_cloud),
+                color = if (failure != null && !uiState.isRateLimited) CrimsonAlert else LucidSilver,
                 fontSize = 13.2.sp,
-                textAlign = TextAlign.Center
+                lineHeight = 17.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("empty_status_text")
             )
-            if (showEmptyActions) {
+            if (showEmptyActions || failure != null || noCar) {
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SideBySideOrStacked(gap = 8.dp) {
                     SmallChipButton(
-                        label = "Refresh",
+                        label = stringResource(R.string.ui_refresh),
                         active = true,
                         onClick = onRefresh,
                         testTag = "empty_refresh_button",
                         activeColor = Color.White
                     )
-                    SmallChipButton("Sign Out", false, onLogout, "empty_logout_button")
+                    SmallChipButton(stringResource(R.string.ui_sign_out), false, onLogout, "empty_logout_button")
                 }
             }
         }
         return
     }
 
-    var pendingConfirmation by rememberSaveable { mutableStateOf<PendingConfirmationAction?>(null) }
+    // Not saved state, and gone when the watch is no longer looked at: a question left open must
+    // not be there for whoever raises the wrist next, or after the app was restarted.
+    var pendingConfirmation by remember(uiState.promptEpoch) { mutableStateOf<PendingConfirmationAction?>(null) }
 
     val isLocked = vehicle.lockState == LockState.LOCKED
     val chargePercent = vehicle.batteryPercent.roundToInt().coerceIn(0, 100)
     val isCharging = vehicle.chargeState.isActivelyCharging
-    // Controls stay frozen until the car is awake and its state is confirmed by Lucid Cloud
+    // Controls stay frozen until the car is awake, its state is confirmed by Lucid Cloud,
+    // and both frunk and trunk have reported known states.
     val controlsLockedReason = uiState.controlsLockedReason
-    val controlsEnabled = controlsLockedReason == null
-    if (!controlsEnabled && pendingConfirmation != null) {
+    val hatchesUnknown = vehicle.frunkState == DoorState.UNKNOWN || vehicle.rearTrunkState == DoorState.UNKNOWN
+    val controlsEnabled = controlsLockedReason == null && !hatchesUnknown
+    // The car is being driven, or has gone silent and may be: nothing that opens it is offered.
+    val drivingHazard = uiState.drivingHazardReason
+    val mayOpen = controlsEnabled && drivingHazard == null
+    if (pendingConfirmation != null && (!controlsEnabled || (!mayOpen && pendingConfirmation?.opens == true))) {
+        // Also a question asked while the car stood still: it must not be answered once it moves.
         pendingConfirmation = null
     }
 
@@ -694,17 +827,38 @@ private fun SimplifiedWatchDashboard(
     ) {
         val twentyPixelsInDp = with(LocalDensity.current) { 20f.toDp() }
         val topHeaderPadding = maxHeight * 0.05f
+        // The dial is fixed geometry. On a 192 dp screen there are about 21 dp between the charge
+        // level and the buttons, so text there may not grow, and a two-line error is set smaller.
+        val shortScreen = maxHeight < 210.dp
+        val dialTextScale = if (shortScreen) 1f else 1.1f
 
-        val batteryIconTint = when {
-            chargePercent <= 20 -> Color(0xFFFFEA00)
-            chargePercent >= 80 -> AuroraGreen
-            else -> Color.White
+        val batteryIconTint = if (!vehicle.hasBatteryReading) {
+            LucidSilver
+        } else {
+            batteryLevelColor(chargePercent)
         }
         val powerColor = mainScreenChargingPowerColor(vehicle)
         val boltTint = if (vehicle.chargeState == ChargeState.EVSE_NOT_READY) {
             CrimsonAlert
         } else {
             powerColor
+        }
+
+        // The demo looks like the real thing and its commands "work": say that it is not, at
+        // the very top, whatever else the screen shows.
+        if (uiState.isDemoSession) {
+            Text(
+                text = stringResource(R.string.demo_marker),
+                color = ThermalAmber,
+                fontSize = 8.sp.atMostScaled(1f),
+                lineHeight = 8.sp.atMostScaled(1f),
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 2.dp)
+                    .testTag("demo_marker")
+            )
         }
 
         // Top Section: Current Charge Level & Vehicle Name moved down by 5% of screen vertical height
@@ -715,13 +869,28 @@ private fun SimplifiedWatchDashboard(
                 .padding(top = topHeaderPadding)
                 .testTag("charge_level_header")
         ) {
+            // Tapping the battery level opens the details page (car details, units, sign-out). It is a plain tap target
+            // rather than Modifier.clickable so the readouts inside stay separate nodes, and it
+            // works whatever state the car or the controls are in.
+            val settingsLabel = stringResource(R.string.ready_settings)
+            val openSettings by rememberUpdatedState { onOpenPage(WatchPage.SETTINGS) }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .pointerInput(Unit) { detectTapGestures(onTap = { openSettings() }) }
+                    .semantics {
+                        role = Role.Button
+                        onClick(label = settingsLabel) {
+                            openSettings()
+                            true
+                        }
+                    }
+                    .testTag("settings_entry")
             ) {
                 Icon(
                     imageVector = if (isCharging) Icons.Default.BatteryChargingFull else Icons.Default.BatteryFull,
-                    contentDescription = "Battery Charge",
+                    contentDescription = stringResource(R.string.ui_battery_charge),
                     tint = batteryIconTint,
                     modifier = Modifier
                         .size(24.dp)
@@ -729,18 +898,30 @@ private fun SimplifiedWatchDashboard(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "$chargePercent%",
+                    text = if (vehicle.hasBatteryReading) "$chargePercent%" else "--",
                     color = Color.White,
-                    fontSize = 28.8.sp,
-                    lineHeight = 28.8.sp,
+                    fontSize = 28.8.sp.atMostScaled(dialTextScale),
+                    lineHeight = 28.8.sp.atMostScaled(dialTextScale),
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.testTag("charge_level_text")
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = null,
+                    tint = LucidSilver,
+                    modifier = Modifier.size(14.dp)
                 )
             }
             val showChargingPower = vehicle.chargeState.isCablePluggedIn ||
                 vehicle.chargeRateKw > 0.1 ||
                 vehicle.chargeRateKw < -0.1
-            val statusLine = uiState.errorMessage ?: controlsLockedReason
+            // A door left open has no sign of its own here (the frunk and the trunk have their
+            // rings), and the lock icon alone would pass for a car that is shut. It is said on
+            // this line when there is nothing more pressing to say, in place of the charging
+            // power or the car's name.
+            val openDoors = openDoorsText(vehicle)
+            val statusLine = uiState.errorMessage ?: controlsLockedReason ?: drivingHazard ?: openDoors
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = if (statusLine == null && showChargingPower) {
@@ -754,24 +935,56 @@ private fun SimplifiedWatchDashboard(
                     Spacer(modifier = Modifier.width(4.dp))
                 }
                 if (statusLine != null) {
+                    // "Car asleep" with nothing waking the car is a button: tap to wake it.
+                    val offerWake = uiState.errorMessage == null && controlsLockedReason != null &&
+                        uiState.canWakeManually
+                    // A car sleeps for hours, and its "asleep" line would keep an open door off
+                    // this screen for as long: the doors get a line of their own above it.
+                    val doorsAboveWake = openDoors.takeIf { offerWake }
+                    val twoLines = uiState.errorMessage != null || doorsAboveWake != null ||
+                        statusLine == GravityWatchViewModel.AMBIENT_MESSAGE
+                    val smallError = shortScreen && twoLines
+                    val wakeText = if (offerWake) stringResource(R.string.tap_wake, statusText(statusLine)) else null
                     Text(
-                        text = statusLine,
+                        text = when {
+                            wakeText == null -> statusText(statusLine)
+                            doorsAboveWake != null -> statusText(doorsAboveWake) + "\n" + wakeText
+                            else -> wakeText
+                        },
                         color = if (uiState.errorMessage != null && !uiState.isRateLimited) {
                             CrimsonAlert
                         } else {
                             Color(0xFFFFEA00)
                         },
-                        fontSize = 11.sp,
-                        lineHeight = 12.sp,
+                        fontSize = (if (smallError) 9.5.sp else 11.sp).atMostScaled(dialTextScale),
+                        lineHeight = (if (smallError) 9.5.sp else 12.sp).atMostScaled(dialTextScale),
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        // An error needs its cause, which is at the end: give it a second line.
+                        maxLines = if (twoLines) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier
-                            .offset(y = 2.dp)
+                            .offset(y = if (smallError) (-2).dp else 2.dp)
                             .widthIn(max = 150.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .then(
+                                if (offerWake) {
+                                    Modifier.clickable(onClickLabel = stringResource(R.string.ui_wake_car), onClick = onWakeVehicle)
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .testTag("vehicle_status_text")
                     )
                 } else if (showChargingPower) {
+                    if (uiState.hasMultipleVehicles) {
+                        Text(
+                            vehicle.nickname, color = LucidSilver, fontSize = 10.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 44.dp).clickable(onClick = onOpenVehicleSelector)
+                                .testTag("charging_vehicle")
+                        )
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
@@ -779,7 +992,7 @@ private fun SimplifiedWatchDashboard(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Bolt,
-                            contentDescription = "Charging Power",
+                            contentDescription = stringResource(R.string.ui_charging_power),
                             tint = boltTint,
                             modifier = Modifier
                                 .size(16.8.dp)
@@ -787,10 +1000,10 @@ private fun SimplifiedWatchDashboard(
                         )
                         Spacer(modifier = Modifier.width(2.dp))
                         Text(
-                            text = formatMainScreenChargingPower(vehicle),
+                            text = localizedChargingPower(vehicle),
                             color = powerColor,
-                            fontSize = 12.sp,
-                            lineHeight = 12.sp,
+                            fontSize = 12.sp.atMostScaled(dialTextScale),
+                            lineHeight = 12.sp.atMostScaled(dialTextScale),
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -803,13 +1016,24 @@ private fun SimplifiedWatchDashboard(
                     Text(
                         text = vehicle.nickname.uppercase(),
                         color = LucidSilver,
-                        fontSize = 12.sp,
-                        lineHeight = 12.sp,
+                        fontSize = 12.sp.atMostScaled(dialTextScale),
+                        lineHeight = 12.sp.atMostScaled(dialTextScale),
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .offset(y = 2.dp)
+                            .then(
+                                if (uiState.hasMultipleVehicles) {
+                                    Modifier.clickable(
+                                        onClickLabel = stringResource(R.string.ui_choose_vehicle),
+                                        role = Role.Button,
+                                        onClick = onOpenVehicleSelector
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .testTag("vehicle_nickname_text")
                     )
                 }
@@ -828,40 +1052,60 @@ private fun SimplifiedWatchDashboard(
             // 1. Frunk Icon Button (matches lock/unlock icon color/line weight and yellow ring when open; original when closed)
             ControlIconButton(
                 drawableRes = frunkIconRes(vehicle.model, vehicle.frunkState.isOpen),
-                contentDesc = "Frunk Open Button",
+                contentDesc = if (vehicle.frunkState == DoorState.UNKNOWN) stringResource(R.string.ready_unknown_frunk)
+                    else if (vehicle.frunkState.isOpen) stringResource(R.string.ui_frunk_open_tap_to_close) else stringResource(R.string.ui_frunk_closed_tap_to_open),
                 isActive = vehicle.frunkState.isOpen,
                 isPrimaryCenter = false,
                 activeColor = Color(0xFFFFEA00),
-                onClick = { pendingConfirmation = PendingConfirmationAction.FRUNK },
-                enabled = controlsEnabled,
+                onClick = {
+                    pendingConfirmation = if (vehicle.frunkState.isOpen) {
+                        PendingConfirmationAction.CLOSE_FRUNK
+                    } else {
+                        PendingConfirmationAction.OPEN_FRUNK
+                    }
+                },
+                enabled = (if (vehicle.frunkState.isOpen) controlsEnabled else mayOpen) && vehicle.frunkState != DoorState.UNKNOWN,
                 testTag = "overview_frunk_button"
             )
 
             // 2. Door Lock / Unlock Icon Button (yellow ring when unlocked, blank ring when locked)
             ControlIconButton(
                 drawableRes = if (isLocked) R.drawable.lock_24px else R.drawable.lock_open_24px,
-                contentDesc = if (isLocked) "Doors Locked - Tap to Unlock" else "Doors Unlocked - Tap to Lock",
+                unknown = vehicle.lockState == LockState.UNKNOWN,
+                contentDesc = if (vehicle.lockState == LockState.UNKNOWN) stringResource(R.string.ready_unknown_lock)
+                    // "Locked" is not the whole story while a door, the frunk or the trunk is open.
+                    else if (isLocked) stringResource(R.string.ui_doors_locked_tap_to_unlock) +
+                        (vehicle.openClosuresText?.let { ". " + statusText(it) } ?: "")
+                    else stringResource(R.string.ui_doors_unlocked_tap_to_lock),
                 isActive = !isLocked,
                 isPrimaryCenter = true,
                 activeColor = Color(0xFFFFEA00),
                 inactiveColor = Color.Transparent,
                 onClick = {
                     // Locking is a single tap; unlocking asks first to avoid accidental unlocks.
-                    if (isLocked) pendingConfirmation = PendingConfirmationAction.UNLOCK else onToggleLock()
+                    // With no reading of the lock ("?") a tap locks: that can only make the car safer.
+                    if (isLocked) pendingConfirmation = PendingConfirmationAction.UNLOCK else onSetLock(LockState.LOCKED)
                 },
-                enabled = controlsEnabled,
+                enabled = (if (isLocked) mayOpen else controlsEnabled) && !vehicle.isInMotion,
                 testTag = "primary_lock_toggle_button"
             )
 
             // 3. Trunk Icon Button (matches lock/unlock icon color/line weight and yellow ring when open; original when closed)
             ControlIconButton(
                 drawableRes = trunkIconRes(vehicle.model, vehicle.rearTrunkState.isOpen),
-                contentDesc = "Trunk Open Button",
+                contentDesc = if (vehicle.rearTrunkState == DoorState.UNKNOWN) stringResource(R.string.ready_unknown_trunk)
+                    else if (vehicle.rearTrunkState.isOpen) stringResource(R.string.ui_trunk_open_tap_to_close) else stringResource(R.string.ui_trunk_closed_tap_to_open),
                 isActive = vehicle.rearTrunkState.isOpen,
                 isPrimaryCenter = false,
                 activeColor = Color(0xFFFFEA00),
-                onClick = { pendingConfirmation = PendingConfirmationAction.TRUNK },
-                enabled = controlsEnabled,
+                onClick = {
+                    pendingConfirmation = if (vehicle.rearTrunkState.isOpen) {
+                        PendingConfirmationAction.CLOSE_TRUNK
+                    } else {
+                        PendingConfirmationAction.OPEN_TRUNK
+                    }
+                },
+                enabled = (if (vehicle.rearTrunkState.isOpen) controlsEnabled else mayOpen) && vehicle.rearTrunkState != DoorState.UNKNOWN,
                 testTag = "overview_trunk_button"
             )
         }
@@ -898,7 +1142,7 @@ private fun SimplifiedWatchDashboard(
             }
             DrilldownNavButton(
                 icon = R.drawable.nav_ev_station_24px,
-                contentDesc = "Charging",
+                contentDesc = stringResource(R.string.ui_charging),
                 isActive = chargingRingVisible,
                 activeColor = powerColor,
                 onClick = { onOpenPage(WatchPage.CHARGING) },
@@ -917,11 +1161,11 @@ private fun SimplifiedWatchDashboard(
             )
             DrilldownNavButton(
                 icon = R.drawable.nav_campaign_24px,
-                contentDesc = "Flash and Honk",
+                contentDesc = stringResource(R.string.ui_flash_and_honk),
                 isActive = false,
                 activeColor = EurekaGold,
                 onClick = { onOpenPage(WatchPage.FLONK) },
-                enabled = controlsEnabled,
+                enabled = controlsEnabled && !vehicle.isInMotion,
                 testTag = "nav_flonk_button",
                 modifier = Modifier.padding(bottom = 10.dp)
             )
@@ -936,7 +1180,7 @@ private fun SimplifiedWatchDashboard(
                     .size(6.dp)
                     .clip(CircleShape)
                     .background(Color(0xFFFFEA00))
-                    .semantics { contentDescription = "Polling Lucid API" }
+                    .spokenLabel(stringResource(R.string.ready_poll))
                     .testTag("polling_indicator_dot")
             )
         }
@@ -945,18 +1189,17 @@ private fun SimplifiedWatchDashboard(
         val activeConfirmation = pendingConfirmation
         if (activeConfirmation != null) {
             ConfirmationOverlay(
-                prompt = when (activeConfirmation) {
-                    PendingConfirmationAction.FRUNK -> if (vehicle.frunkState.isOpen) "Close Frunk?" else "Open Frunk?"
-                    PendingConfirmationAction.UNLOCK -> "Unlock Doors?"
-                    PendingConfirmationAction.TRUNK -> if (vehicle.rearTrunkState.isOpen) "Close Trunk?" else "Open Trunk?"
-                },
+                vehicleName = vehicle.nickname,
+                prompt = stringResource(activeConfirmation.prompt),
                 onCancel = { pendingConfirmation = null },
                 onConfirm = {
                     pendingConfirmation = null
                     when (activeConfirmation) {
-                        PendingConfirmationAction.FRUNK -> onToggleFrunk()
-                        PendingConfirmationAction.UNLOCK -> onToggleLock()
-                        PendingConfirmationAction.TRUNK -> onToggleRearTrunk()
+                        PendingConfirmationAction.OPEN_FRUNK -> onSetFrunkOpen(true)
+                        PendingConfirmationAction.CLOSE_FRUNK -> onSetFrunkOpen(false)
+                        PendingConfirmationAction.UNLOCK -> onSetLock(LockState.UNLOCKED)
+                        PendingConfirmationAction.OPEN_TRUNK -> onSetRearTrunkOpen(true)
+                        PendingConfirmationAction.CLOSE_TRUNK -> onSetRearTrunkOpen(false)
                     }
                 }
             )
@@ -972,9 +1215,9 @@ private fun DrilldownNavButton(
     isActive: Boolean,
     activeColor: Color,
     onClick: () -> Unit,
-    enabled: Boolean = true,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     key(isActive, enabled) {
         Box(
@@ -984,7 +1227,7 @@ private fun DrilldownNavButton(
                 .background(Color(0xFF181818))
                 .border(if (isActive) 2.dp else 1.dp, if (isActive) activeColor else StealthBorder, CircleShape)
                 .alpha(if (enabled) 1f else 0.35f)
-                .clickable(enabled = enabled, onClick = onClick)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = contentDesc }
                 .testTag(testTag),
             contentAlignment = Alignment.Center
@@ -1036,6 +1279,14 @@ internal fun mainScreenChargingPowerColor(vehicle: GravityVehicleSnapshot): Colo
  *   `"<kW> kW · Xh Ym left"` when hours > 0, or `"<kW> kW · Ym left"` when 0 hours remain (no leading zeros).
  * - Otherwise (e.g., 0 kW without 65535 sentinel): `"<kW> kW"`
  */
+@Composable
+private fun localizedChargingPower(vehicle: GravityVehicleSnapshot): String {
+    val label = formatMainScreenChargingPower(vehicle)
+    if (!label.endsWith(" left")) return label
+    return label.substringBefore(" · ") + " · " +
+        stringResource(R.string.time_left, label.substringAfter(" · ").removeSuffix(" left"))
+}
+
 internal fun formatMainScreenChargingPower(vehicle: GravityVehicleSnapshot): String {
     val powerText = vehicle.formatChargingPowerKw()
     val minutesRemaining = vehicle.sessionMinutesRemaining
@@ -1043,7 +1294,8 @@ internal fun formatMainScreenChargingPower(vehicle: GravityVehicleSnapshot): Str
         vehicle.chargeState.isV2xMode || vehicle.chargeRateKw < -0.1 -> "$powerText (V2X)"
         vehicle.chargeRateKw > -0.1 && minutesRemaining == UNKNOWN_SESSION_MINUTES_REMAINING ->
             "$powerText · -- left"
-        vehicle.chargeRateKw > 0.1 && minutesRemaining != UNKNOWN_SESSION_MINUTES_REMAINING -> {
+        // 0 is "not reported" (the field was absent), as on the Charging page: no "0m left".
+        vehicle.chargeRateKw > 0.1 && minutesRemaining > 0 -> {
             val clampedMinutes = minutesRemaining.coerceAtLeast(0)
             val hours = clampedMinutes / 60
             val minutes = clampedMinutes % 60
@@ -1093,9 +1345,9 @@ private fun ClimateTempNavButton(
     isActive: Boolean,
     activeColor: Color,
     onClick: () -> Unit,
-    enabled: Boolean = true,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     key(isActive, enabled) {
         Box(
@@ -1105,8 +1357,8 @@ private fun ClimateTempNavButton(
                 .background(Color(0xFF181818))
                 .border(if (isActive) 2.dp else 1.dp, if (isActive) activeColor else StealthBorder, CircleShape)
                 .alpha(if (enabled) 1f else 0.35f)
-                .clickable(enabled = enabled, onClick = onClick)
-                .semantics { contentDescription = "Climate" }
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .spokenLabel(stringResource(R.string.ready_climate))
                 .testTag(testTag),
             contentAlignment = Alignment.Center
         ) {
@@ -1130,8 +1382,8 @@ private fun SwapVehicleButton(onClick: () -> Unit) {
             .size(22.dp)
             .clip(CircleShape)
             .border(1.dp, StealthBorder, CircleShape)
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = "Swap vehicle" }
+            .clickable(role = Role.Button, onClick = onClick)
+            .spokenLabel(stringResource(R.string.ready_swap))
             .testTag("swap_vehicle_button"),
         contentAlignment = Alignment.Center
     ) {
@@ -1155,16 +1407,18 @@ private fun VehicleSelectorView(
     onCancel: () -> Unit
 ) {
     val hasCurrentChoice = uiState.vehicles.any { it.vehicleId == uiState.selectedVehicleId }
+    val scrollState = rememberScrollState()
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .rotaryScroll(scrollState)
+            .verticalScroll(scrollState)
             .padding(horizontal = 22.dp, vertical = 26.dp)
             .testTag("vehicle_selector"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = "CHOOSE VEHICLE",
+            text = stringResource(R.string.ui_choose_vehicle),
             color = EurekaGold,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold
@@ -1213,24 +1467,25 @@ private fun VehicleSelectorView(
         }
         if (hasCurrentChoice) {
             Spacer(modifier = Modifier.height(6.dp))
-            SmallChipButton("Cancel", false, onCancel, "vehicle_selector_cancel")
+            SmallChipButton(stringResource(R.string.ui_cancel), false, onCancel, "vehicle_selector_cancel")
         }
     }
 }
 
 /** Battery level plus how long ago the car last reported, e.g. "66% · 2m ago". */
+@Composable
 private fun vehicleLastSeenText(
     vehicle: GravityVehicleSnapshot,
     nowMs: Long = System.currentTimeMillis()
 ): String {
-    val battery = "${vehicle.batteryPercent.roundToInt()}%"
+    val battery = if (vehicle.hasBatteryReading) "${vehicle.batteryPercent.roundToInt()}%" else "--"
     if (vehicle.lastUpdatedMs <= 0L) return battery
     val ageMinutes = ((nowMs - vehicle.lastUpdatedMs) / 60_000L).coerceAtLeast(0L)
     val age = when {
-        ageMinutes < 2 -> "just now"
-        ageMinutes < 60 -> "${ageMinutes}m ago"
-        ageMinutes < 48 * 60 -> "${ageMinutes / 60}h ago"
-        else -> "${ageMinutes / (24 * 60)}d ago"
+        ageMinutes < 2 -> stringResource(R.string.ready_now)
+        ageMinutes < 60 -> stringResource(R.string.ready_minutes, ageMinutes)
+        ageMinutes < 48 * 60 -> stringResource(R.string.ready_hours, ageMinutes / 60)
+        else -> stringResource(R.string.ready_days, ageMinutes / (24 * 60))
     }
     return "$battery · $age"
 }
@@ -1247,16 +1502,17 @@ internal fun ControlIconButton(
     size: Dp? = null,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    unknown: Boolean = false,
     testTag: String
 ) {
     val buttonSize = size ?: if (isPrimaryCenter) 62.4.dp else 55.2.dp
-    val borderColor = if (isActive) activeColor else inactiveColor
+    val borderColor = if (unknown) StealthBorder else if (isActive) activeColor else inactiveColor
 
     // Keyed on the ring and frozen state: on the watch the ring sometimes kept its previous
     // colour after the closure state changed (yellow on a closed trunk). Rebuilding the button
     // whenever either changes guarantees a fresh draw.
     key(isActive, enabled) {
-        Surface(
+        Box(
             modifier = Modifier
                 .size(buttonSize)
                 .clip(CircleShape)
@@ -1272,13 +1528,17 @@ internal fun ControlIconButton(
                     }
                 )
                 .alpha(if (enabled) 1f else 0.35f)
-                .clickable(enabled = enabled, onClick = onClick)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = contentDesc }
-                .testTag(testTag),
-            color = ObsidianBlack,
-            shape = CircleShape
+                .testTag(testTag)
+                .background(ObsidianBlack),
+            propagateMinConstraints = true
         ) {
-            if (isPrimaryCenter) {
+            if (unknown) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("?", color = Color.White, fontSize = 22.sp)
+                }
+            } else if (isPrimaryCenter) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -1310,6 +1570,39 @@ internal fun ControlIconButton(
     }
 }
 
+/**
+ * Its children side by side when they fit, else one above the other. A row squeezed the last
+ * one: "Aktualisieren" and "Abmelden" do not fit a small watch, and the second wrapped mid-word.
+ */
+@Composable
+private fun SideBySideOrStacked(gap: Dp, content: @Composable () -> Unit) {
+    Layout(content = content) { measurables, constraints ->
+        val gapPx = gap.roundToPx()
+        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val gaps = gapPx * (placeables.size - 1).coerceAtLeast(0)
+        val rowWidth = placeables.sumOf { it.width } + gaps
+        if (rowWidth <= constraints.maxWidth) {
+            val height = placeables.maxOfOrNull { it.height } ?: 0
+            layout(rowWidth, height) {
+                var x = 0
+                placeables.forEach {
+                    it.placeRelative(x, (height - it.height) / 2)
+                    x += it.width + gapPx
+                }
+            }
+        } else {
+            val width = placeables.maxOfOrNull { it.width } ?: 0
+            layout(width, placeables.sumOf { it.height } + gaps) {
+                var y = 0
+                placeables.forEach {
+                    it.placeRelative((width - it.width) / 2, y)
+                    y += it.height + gapPx
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun SmallChipButton(
     label: String,
@@ -1327,7 +1620,7 @@ internal fun SmallChipButton(
                 color = if (active) activeColor else StealthBorder,
                 shape = RoundedCornerShape(12.dp)
             )
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 9.dp, vertical = 4.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center
@@ -1356,3 +1649,10 @@ private fun trunkIconRes(model: VehicleModel, isOpen: Boolean): Int = when (mode
     VehicleModel.AIR -> if (isOpen) R.drawable.btn_trunk_open_air else R.drawable.btn_open_trunk_air
     else -> if (isOpen) R.drawable.btn_trunk_open else R.drawable.btn_open_trunk
 }
+
+/** A gold spinner with no track behind it. */
+@Composable
+private fun progressColors() = ProgressIndicatorDefaults.colors(
+    indicatorColor = EurekaGold,
+    trackColor = Color.Transparent
+)

@@ -43,8 +43,16 @@ enum class DoorState(val protoValue: Int, val displayName: String) {
     AJAR(3, "Ajar"),
     CLOSE_ERROR(4, "Close Error");
 
+    /** Not shut: open, ajar, or a close that failed part-way. */
     val isOpen: Boolean
-        get() = this == OPEN || this == AJAR
+        get() = this == OPEN || this == AJAR || this == CLOSE_ERROR
+
+    /**
+     * True when this state is what a command asked for. Only [CLOSED] confirms a close: a failed
+     * close ([CLOSE_ERROR]) and "no reading" ([UNKNOWN]) are not a closed door.
+     */
+    fun confirms(open: Boolean): Boolean =
+        if (open) this == OPEN || this == AJAR else this == CLOSED
 
     companion object {
         fun fromProto(value: Int): DoorState =
@@ -60,6 +68,21 @@ enum class WalkawayState(val protoValue: Int, val displayName: String) {
 
     companion object {
         fun fromProto(value: Int): WalkawayState =
+            entries.firstOrNull { it.protoValue == value } ?: UNKNOWN
+    }
+}
+
+/** The gear the car reports (VehicleState.gear_position). */
+enum class GearPosition(val protoValue: Int) {
+    /** Not reported, or a value this app does not know. */
+    UNKNOWN(0),
+    PARK(1),
+    REVERSE(2),
+    NEUTRAL(3),
+    DRIVE(4);
+
+    companion object {
+        fun fromProto(value: Int): GearPosition =
             entries.firstOrNull { it.protoValue == value } ?: UNKNOWN
     }
 }
@@ -118,19 +141,45 @@ enum class ChargeState(val protoValue: Int, val displayName: String) {
     CHARGING(8, "Charging"),
     CHARGING_END_OK(9, "Complete"),
     CHARGING_END_ERROR(10, "Charge Error"),
+    EVSE_MALFUNCTION(11, "Charger Fault"),
+    AUTHENTICATION_FAILURE(12, "Not Authorized"),
     CHARGING_STOPPED(13, "Stopped"),
     CHARGING_PAUSED(14, "Paused"),
+    AUTHENTICATION_PNC_FAILURE(15, "Not Authorized"),
+    INTERNAL_HARDWARE_FAULT(16, "Charge Fault"),
     READY_TO_DISCHARGE(17, "Ready to Discharge"),
+    PREPARING_DISCHARGE(18, "Preparing Discharge"),
     DISCHARGING(19, "Discharging"),
+    DISCHARGING_COMPLETED(20, "Discharge Complete"),
+    DISCHARGING_STOPPED(21, "Discharge Stopped"),
+    DISCHARGING_FAULT(22, "Discharge Fault"),
+    DISCHARGING_UNAVAILABLE(23, "Discharge Unavailable"),
     EVSE_NOT_READY(25, "Plugged In"),
-    CHARGING_SCHEDULED(30, "Scheduled");
+    AC_INPUT_UNDER_VOLTAGE(26, "Low Voltage"),
+    CABLE_LOCK_FAULT(27, "Cable Lock Fault"),
+    CABLE_CONNECTION_FAULT(28, "Cable Fault"),
+    TEMP_PROTECTION(29, "Temperature Limit"),
+    CHARGING_SCHEDULED(30, "Scheduled"),
+
+    /**
+     * A code this app does not know. Every state Lucid defines apart from "unknown" (0) and
+     * "not connected" (1) has a cable in, so an unlisted one is taken as plugged in.
+     */
+    UNRECOGNISED(-1, "Plugged In");
 
     val isActivelyCharging: Boolean
         get() = this == CHARGING
 
-    /** V2X_mode: CHARGE_STATE_READY_TO_DISCHARGE (17) or CHARGE_STATE_DISCHARGING (19). */
+    /** V2X_mode: ready to discharge (17), preparing to (18) or discharging (19). */
     val isV2xMode: Boolean
-        get() = this == READY_TO_DISCHARGE || this == DISCHARGING
+        get() = this == READY_TO_DISCHARGE || this == PREPARING_DISCHARGE || this == DISCHARGING
+
+    /** The session ended or cannot start because something is wrong. */
+    val isFault: Boolean
+        get() = this == CHARGING_END_ERROR || this == EVSE_MALFUNCTION || this == AUTHENTICATION_FAILURE ||
+            this == AUTHENTICATION_PNC_FAILURE || this == INTERNAL_HARDWARE_FAULT || this == DISCHARGING_FAULT ||
+            this == AC_INPUT_UNDER_VOLTAGE || this == CABLE_LOCK_FAULT || this == CABLE_CONNECTION_FAULT ||
+            this == TEMP_PROTECTION
 
     /** The car is working towards charging: it has taken a start command (or a fresh plug-in). */
     val isStartingCharge: Boolean
@@ -142,7 +191,7 @@ enum class ChargeState(val protoValue: Int, val displayName: String) {
 
     companion object {
         fun fromProto(value: Int): ChargeState =
-            entries.firstOrNull { it.protoValue == value } ?: UNKNOWN
+            entries.firstOrNull { it.protoValue == value } ?: if (value > 1) UNRECOGNISED else UNKNOWN
     }
 }
 
@@ -163,6 +212,10 @@ enum class HvacPower(val protoValue: Int, val displayName: String) {
 
     val isActive: Boolean
         get() = this == ON || this == PRECONDITION || this == KEEP_TEMP
+
+    /** The car says climate is not running; false for [UNKNOWN], which says nothing. */
+    val isKnownOff: Boolean
+        get() = this != UNKNOWN && !isActive
 
     companion object {
         fun fromProto(value: Int): HvacPower =
@@ -356,6 +409,26 @@ data class LucidSession(
     }
 }
 
+enum class WindowPosition {
+    UNKNOWN, CLOSED, SHORT_DROP, PARTIAL, OPEN, VENTED, REVERSING;
+
+    companion object {
+        fun fromCode(code: Int) = when (code) {
+            1 -> CLOSED
+            2, 3, 13 -> SHORT_DROP
+            4, 11, 14 -> PARTIAL
+            5, 10 -> OPEN
+            7 -> REVERSING
+            12 -> VENTED
+            else -> UNKNOWN
+        }
+    }
+}
+
+enum class WindowState(val label: String) {
+    UNKNOWN("Unknown"), OPEN("Open"), CLOSED("Closed"), PARTIAL("Partial"), ERROR("Error")
+}
+
 data class GravityVehicleSnapshot(
     val vehicleId: String,
     val vin: String,
@@ -407,16 +480,90 @@ data class GravityVehicleSnapshot(
     val passengerSeatVentMode: SeatClimateMode = SeatClimateMode.OFF,
     /** From the vehicle config: the front seats are ventilated (cooled). */
     val hasVentilatedFrontSeats: Boolean = false,
-    /** Any side window is open (vented or lower); see LucidProtobufCodec for the positions counted. */
-    val windowsOpen: Boolean = false,
+    val windowState: WindowState = WindowState.UNKNOWN,
+    /** Left front, left rear, right front, right rear. Empty if individual readings are absent. */
+    val windowPositions: List<WindowPosition> = emptyList(),
     /**
      * The most AC current available, in amps (0 when not reported): on an Air with an 80 A charger
      * this stayed 80 while the charge rate was set lower.
      */
     val acCurrentLimitAmps: Int = 0,
     /** The charge rate: the active session's AC current limit in amps, as set (0 when not reported). */
-    val sessionAcCurrentLimitAmps: Int = 0
+    val sessionAcCurrentLimitAmps: Int = 0,
+    /**
+     * False when this report carried no battery reading: a waking car's first reports leave the
+     * battery block out or fill it with placeholders (255 %). [batteryPercent] and
+     * [remainingRangeKm] are then the previous report's values, or zero when there was none, and
+     * the report as a whole is a waking car's partial one.
+     */
+    val hasBatteryReading: Boolean = true,
+    /**
+     * False when this report carried no body section: the lock, the doors, the frunk, the trunk
+     * and the charge port are then the previous report's values (or unknown when there was none)
+     * under this report's time. They are shown as before, but must not confirm a command.
+     */
+    val hasBodyReading: Boolean = true,
+    // Picker suggestions and carried values cannot confirm a command.
+    val hasChargeLimit: Boolean = true,
+    val hasCabinTarget: Boolean = true,
+    /** The gear this report names; never carried over from an earlier report. */
+    val gearPosition: GearPosition = GearPosition.UNKNOWN,
+    /** Speed in metres per second, NaN when this report has none (a car at rest sends none). */
+    val speedMps: Double = Double.NaN,
+    /** Tire pressures in bar as reported by ChassisState; NaN when unknown or not reported. */
+    val frontLeftTirePressureBar: Double = Double.NaN,
+    val frontRightTirePressureBar: Double = Double.NaN,
+    val rearLeftTirePressureBar: Double = Double.NaN,
+    val rearRightTirePressureBar: Double = Double.NaN,
+    /** Battery health percentage from BatteryState.battery_health_level; NaN when absent or outside 20..110%. */
+    val batteryHealthPercent: Double = Double.NaN,
+    /**
+     * The car's time ([lastUpdatedMs]) of the report [interiorTempCelsius] was read from, 0 when
+     * there is no reading. A later report without a usable reading may still show this one, but
+     * only for [CABIN_READING_HOLD_MS] of the car's time.
+     */
+    val interiorTempReportedAtMs: Long = if (interiorTempCelsius.isNaN()) 0L else lastUpdatedMs,
+    /** As [interiorTempReportedAtMs], for [exteriorTempCelsius]. */
+    val exteriorTempReportedAtMs: Long = if (exteriorTempCelsius.isNaN()) 0L else lastUpdatedMs
 ) {
+    /**
+     * The car is being driven, or may be: it reports a speed, a gear other than Park, or it is
+     * switched on to drive and does not say which gear it is in. A watch must not open, unlock,
+     * honk or flash such a car (see GravityWatchViewModel). Deliberately on the safe side: a car
+     * that is on, standing still and silent about its gear counts as driven.
+     */
+    val isInMotion: Boolean
+        get() = when {
+            speedMps.isFinite() && kotlin.math.abs(speedMps) > MOVING_SPEED_MPS -> true
+            gearPosition == GearPosition.PARK -> false
+            gearPosition != GearPosition.UNKNOWN -> true
+            else -> powerState == PowerState.DRIVE
+        }
+
+    val windowsOpen: Boolean get() = windowState == WindowState.OPEN || windowState == WindowState.PARTIAL
+
+    /**
+     * "Open: FL RR, Frunk, Trunk": the doors (by position, front to back and left to right), the
+     * frunk and the trunk that the car reports open, ajar or failed to close; null when it
+     * reports none. A car that is locked with one of these open is not shut, and the places that
+     * say "locked" in words say this as well.
+     */
+    val openClosuresText: String?
+        get() {
+            val doors = listOfNotNull(
+                "FL".takeIf { frontLeftDoor.isOpen },
+                "FR".takeIf { frontRightDoor.isOpen },
+                "RL".takeIf { rearLeftDoor.isOpen },
+                "RR".takeIf { rearRightDoor.isOpen }
+            ).joinToString(" ")
+            val open = listOfNotNull(
+                doors.takeIf { it.isNotEmpty() },
+                "Frunk".takeIf { frunkState.isOpen },
+                "Trunk".takeIf { rearTrunkState.isOpen }
+            )
+            return if (open.isEmpty()) null else "Open: ${open.joinToString(", ")}"
+        }
+
     val seatClimate: SeatClimateSettings
         get() = SeatClimateSettings(
             driverHeat = driverSeatHeatMode,
@@ -491,6 +638,17 @@ data class GravityVehicleSnapshot(
     }
 
     fun formatChargingPowerKw(): String {
-        return "${chargeRateKw.roundToInt()} kW"
+        // roundToInt throws on NaN, and this runs while the screen is being drawn.
+        return "${if (chargeRateKw.isFinite()) chargeRateKw.roundToInt() else 0} kW"
     }
 }
+
+/** Above this the car is rolling; below it is sensor noise at rest. About 1 km/h. */
+const val MOVING_SPEED_MPS = 0.3
+
+/**
+ * How long, in the car's own report time, a cabin or outside temperature may stand in for a
+ * report that has none. It bridges the few reports of a waking car; a dozing car can send the
+ * placeholder for hours, and the reading from before must not be shown as the cabin's for that long.
+ */
+const val CABIN_READING_HOLD_MS = 60_000L

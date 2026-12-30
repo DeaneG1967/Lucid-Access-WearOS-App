@@ -1,5 +1,6 @@
 package com.droid.lucidgravitywatch.ui
 
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,12 +32,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,7 +63,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -69,14 +77,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.key
+import kotlinx.coroutines.delay
 import androidx.wear.compose.foundation.BasicSwipeToDismissBox
 import androidx.wear.compose.foundation.rememberSwipeToDismissBoxState
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.Text
 import com.droid.lucidgravitywatch.R
 import com.droid.lucidgravitywatch.model.DoorState
+import com.droid.lucidgravitywatch.model.HvacPower
 import com.droid.lucidgravitywatch.model.ChargeState
+import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.model.ClimateSeat
 import com.droid.lucidgravitywatch.model.SeatClimateKind
@@ -126,31 +139,40 @@ private const val ROTARY_SPIN_CLICK_MS = 200L
 internal fun ClimatePage(
     uiState: GravityWatchUiState,
     vehicle: GravityVehicleSnapshot,
-    onToggleClimate: () -> Unit,
+    onSetClimate: (Boolean) -> Unit,
     onSetTargetTemperature: (Double) -> Unit,
-    onToggleDefrost: () -> Unit,
-    onToggleMaxAc: () -> Unit,
+    onSetDefrost: (Boolean) -> Unit,
+    onSetMaxAc: (Boolean) -> Unit,
     onSetAllWindows: (Boolean) -> Unit,
     onOpenPage: (WatchPage) -> Unit,
     onToggleTemperatureUnit: () -> Unit
 ) {
-    var editingTarget by rememberSaveable { mutableStateOf(false) }
-    var confirmVent by rememberSaveable { mutableStateOf(false) }
+    // Tied to promptEpoch: closed when the watch is no longer looked at, never restored.
+    var editingTarget by remember(uiState.promptEpoch) { mutableStateOf(false) }
+    var confirmVent by remember(uiState.promptEpoch) { mutableStateOf(false) }
+    var confirmCloseWindows by remember(uiState.promptEpoch) { mutableStateOf(false) }
+    var confirmStopKeepClimate by remember(uiState.promptEpoch) { mutableStateOf(false) }
     val controlsEnabled = uiState.controlsLockedReason == null
+    val windowsMayMove = controlsEnabled && uiState.drivingHazardReason == null
+    if (!windowsMayMove) {
+        confirmVent = false
+        confirmCloseWindows = false
+    }
+    if (!controlsEnabled || vehicle.hvacPower != HvacPower.KEEP_TEMP) confirmStopKeepClimate = false
     val useF = uiState.useFahrenheit
     val climateOn = vehicle.hvacPower.isActive
 
     if (editingTarget) {
         val scale = TemperatureScale.of(useF)
         ValueEditor(
-            title = if (climateOn) "TARGET TEMP" else "START CLIMATE AT",
+            title = if (climateOn) stringResource(R.string.ui_target_temp) else stringResource(R.string.ui_start_climate_at),
             initialValue = scale.fromCelsius(vehicle.targetTempCelsius),
             minValue = scale.min,
             maxValue = scale.max,
             step = scale.step,
             format = scale::format,
             confirmEnabled = controlsEnabled,
-            statusText = uiState.controlsLockedReason,
+            status = uiState.controlsLockedReason,
             testTagPrefix = "target_temp",
             onCancel = { editingTarget = false },
             onConfirm = { value ->
@@ -167,16 +189,20 @@ internal fun ClimatePage(
     Box(modifier = Modifier.fillMaxSize()) {
         // One screen, centred vertically; it scrolls only if a status message makes it too tall.
         BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("climate_page")) {
+            val narrowScreen = maxWidth < 210.dp
+            // The page is taller than a small watch: the crown or bezel must reach its last row.
+            val scrollState = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .rotaryScroll(scrollState)
+                    .verticalScroll(scrollState)
                     .heightIn(min = maxHeight)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
             ) {
-                PageStatusLine(uiState)
+                PageStatusLine(uiState, atScreenTop = true)
 
                 // Hero inside temperature, outside below it; tapping either switches °F/°C.
                 Column(
@@ -184,7 +210,7 @@ internal fun ClimatePage(
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(onClick = onToggleTemperatureUnit)
                         .padding(horizontal = 10.dp)
-                        .semantics { contentDescription = "Temperatures, tap to switch units" }
+                        .spokenLabel(stringResource(R.string.ready_units))
                         .testTag("climate_unit_toggle"),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -196,7 +222,7 @@ internal fun ClimatePage(
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "${vehicle.formatTemperature(vehicle.exteriorTempCelsius, useF)} out",
+                        text = stringResource(R.string.outside_temp, vehicle.formatTemperature(vehicle.exteriorTempCelsius, useF)),
                         color = temperatureDisplayColor(vehicle.exteriorTempCelsius, useF),
                         fontSize = 11.sp,
                         lineHeight = 12.sp
@@ -210,11 +236,21 @@ internal fun ClimatePage(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ClimateTargetPill(
-                        target = vehicle.formatTemperature(vehicle.targetTempCelsius, useF, halfDegrees = true),
+                        target = if (vehicle.hasCabinTarget) vehicle.formatTemperature(
+                            vehicle.targetTempCelsius, useF, halfDegrees = true
+                        ) else "--",
                         climateOn = climateOn,
                         enabled = controlsEnabled,
-                        onTogglePower = onToggleClimate,
+                        onTogglePower = {
+                            when {
+                                !climateOn && !vehicle.hasCabinTarget -> editingTarget = true
+                                // Keep Climate holds the cabin for whoever is in the car: ask first.
+                                vehicle.hvacPower == HvacPower.KEEP_TEMP -> confirmStopKeepClimate = true
+                                else -> onSetClimate(!climateOn)
+                            }
+                        },
                         onEditTarget = { editingTarget = true },
+                        narrow = narrowScreen,
                         modifier = Modifier.weight(1f)
                     )
                     SplitCapsule(
@@ -222,18 +258,18 @@ internal fun ClimatePage(
                         halves = listOf(
                             CapsuleHalf(
                                 iconRes = R.drawable.climate_defrost_24px,
-                                contentDesc = "Max Defrost",
+                                contentDesc = stringResource(R.string.ui_max_defrost),
                                 isActive = vehicle.defrostState.isEnabled,
                                 accent = AuroraGreen,
-                                onClick = onToggleDefrost,
+                                onClick = { onSetDefrost(!vehicle.defrostState.isEnabled) },
                                 testTag = "climate_defrost_toggle"
                             ),
                             CapsuleHalf(
                                 iconRes = R.drawable.climate_max_ac_24px,
-                                contentDesc = "Max AC",
+                                contentDesc = stringResource(R.string.ui_max_ac),
                                 isActive = vehicle.maxAcEnabled,
                                 accent = SeatCoolBlue,
-                                onClick = onToggleMaxAc,
+                                onClick = { onSetMaxAc(!vehicle.maxAcEnabled) },
                                 testTag = "climate_max_ac_toggle"
                             )
                         )
@@ -246,7 +282,7 @@ internal fun ClimatePage(
                     halves = listOfNotNull(
                         CapsuleHalf(
                             iconRes = R.drawable.seat_heat_24px,
-                            contentDesc = "Seat Heat",
+                            contentDesc = stringResource(R.string.ui_seat_heat),
                             isActive = ClimateSeat.entries.any { seats.level(it, SeatClimateKind.HEAT).isOn } ||
                                 vehicle.isSteeringHeaterOn,
                             accent = SeatClimateKind.HEAT.accent(),
@@ -255,7 +291,7 @@ internal fun ClimatePage(
                         ),
                         CapsuleHalf(
                             iconRes = R.drawable.seat_cool_24px,
-                            contentDesc = "Seat Cooling",
+                            contentDesc = stringResource(R.string.ui_seat_cooling),
                             isActive = ClimateSeat.entries.any { seats.level(it, SeatClimateKind.COOL).isOn },
                             accent = SeatClimateKind.COOL.accent(),
                             onClick = { onOpenPage(WatchPage.SEAT_COOLING) },
@@ -264,22 +300,46 @@ internal fun ClimatePage(
                     )
                 )
 
-                // Windows stand apart: not climate, and opening them is a security risk. Like the
-                // lock, closing is one tap and venting asks first.
+                // Windows stand apart: not climate. Opening them is a security risk and closing
+                // them can catch a hand or a pet, so both ask first.
                 WindowsPill(
-                    open = vehicle.windowsOpen,
-                    enabled = controlsEnabled,
-                    onClick = { if (vehicle.windowsOpen) onSetAllWindows(false) else confirmVent = true }
+                    state = vehicle.windowState,
+                    enabled = windowsMayMove &&
+                        vehicle.windowState in setOf(WindowState.OPEN, WindowState.PARTIAL, WindowState.CLOSED),
+                    onClick = { if (vehicle.windowsOpen) confirmCloseWindows = true else confirmVent = true }
                 )
             }
         }
         if (confirmVent) {
             ConfirmationOverlay(
-                prompt = "Crack Windows?",
+                vehicleName = vehicle.nickname,
+                prompt = stringResource(R.string.ui_crack_windows_prompt),
                 onCancel = { confirmVent = false },
                 onConfirm = {
                     confirmVent = false
                     onSetAllWindows(true)
+                }
+            )
+        }
+        if (confirmCloseWindows) {
+            ConfirmationOverlay(
+                vehicleName = vehicle.nickname,
+                prompt = stringResource(R.string.ui_close_windows_prompt),
+                onCancel = { confirmCloseWindows = false },
+                onConfirm = {
+                    confirmCloseWindows = false
+                    onSetAllWindows(false)
+                }
+            )
+        }
+        if (confirmStopKeepClimate) {
+            ConfirmationOverlay(
+                vehicleName = vehicle.nickname,
+                prompt = stringResource(R.string.ui_stop_keep_climate_prompt),
+                onCancel = { confirmStopKeepClimate = false },
+                onConfirm = {
+                    confirmStopKeepClimate = false
+                    onSetClimate(false)
                 }
             )
         }
@@ -326,18 +386,21 @@ internal fun ChargingPage(
     vehicle: GravityVehicleSnapshot,
     onSetChargeLimit: (Int) -> Unit,
     onSetChargeCurrentLimit: (Int) -> Unit,
-    onToggleCharging: () -> Unit,
-    onToggleChargePort: () -> Unit
+    onSetCharging: (Boolean) -> Unit,
+    onSetChargePortOpen: (Boolean) -> Unit
 ) {
-    var editingLimit by rememberSaveable { mutableStateOf(false) }
-    var editingRate by rememberSaveable { mutableStateOf(false) }
-    var confirmStop by rememberSaveable { mutableStateOf(false) }
+    var editingLimit by remember(uiState.promptEpoch) { mutableStateOf(false) }
+    var editingRate by remember(uiState.promptEpoch) { mutableStateOf(false) }
+    var confirmStop by remember(uiState.promptEpoch) { mutableStateOf(false) }
+    // The rate a "raise the charge rate?" question is open for; null when none is.
+    var raiseRateTo by remember(uiState.promptEpoch, vehicle.vehicleId) { mutableStateOf<Int?>(null) }
     val controlsEnabled = uiState.controlsLockedReason == null
     if (!controlsEnabled && confirmStop) confirmStop = false
+    if (!controlsEnabled && raiseRateTo != null) raiseRateTo = null
 
     if (editingLimit) {
         ValueEditor(
-            title = "CHARGE LIMIT",
+            title = stringResource(R.string.ui_charge_limit),
             initialValue = vehicle.chargeLimitPercent
                 .coerceIn(
                     GravityWatchViewModel.MIN_CHARGE_LIMIT_PERCENT,
@@ -349,7 +412,7 @@ internal fun ChargingPage(
             step = 1.0,
             format = { "${it.roundToInt()}%" },
             confirmEnabled = controlsEnabled,
-            statusText = uiState.controlsLockedReason,
+            status = uiState.controlsLockedReason,
             testTagPrefix = "charge_limit",
             onCancel = { editingLimit = false },
             onConfirm = { value ->
@@ -365,24 +428,30 @@ internal fun ChargingPage(
     val maxRateAmps = GravityWatchViewModel.maxChargeCurrentAmps(vehicle)
     if (editingRate) {
         ValueEditor(
-            title = "CHARGE RATE",
+            title = stringResource(R.string.ui_charge_rate),
+            // With no rate reported the editor opens at the lowest, not the highest: a ✓ on a
+            // value nobody chose must not be the most the supply can give.
             initialValue = currentLimitAmps
                 .takeIf { it > 0 }
                 ?.coerceIn(GravityWatchViewModel.MIN_CHARGE_CURRENT_AMPS, maxRateAmps)
                 ?.toDouble()
-                ?: maxRateAmps.toDouble(),
+                ?: GravityWatchViewModel.MIN_CHARGE_CURRENT_AMPS.toDouble(),
             minValue = GravityWatchViewModel.MIN_CHARGE_CURRENT_AMPS.toDouble(),
             maxValue = maxRateAmps.toDouble(),
             step = 5.0,
             fineStep = 1.0,
             format = { "${it.roundToInt()} A" },
             confirmEnabled = controlsEnabled,
-            statusText = uiState.controlsLockedReason,
+            status = uiState.controlsLockedReason,
             testTagPrefix = "charge_rate",
             onCancel = { editingRate = false },
             onConfirm = { value ->
                 editingRate = false
-                onSetChargeCurrentLimit(value.roundToInt())
+                val amps = value.roundToInt()
+                // More current is the direction that can overload a weak circuit the owner
+                // turned the rate down for: it is asked about first. Less is sent at once. A
+                // rate the car does not report counts as lower than any.
+                if (amps > currentLimitAmps) raiseRateTo = amps else onSetChargeCurrentLimit(amps)
             }
         )
         return
@@ -395,23 +464,25 @@ internal fun ChargingPage(
     val batteryPercent = vehicle.batteryPercent.roundToInt().coerceIn(0, 100)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        BatteryRing(
+        if (vehicle.hasBatteryReading) BatteryRing(
             percent = batteryPercent,
-            limitPercent = vehicle.chargeLimitPercent
+            limitPercent = vehicle.chargeLimitPercent.takeIf { vehicle.hasChargeLimit }
         )
         BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("charging_page")) {
+            val scrollState = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .rotaryScroll(scrollState)
+                    .verticalScroll(scrollState)
                     .heightIn(min = maxHeight)
                     .padding(horizontal = 24.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
             ) {
-                PageStatusLine(uiState)
+                PageStatusLine(uiState, atScreenTop = true)
                 Text(
-                    text = "$batteryPercent%",
+                    text = if (vehicle.hasBatteryReading) "$batteryPercent%" else "--",
                     color = Color.White,
                     fontSize = 34.sp,
                     lineHeight = 34.sp,
@@ -419,7 +490,7 @@ internal fun ChargingPage(
                     modifier = Modifier.testTag("charging_battery")
                 )
                 Text(
-                    text = chargingSummary(vehicle),
+                    text = localizedChargingSummary(vehicle),
                     color = chargingSummaryColor(vehicle),
                     fontSize = 11.sp,
                     lineHeight = 12.sp,
@@ -428,12 +499,12 @@ internal fun ChargingPage(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 ChargeSettingsPill(
-                    limitPercent = vehicle.chargeLimitPercent,
+                    limitPercent = vehicle.chargeLimitPercent.takeIf { vehicle.hasChargeLimit },
                     currentLimitAmps = currentLimitAmps,
                     charging = isCharging,
                     enabled = controlsEnabled,
                     onEditLimit = { editingLimit = true },
-                    onEditRate = { editingRate = true }
+                    onEditRate = { if (GravityWatchViewModel.canSetChargeRate(vehicle)) editingRate = true }
                 )
                 // The port can't close on a connected cable, and its state says nothing new while
                 // plugged in, so the cable decides which action is offered here. Hidden in V2X_mode
@@ -444,39 +515,60 @@ internal fun ChargingPage(
                             charging = isCharging,
                             starting = chargeState.isStartingCharge,
                             enabled = controlsEnabled,
-                            onClick = { if (isCharging) confirmStop = true else onToggleCharging() }
+                            onClick = { if (isCharging) confirmStop = true else onSetCharging(true) }
                         )
                     } else {
                         // Gravity's port door is manual: show its state without offering a command.
                         ChargePortPill(
                             open = vehicle.chargePortState.isOpen,
                             known = vehicle.chargePortState != DoorState.UNKNOWN,
-                            enabled = controlsEnabled,
-                            onClick = onToggleChargePort.takeIf { vehicle.hasPoweredChargePortDoor }
+                            enabled = controlsEnabled && vehicle.chargePortState != DoorState.UNKNOWN &&
+                                (vehicle.chargePortState.isOpen || uiState.drivingHazardReason == null),
+                            onClick = { onSetChargePortOpen(!vehicle.chargePortState.isOpen) }
+                                .takeIf { vehicle.hasPoweredChargePortDoor }
                         )
                     }
                 }
             }
         }
+        raiseRateTo?.let { amps ->
+            ConfirmationOverlay(
+                vehicleName = vehicle.nickname,
+                prompt = stringResource(R.string.ui_raise_charge_rate_prompt, amps),
+                onCancel = { raiseRateTo = null },
+                onConfirm = {
+                    raiseRateTo = null
+                    onSetChargeCurrentLimit(amps)
+                }
+            )
+        }
         if (confirmStop) {
             ConfirmationOverlay(
-                prompt = "Stop Charging?",
+                vehicleName = vehicle.nickname,
+                prompt = stringResource(R.string.ui_stop_charging_prompt),
                 onCancel = { confirmStop = false },
                 onConfirm = {
                     confirmStop = false
-                    onToggleCharging()
+                    onSetCharging(false)
                 }
             )
         }
     }
 }
 
+/** Varying battery-level color shared by the main screen battery icon and Charging screen ring. */
+internal fun batteryLevelColor(percent: Int): Color = when {
+    percent <= 20 -> Color(0xFFFFEA00)
+    percent >= 80 -> AuroraGreen
+    else -> Color.White
+}
+
 /**
- * Battery level as a 270° ring around the edge of the round screen (matching [ValueArc]), green
- * up to [percent] and [StealthBorder] after that. A gold tick marks [limitPercent].
+ * Battery level as a 270° ring around the edge of the round screen (matching [ValueArc]), colored
+ * by [batteryLevelColor] up to [percent] and [StealthBorder] after that. A gold tick marks [limitPercent].
  */
 @Composable
-private fun BatteryRing(percent: Int, limitPercent: Int) {
+private fun BatteryRing(percent: Int, limitPercent: Int?) {
     Canvas(modifier = Modifier.fillMaxSize().testTag("charging_battery_ring")) {
         val stroke = 6.dp.toPx()
         val inset = VALUE_ARC_INSET.toPx()
@@ -494,7 +586,7 @@ private fun BatteryRing(percent: Int, limitPercent: Int) {
         )
         val chargeFraction = (percent.coerceIn(0, 100) / 100f)
         drawArc(
-            color = AuroraGreen,
+            color = batteryLevelColor(percent),
             startAngle = ARC_START_DEGREES,
             sweepAngle = ARC_SWEEP_DEGREES * chargeFraction,
             useCenter = false,
@@ -503,6 +595,7 @@ private fun BatteryRing(percent: Int, limitPercent: Int) {
             style = Stroke(width = stroke, cap = StrokeCap.Round)
         )
         // Charge limit tick, across the ring at the corresponding percentage
+        if (limitPercent == null) return@Canvas
         val limitFraction = (limitPercent.coerceIn(0, 100) / 100.0)
         val angle = Math.toRadians(ARC_START_DEGREES + ARC_SWEEP_DEGREES * limitFraction)
         val center = Offset(size.width / 2f, size.height / 2f)
@@ -526,7 +619,7 @@ private fun BatteryRing(percent: Int, limitPercent: Int) {
  */
 @Composable
 private fun ChargeSettingsPill(
-    limitPercent: Int,
+    limitPercent: Int?,
     currentLimitAmps: Int,
     charging: Boolean,
     enabled: Boolean,
@@ -548,8 +641,8 @@ private fun ChargeSettingsPill(
         verticalAlignment = Alignment.CenterVertically
     ) {
         PillValue(
-            label = "LIMIT",
-            value = "$limitPercent%",
+            label = stringResource(R.string.ui_limit),
+            value = limitPercent?.let { "$it%" } ?: "--",
             enabled = enabled,
             onClick = onEditLimit,
             testTag = "charging_limit_row",
@@ -562,7 +655,7 @@ private fun ChargeSettingsPill(
                 .background(StealthBorder.dimmedUnless(enabled))
         )
         PillValue(
-            label = "RATE",
+            label = stringResource(R.string.ui_rate),
             value = if (currentLimitAmps > 0) "$currentLimitAmps A" else "--",
             enabled = enabled,
             onClick = onEditRate,
@@ -612,7 +705,7 @@ private fun PillValue(
 
 /**
  * Start or stop charging, spelled out; only shown with a cable connected. Stopping asks first.
- * While the car works towards charging ([starting]: Connecting ... Preparing) it reads "Starting…"
+ * While the car works towards charging ([starting]: Connecting ... Preparing) it reads stringResource(R.string.ui_starting)
  * and can't be tapped, so a start isn't sent twice.
  */
 @Composable
@@ -621,9 +714,9 @@ private fun ChargingSessionPill(charging: Boolean, starting: Boolean, enabled: B
         val shape = RoundedCornerShape(18.dp)
         val accent = if (charging) CrimsonAlert else AuroraGreen
         val label = when {
-            charging -> "Stop Charging"
-            starting -> "Starting…"
-            else -> "Start Charging"
+            charging -> stringResource(R.string.ui_stop_charging)
+            starting -> stringResource(R.string.ui_starting)
+            else -> stringResource(R.string.ui_start_charging)
         }
         val tappable = enabled && !starting
         Row(
@@ -665,10 +758,11 @@ private fun ChargingSessionPill(charging: Boolean, starting: Boolean, enabled: B
     }
 
 /**
- * Charge port (only offered unplugged), styled apart like the windows pill: amber "Port Open" while
- * open. With no [onClick] (a car with a manual port door) it is a read-only status: "Port Closed"
- * or "Port Open", never dimmed by locked controls, since there is nothing to press. When the car
- * hasn't reported the port's state ([known] false) the read-only status is a dimmed "Port --".
+ * Charge port (only offered unplugged), styled apart like the windows pill: amber stringResource(R.string.ui_port_open) while
+ * open. With no [onClick] (a car with a manual port door) it is a read-only status: stringResource(R.string.ui_port_closed)
+ * or stringResource(R.string.ui_port_open), never dimmed by locked controls, since there is nothing to press. When the car
+ * hasn't reported the port's state ([known] false) it is a dimmed stringResource(R.string.ui_port), which the caller
+ * leaves disabled: a tap would send "open" to a port that may be open already.
  */
 @Composable
 private fun ChargePortPill(
@@ -678,7 +772,7 @@ private fun ChargePortPill(
     known: Boolean = true
 ) = key(enabled, open, known) {
     val readOnly = onClick == null
-    val unknown = readOnly && !known
+    val unknown = !known
     val shown = (enabled || readOnly) && !unknown
     val shape = RoundedCornerShape(18.dp)
     val color = (if (open) StatusYellow else LucidPlatinum).dimmedUnless(shown)
@@ -689,13 +783,11 @@ private fun ChargePortPill(
             .border(1.dp, (if (open) StatusYellow else StealthBorder).dimmedUnless(shown), shape)
             .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp)
-            .semantics {
-                contentDescription = when {
-                    unknown -> "Charge port state unknown"
-                    open -> "Charge port open"
-                    else -> "Charge port closed"
-                }
-            }
+            .spokenLabel(stringResource(when {
+                unknown -> R.string.ready_unknown
+                open -> R.string.ready_opened
+                else -> R.string.ready_closed
+            }))
             .testTag(if (readOnly) "charging_port_status" else "charging_port_toggle"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -708,10 +800,10 @@ private fun ChargePortPill(
         )
         Text(
             text = when {
-                unknown -> "Port --"
-                open -> "Port Open"
-                readOnly -> "Port Closed"
-                else -> "Port"
+                unknown -> stringResource(R.string.ui_port)
+                open -> stringResource(R.string.ui_port_open)
+                readOnly -> stringResource(R.string.ui_port_closed)
+                else -> stringResource(R.string.ui_port)
             },
             color = color,
             fontSize = 12.sp,
@@ -727,12 +819,24 @@ internal fun chargingSummaryColor(vehicle: GravityVehicleSnapshot): Color = when
     else -> LucidSilver
 }
 
+@Composable
+private fun localizedChargingSummary(vehicle: GravityVehicleSnapshot): String {
+    val parts = chargingSummary(vehicle).split(" · ")
+    val labels = mutableListOf(statusText(parts.first()))
+    for (part in parts.drop(1)) {
+        labels += if (part.endsWith(" left")) {
+            stringResource(R.string.ready_left, part.removeSuffix(" left"))
+        } else part
+    }
+    return labels.joinToString(" · ")
+}
+
 internal fun chargingSummary(vehicle: GravityVehicleSnapshot): String {
     val state = vehicle.chargeState
     val isDischarging = vehicle.chargeRateKw < -0.1
-    if (!isDischarging && (state == ChargeState.UNKNOWN || state == ChargeState.NOT_CONNECTED)) {
-        return "Unplugged"
-    }
+    // No reading is not "unplugged": the cable may well be in.
+    if (!isDischarging && state == ChargeState.UNKNOWN) return "--"
+    if (!isDischarging && state == ChargeState.NOT_CONNECTED) return "Unplugged"
     val label = if (isDischarging) "Discharging (V2X)" else state.displayName
     val parts = mutableListOf(label)
     if (abs(vehicle.chargeRateKw) > 0.1) parts += vehicle.formatChargingPowerKw()
@@ -758,7 +862,10 @@ internal fun FlonkPage(
     onHonkHorn: () -> Unit,
     onFlashLights: () -> Unit
 ) {
-    val controlsEnabled = uiState.controlsLockedReason == null
+    // Neither on a car that is being driven: a horn or a flash there startles the driver.
+    // Nor for a few seconds after either was sent: a brush against the page gives one, not a volley.
+    val controlsEnabled = uiState.controlsLockedReason == null && uiState.drivingHazardReason == null &&
+        !uiState.isSignalCoolingDown
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -766,15 +873,16 @@ internal fun FlonkPage(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        PageStatusLine(uiState)
-        if (uiState.errorMessage != null || uiState.controlsLockedReason != null) {
+        PageStatusLine(uiState, extraStatus = uiState.signalCooldownLabel)
+        if (uiState.errorMessage != null || uiState.controlsLockedReason != null ||
+            uiState.drivingHazardReason != null || uiState.signalCooldownLabel != null) {
             Spacer(modifier = Modifier.height(8.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 ControlIconButton(
                     drawableRes = R.drawable.btn_lights,
-                    contentDesc = "Flash Lights Button",
+                    contentDesc = stringResource(R.string.ui_flash_lights_button),
                     isActive = false,
                     isPrimaryCenter = false,
                     activeColor = EurekaGold,
@@ -784,12 +892,12 @@ internal fun FlonkPage(
                     testTag = "flonk_lights_button"
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("Flash", color = LucidSilver, fontSize = 13.2.sp)
+                Text(stringResource(R.string.ui_flash), color = LucidSilver, fontSize = 13.2.sp)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 ControlIconButton(
                     drawableRes = R.drawable.btn_horn,
-                    contentDesc = "Honk Horn Button",
+                    contentDesc = stringResource(R.string.ui_honk_horn_button),
                     isActive = false,
                     isPrimaryCenter = false,
                     activeColor = EurekaGold,
@@ -799,7 +907,7 @@ internal fun FlonkPage(
                     testTag = "flonk_horn_button"
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("Honk", color = LucidSilver, fontSize = 13.2.sp)
+                Text(stringResource(R.string.ui_honk), color = LucidSilver, fontSize = 13.2.sp)
             }
         }
     }
@@ -885,36 +993,52 @@ internal fun PageTitle(title: String) {
     )
 }
 
-/** Why controls are frozen, or the last error; nothing when the car is ready. */
+/**
+ * Why controls are frozen, or the last error; nothing when the car is ready.
+ *
+ * [atScreenTop] is for pages that put this line right at the top edge, where a round screen is
+ * narrow: the line is kept narrower and a little lower so its ends are not cut off.
+ */
 @Composable
-internal fun PageStatusLine(uiState: GravityWatchUiState) {
-    val text = uiState.errorMessage ?: uiState.controlsLockedReason ?: return
+internal fun PageStatusLine(
+    uiState: GravityWatchUiState,
+    atScreenTop: Boolean = false,
+    extraStatus: String? = null
+) {
+    val text = uiState.errorMessage ?: uiState.controlsLockedReason ?: uiState.drivingHazardReason ?: extraStatus ?: return
     Text(
-        text = text,
+        text = statusText(text),
         color = if (uiState.errorMessage != null && !uiState.isRateLimited) CrimsonAlert else StatusYellow,
         fontSize = 10.sp,
+        lineHeight = 12.sp,
         fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
+        // An error or ambient prompt may need a second line on a small round screen.
+        maxLines = if (uiState.errorMessage != null || text == GravityWatchViewModel.AMBIENT_MESSAGE) 2 else 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.testTag("page_status_text")
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .padding(top = if (atScreenTop) 6.dp else 0.dp)
+            .widthIn(max = if (atScreenTop) 116.dp else 150.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .testTag("page_status_text")
     )
 }
 
 @Composable
-private fun SectionLabel(text: String) {
+internal fun SectionLabel(text: String) {
     Text(
         text = text,
         color = LucidSilver,
         fontSize = 9.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 1.2.sp,
-        modifier = Modifier.padding(top = 6.dp)
+        modifier = Modifier.padding(top = 4.8.dp)
     )
 }
 
 /** Full-width row showing a label and its current value; tapping it changes the value. */
 @Composable
-private fun ValueRow(
+internal fun ValueRow(
     label: String,
     value: String,
     enabled: Boolean,
@@ -996,9 +1120,7 @@ private fun SplitCapsule(halves: List<CapsuleHalf>, enabled: Boolean) =
                             if (half.isActive) half.accent.copy(alpha = 0.22f).dimmedUnless(enabled) else Color.Transparent
                         )
                         .clickable(enabled = enabled, onClick = half.onClick)
-                        .semantics {
-                            contentDescription = "${half.contentDesc} ${if (half.isActive) "on" else "off"}"
-                        }
+                        .spokenState(half.contentDesc, half.isActive)
                         .testTag(half.testTag),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1018,7 +1140,8 @@ private fun SplitCapsule(halves: List<CapsuleHalf>, enabled: Boolean) =
  * amber with "Open" while any window is open.
  */
 @Composable
-private fun WindowsPill(open: Boolean, enabled: Boolean, onClick: () -> Unit) = key(enabled, open) {
+private fun WindowsPill(state: WindowState, enabled: Boolean, onClick: () -> Unit) = key(enabled, state) {
+    val open = state == WindowState.OPEN || state == WindowState.PARTIAL
     val shape = RoundedCornerShape(18.dp)
     val color = (if (open) StatusYellow else LucidPlatinum).dimmedUnless(enabled)
     Row(
@@ -1028,7 +1151,7 @@ private fun WindowsPill(open: Boolean, enabled: Boolean, onClick: () -> Unit) = 
             .border(1.dp, (if (open) StatusYellow else StealthBorder).dimmedUnless(enabled), shape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp)
-            .semantics { contentDescription = if (open) "Windows open" else "Windows closed" }
+            .spokenLabel(stringResource(R.string.ui_windows) + " " + state.localizedLabel().lowercase())
             .testTag("climate_windows_button"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1040,7 +1163,7 @@ private fun WindowsPill(open: Boolean, enabled: Boolean, onClick: () -> Unit) = 
             modifier = Modifier.size(18.dp)
         )
         Text(
-            text = if (open) "Open" else "Windows",
+            text = if (state == WindowState.CLOSED) stringResource(R.string.ui_windows) else state.localizedLabel(),
             color = color,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
@@ -1060,9 +1183,15 @@ private fun ClimateTargetPill(
     enabled: Boolean,
     onTogglePower: () -> Unit,
     onEditTarget: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** On a small screen the power button is drawn smaller, to leave room for the value. */
+    narrow: Boolean = false
 ) = key(enabled, climateOn) {
     val shape = RoundedCornerShape(26.dp)
+    // The value must never be cut to a different number ("70" drawn as "7"). When it does not
+    // fit, first the unit letter goes (the page heading above shows it), then the text shrinks.
+    var fitStep by remember(target) { mutableIntStateOf(0) }
+    val shownTarget = if (fitStep == 0) target else target.substringBefore('°') + "°"
     Row(
         modifier = modifier
             .height(46.dp)
@@ -1078,11 +1207,11 @@ private fun ClimateTargetPill(
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(if (narrow) 32.dp else 38.dp)
                 .clip(CircleShape)
                 .background((if (climateOn) AuroraGreen.copy(alpha = 0.25f) else StealthSurface).dimmedUnless(enabled))
                 .clickable(enabled = enabled, onClick = onTogglePower)
-                .semantics { contentDescription = "Climate ${if (climateOn) "on" else "off"}" }
+                .spokenState(stringResource(R.string.ready_climate), climateOn)
                 .testTag("climate_power_toggle"),
             contentAlignment = Alignment.Center
         ) {
@@ -1098,28 +1227,40 @@ private fun ClimateTargetPill(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(if (narrow) 12.dp else 22.dp))
                 .clickable(enabled = enabled, onClick = onEditTarget)
+                // Keeps the text out of the pill's rounded end, which would cut it.
+                .padding(end = if (narrow) 3.dp else 0.dp)
                 .testTag("climate_target_row"),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Text(
-                text = "TGT",
+                text = stringResource(R.string.ui_tgt),
                 color = LucidSilver.dimmedUnless(enabled),
                 fontSize = 8.sp,
                 lineHeight = 8.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false
             )
             Text(
-                text = target,
+                text = shownTarget,
                 color = Color.White.dimmedUnless(enabled),
-                fontSize = 17.sp,
+                fontSize = when (fitStep) {
+                    0, 1 -> 17.sp
+                    2 -> 15.sp.atMostScaled(1f)
+                    3 -> 13.sp.atMostScaled(1f)
+                    4 -> 11.sp.atMostScaled(1f)
+                    else -> 9.5.sp.atMostScaled(1f)
+                },
                 lineHeight = 18.sp,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                onTextLayout = { if (it.hasVisualOverflow && fitStep < 5) fitStep++ },
+                modifier = Modifier.testTag("climate_target_value")
             )
         }
     }
@@ -1127,16 +1268,18 @@ private fun ClimateTargetPill(
 
 /** Full-width on/off row: filled when on. */
 @Composable
-private fun ToggleRow(
+internal fun ToggleRow(
     label: String,
     isOn: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
     testTag: String,
+    modifier: Modifier = Modifier,
     detail: String? = null,
     onColor: Color = AuroraGreen,
-    modifier: Modifier = Modifier,
-    horizontalPadding: Dp = 14.dp
+    horizontalPadding: Dp = 14.dp,
+    /** False for a row that is a plain button (Sign Out): it is not announced as on or off. */
+    showsState: Boolean = true
 ) = key(enabled, isOn) {
     Column(
         modifier = modifier
@@ -1148,9 +1291,12 @@ private fun ToggleRow(
                 (if (isOn) onColor else StealthBorder).dimmedUnless(enabled),
                 RoundedCornerShape(20.dp)
             )
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled, role = if (showsState) Role.Switch else Role.Button, onClick = onClick)
             .padding(horizontal = horizontalPadding, vertical = 9.dp)
-            .semantics { contentDescription = "$label ${if (isOn) "on" else "off"}" }
+            .semantics {
+                contentDescription = label
+                if (showsState) toggleableState = ToggleableState(isOn)
+            }
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -1159,10 +1305,17 @@ private fun ToggleRow(
             color = (if (isOn) Color.White else LucidPlatinum).dimmedUnless(enabled),
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            maxLines = 1
+            textAlign = TextAlign.Center,
+            maxLines = 2
         )
         if (detail != null) {
-            Text(text = detail, color = LucidSilver.dimmedUnless(enabled), fontSize = 9.sp, maxLines = 1)
+            Text(
+                text = detail,
+                color = LucidPlatinum.dimmedUnless(enabled),
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
@@ -1186,14 +1339,22 @@ private fun ValueEditor(
     fineStep: Double = step,
     /** Value corresponding to 0% of the visual 270° arc (defaults to [minValue]). */
     arcMinValue: Double = minValue,
-    statusText: String?,
+    /** Why the value cannot be set now, as the view model words it (English); null when it can. */
+    status: String?,
     testTagPrefix: String,
     onCancel: () -> Unit,
     onConfirm: (Double) -> Unit
 ) {
-    var value by rememberSaveable { mutableStateOf(initialValue.coerceIn(minValue, maxValue)) }
+    var value by rememberSaveable { mutableDoubleStateOf(initialValue.coerceIn(minValue, maxValue)) }
+    // The ✓ lies where the field that opened the editor was: the second half of a double tap
+    // must not send the value the editor happened to open with.
+    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(CONFIRM_ARM_DELAY_MS)
+        armed = true
+    }
     var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
-    var lastClickMillis by remember { mutableStateOf(0L) }
+    var lastClickMillis by remember { mutableLongStateOf(0L) }
     // Steps for one bezel click's worth of arc (at least 1): temperature 1, limit 3, rate 4
     val spinStepsPerClick = remember(minValue, maxValue, fineStep) {
         ((maxValue - minValue) / fineStep * BEZEL_DEGREES_PER_CLICK / ARC_SWEEP_DEGREES)
@@ -1254,7 +1415,7 @@ private fun ValueEditor(
     ) {
         // Behind the buttons, so taps on them still reach them.
         ValueArc(
-            fraction = ((value - arcMinValue) / (maxValue - arcMinValue)).toFloat(),
+            fraction = arcFraction(value, arcMinValue, maxValue),
             onFraction = { fraction ->
                 val steps = ((fraction * (maxValue - arcMinValue)) / fineStep).roundToInt()
                 setValue(arcMinValue + steps * fineStep)
@@ -1267,14 +1428,14 @@ private fun ValueEditor(
             verticalArrangement = Arrangement.Center
         ) {
         PageTitle(title)
-        if (statusText != null) {
-            Text(text = statusText, color = StatusYellow, fontSize = 10.sp, maxLines = 1)
+        if (status != null) {
+            Text(text = statusText(status), color = StatusYellow, fontSize = 10.sp, maxLines = 1)
         }
         Spacer(modifier = Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             RoundIconButton(
                 icon = Icons.Default.Remove,
-                contentDesc = "Decrease",
+                contentDesc = stringResource(R.string.ui_decrease),
                 enabled = value > minValue,
                 onClick = { press(up = false) },
                 testTag = "${testTagPrefix}_decrease"
@@ -1291,7 +1452,7 @@ private fun ValueEditor(
             )
             RoundIconButton(
                 icon = Icons.Default.Add,
-                contentDesc = "Increase",
+                contentDesc = stringResource(R.string.ui_increase),
                 enabled = value < maxValue,
                 onClick = { press(up = true) },
                 testTag = "${testTagPrefix}_increase"
@@ -1301,17 +1462,17 @@ private fun ValueEditor(
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             RoundIconButton(
                 icon = Icons.Default.Close,
-                contentDesc = "Cancel",
+                contentDesc = stringResource(R.string.ui_cancel),
                 enabled = true,
                 onClick = onCancel,
                 testTag = "${testTagPrefix}_cancel"
             )
             RoundIconButton(
                 icon = Icons.Default.Check,
-                contentDesc = "Confirm",
+                contentDesc = stringResource(R.string.ui_confirm),
                 enabled = confirmEnabled,
                 filled = true,
-                onClick = { onConfirm(value) },
+                onClick = { if (armed) onConfirm(value) },
                 testTag = "${testTagPrefix}_confirm"
             )
         }
@@ -1325,6 +1486,13 @@ private const val ARC_SWEEP_DEGREES = 270f
 
 /** Distance from the screen edge to the middle of the arc's track. */
 internal val VALUE_ARC_INSET = 9.dp
+
+/**
+ * How much of the arc [value] fills. A range with one value only (a charger that offers exactly
+ * the lowest rate) is a full arc, not a division by zero.
+ */
+internal fun arcFraction(value: Double, arcMinValue: Double, maxValue: Double): Float =
+    if (maxValue > arcMinValue) ((value - arcMinValue) / (maxValue - arcMinValue)).toFloat().coerceIn(0f, 1f) else 1f
 
 /**
  * A slider around the edge of the round screen: [fraction] of the arc is filled, with a knob at
@@ -1442,14 +1610,32 @@ private fun RoundIconButton(
     }
 }
 
-/** Shared ✕ / ✓ confirmation pop-up used before consequential commands. */
+/** For this long after it appears, a question's ✓ does nothing: the tap that opened it, doubled, must not answer it. */
+internal const val CONFIRM_ARM_DELAY_MS = 500L
+
+/** A question nobody answers goes away after this long. */
+internal const val CONFIRM_TIMEOUT_MS = 10_000L
+
+/**
+ * Shared ✕ / ✓ confirmation pop-up used before consequential commands. The ✓ takes no tap for
+ * the first [CONFIRM_ARM_DELAY_MS], and the question cancels itself after [CONFIRM_TIMEOUT_MS].
+ */
 @Composable
 internal fun ConfirmationOverlay(
     prompt: String,
+    vehicleName: String? = null,
     onCancel: () -> Unit,
     onConfirm: () -> Unit
 ) {
     BackHandler(onBack = onCancel)
+    var armed by remember { mutableStateOf(false) }
+    val cancel by rememberUpdatedState(onCancel)
+    LaunchedEffect(Unit) {
+        delay(CONFIRM_ARM_DELAY_MS)
+        armed = true
+        delay(CONFIRM_TIMEOUT_MS - CONFIRM_ARM_DELAY_MS)
+        cancel()
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1468,6 +1654,10 @@ internal fun ConfirmationOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            if (vehicleName != null) {
+                Text(vehicleName, color = EurekaGold, fontSize = 11.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("confirmation_vehicle"))
+            }
             Text(
                 text = prompt,
                 color = LucidPlatinum,
@@ -1493,7 +1683,7 @@ internal fun ConfirmationOverlay(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Cancel",
+                        contentDescription = stringResource(R.string.ui_cancel),
                         tint = LucidPlatinum,
                         modifier = Modifier.size(22.dp)
                     )
@@ -1502,15 +1692,15 @@ internal fun ConfirmationOverlay(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(EurekaGold)
+                        .background(EurekaGold.copy(alpha = if (armed) 1f else 0.45f))
                         .border(1.dp, EurekaGold, CircleShape)
-                        .clickable(onClick = onConfirm)
+                        .clickable(enabled = armed, onClick = onConfirm)
                         .testTag("confirmation_confirm_button"),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Check,
-                        contentDescription = "Confirm",
+                        contentDescription = stringResource(R.string.ui_confirm),
                         tint = ObsidianBlack,
                         modifier = Modifier.size(22.dp)
                     )
@@ -1519,3 +1709,12 @@ internal fun ConfirmationOverlay(
         }
     }
 }
+
+@Composable
+internal fun WindowState.localizedLabel() = stringResource(when (this) {
+    WindowState.UNKNOWN -> R.string.unknown
+    WindowState.CLOSED -> R.string.closed
+    WindowState.PARTIAL -> R.string.partial
+    WindowState.OPEN -> R.string.open
+    WindowState.ERROR -> R.string.error
+})

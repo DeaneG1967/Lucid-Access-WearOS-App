@@ -9,8 +9,13 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -34,6 +39,7 @@ import com.droid.lucidgravitywatch.model.PowerState
 import com.droid.lucidgravitywatch.model.SeatClimateKind
 import com.droid.lucidgravitywatch.model.SeatClimateMode
 import com.droid.lucidgravitywatch.model.SteeringWheelHeaterLevel
+import com.droid.lucidgravitywatch.model.WindowState
 import com.droid.lucidgravitywatch.model.VehicleModel
 import com.droid.lucidgravitywatch.model.WalkawayState
 import com.droid.lucidgravitywatch.theme.AuroraGreen
@@ -75,6 +81,7 @@ class GravityWatchAppUiTest {
     }
 
     private val sampleGravity = GravityVehicleSnapshot(
+        windowState = WindowState.CLOSED,
         vehicleId = "veh-gravity-gt",
         vin = "50EA1GBA7RA000888",
         nickname = "Gravity GT",
@@ -143,6 +150,8 @@ class GravityWatchAppUiTest {
         // Step 1: "Lucid account email" entry box is displayed without password box underneath
         composeTestRule.onNodeWithTag("login_email_input").assertIsDisplayed()
         composeTestRule.onNodeWithTag("login_password_input").assertDoesNotExist()
+        // Nobody signs in without having been told what the app is.
+        composeTestRule.onNodeWithText(SIGN_IN_NOTICE).performScrollTo().assertIsDisplayed()
 
         enterRemoteInput("login_email_input", LOGIN_EMAIL_INPUT_KEY, "pilot@lucidmotors.com")
 
@@ -151,6 +160,7 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("login_password_input").assertIsDisplayed()
 
         composeTestRule.onNodeWithText("pilot@lucidmotors.com").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("login_notice").performScrollTo().assertIsDisplayed()
         enterRemoteInput("login_password_input", LOGIN_PASSWORD_INPUT_KEY, "Gravity2026!")
         composeTestRule.onNodeWithText("Gravity2026!").assertDoesNotExist()
 
@@ -164,6 +174,9 @@ class GravityWatchAppUiTest {
         var frunkClicked = false
         var lockClicked = false
         var trunkClicked = false
+        val frunkTargets = mutableListOf<Boolean>()
+        val lockTargets = mutableListOf<LockState>()
+        val trunkTargets = mutableListOf<Boolean>()
         val openedPages = mutableListOf<WatchPage>()
         val currentVehicle = mutableStateOf(sampleGravity)
 
@@ -178,12 +191,19 @@ class GravityWatchAppUiTest {
                     ),
                     onSelectRegion = {},
                     onLogin = { _, _, _ -> },
-                    onToggleFrunk = { frunkClicked = true },
-                    onToggleLock = {
+                    onSetFrunkOpen = {
+                        frunkClicked = true
+                        frunkTargets += it
+                    },
+                    onSetLock = {
                         lockClicked = true
+                        lockTargets += it
                         currentVehicle.value = currentVehicle.value.copy(lockState = LockState.UNLOCKED)
                     },
-                    onToggleRearTrunk = { trunkClicked = true },
+                    onSetRearTrunkOpen = {
+                        trunkClicked = true
+                        trunkTargets += it
+                    },
                     onOpenPage = { openedPages += it }
                 )
             }
@@ -265,8 +285,10 @@ class GravityWatchAppUiTest {
         org.junit.Assert.assertFalse(frunkClicked)
         // Confirm (Checkmark icon button) sends command
         composeTestRule.onNodeWithTag("overview_frunk_button").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertTrue(frunkClicked)
+        assertEquals(listOf(true), frunkTargets)
 
         // When Frunk is open, pressing Frunk shows "Close Frunk?"
         currentVehicle.value = currentVehicle.value.copy(frunkState = DoorState.OPEN)
@@ -279,19 +301,23 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
         org.junit.Assert.assertFalse(lockClicked)
         composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertTrue(lockClicked)
         composeTestRule.onNodeWithContentDescription("Doors Unlocked - Tap to Lock").assertIsDisplayed()
+        assertEquals(listOf(LockState.UNLOCKED), lockTargets)
 
         lockClicked = false
         composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
         assertTrue(lockClicked)
+        assertEquals(listOf(LockState.UNLOCKED, LockState.LOCKED), lockTargets)
         composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
 
         // 3. Trunk button requires confirmation ("Open Trunk?" when closed, "Close Trunk?" when open)
         composeTestRule.onNodeWithTag("overview_trunk_button").performClick()
         org.junit.Assert.assertFalse(trunkClicked)
         composeTestRule.onNodeWithText("Open Trunk?").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertTrue(trunkClicked)
 
@@ -300,6 +326,18 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("overview_trunk_button").performClick()
         composeTestRule.onNodeWithText("Close Trunk?").assertIsDisplayed()
         composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        assertEquals(listOf(true), trunkTargets)
+
+        // The question on screen decides what is sent, even if the car's state changes under it:
+        // "Close Trunk?" answered after the trunk has closed must never open it again.
+        composeTestRule.onNodeWithTag("overview_trunk_button").performClick()
+        composeTestRule.onNodeWithText("Close Trunk?").assertIsDisplayed()
+        currentVehicle.value = currentVehicle.value.copy(rearTrunkState = DoorState.CLOSED)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Close Trunk?").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(true, false), trunkTargets)
 
         // 4. Horn and lights moved off the home screen; the bottom row opens the drill-down pages
         composeTestRule.onNodeWithTag("overview_horn_button").assertDoesNotExist()
@@ -336,7 +374,7 @@ class GravityWatchAppUiTest {
                     ),
                     onSelectRegion = {},
                     onLogin = { _, _, _ -> },
-                    onToggleFrunk = { frunkClicked = true },
+                    onSetFrunkOpen = { frunkClicked = true },
                     onHonkHorn = { hornClicked = true },
                     onOpenPage = { openedPages += it }
                 )
@@ -367,6 +405,7 @@ class GravityWatchAppUiTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("vehicle_status_text").assertDoesNotExist()
         composeTestRule.onNodeWithTag("overview_frunk_button").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertTrue(frunkClicked)
         composeTestRule.onNodeWithTag("nav_charging_button").performClick()
@@ -375,7 +414,7 @@ class GravityWatchAppUiTest {
 
     @Test
     fun vehicleSelector_shownWhenNoVehicleChosen_andSwapButtonOpensIt() {
-        val secondCar = sampleGravity.copy(vehicleId = "veh-air-pe", nickname = "PE GT", vin = "50EA1GBA5NA005210")
+        val secondCar = sampleGravity.copy(vehicleId = "veh-air-pe", nickname = "PE GT", vin = "50EA1GBA7RA000002")
         val uiState = mutableStateOf(
             GravityWatchUiState(
                 isAuthenticated = true,
@@ -406,7 +445,7 @@ class GravityWatchAppUiTest {
 
         // No vehicle chosen yet -> selector lists both cars, no Cancel
         composeTestRule.onNodeWithTag("vehicle_selector").assertIsDisplayed()
-        composeTestRule.onNodeWithText("VIN …005210", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("VIN …000002", substring = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("vehicle_selector_cancel").assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("vehicle_option_veh-air-pe").performClick()
@@ -459,6 +498,26 @@ class GravityWatchAppUiTest {
         )
 
     @Test
+    fun changingCarClosesConfirmationButNewTelemetryForSameCarKeepsIt() {
+        val car = mutableStateOf(sampleGravity)
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.HOME, car.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        car.value = car.value.copy(batteryPercent = 44.0)
+        composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        car.value = car.value.copy(vehicleId = "another-car")
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").assertDoesNotExist()
+    }
+
+    @Test
     fun climatePage_showsTemperatures_togglesClimate_andSetsTargetOnlyOnConfirm() {
         var climateToggled = 0
         val targets = mutableListOf<Double>()
@@ -470,7 +529,7 @@ class GravityWatchAppUiTest {
                     uiState = dashboardState(WatchPage.CLIMATE),
                     onSelectRegion = {},
                     onLogin = { _, _, _ -> },
-                    onToggleClimatePrecondition = { climateToggled++ },
+                    onSetClimate = { climateToggled++ },
                     onSetTargetTemperature = { targets += it },
                     onOpenPage = { pages += it }
                 )
@@ -490,6 +549,7 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("target_temp_increase").performClick()
         composeTestRule.onNodeWithText("72°F").assertIsDisplayed()
         assertTrue(targets.isEmpty())
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("target_temp_confirm").performClick()
         assertEquals(1, targets.size)
         assertEquals(22.22, targets.single(), 0.01)
@@ -510,7 +570,7 @@ class GravityWatchAppUiTest {
     }
 
     @Test
-    fun climatePage_ventingWindowsAsksFirst_closingIsOneTap() {
+    fun climatePage_movingTheWindowsAsksFirst_bothWays() {
         val vehicle = mutableStateOf(sampleGravity)
         val choices = mutableListOf<Boolean>()
         composeTestRule.setContent {
@@ -530,15 +590,22 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
         assertTrue(choices.isEmpty())
         composeTestRule.onNodeWithTag("climate_windows_button").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertEquals(listOf(true), choices)
 
-        // Open: one tap closes, no pop-up
-        vehicle.value = sampleGravity.copy(windowsOpen = true)
+        // Open: closing asks too (a window going up can catch a hand); cancel sends nothing
+        vehicle.value = sampleGravity.copy(windowState = WindowState.OPEN)
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("climate_windows_button").performClick()
-        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Close Windows?").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        assertEquals(listOf(true), choices)
+        composeTestRule.onNodeWithTag("climate_windows_button").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertEquals(listOf(true, false), choices)
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
     }
 
     @Test
@@ -611,6 +678,8 @@ class GravityWatchAppUiTest {
         )
         var chargingToggled = 0
         var portToggled = 0
+        val chargingTargets = mutableListOf<Boolean>()
+        val portTargets = mutableListOf<Boolean>()
         val limits = mutableListOf<Int>()
         val rates = mutableListOf<Int>()
 
@@ -620,8 +689,14 @@ class GravityWatchAppUiTest {
                     uiState = dashboardState(WatchPage.CHARGING, vehicle.value),
                     onSelectRegion = {},
                     onLogin = { _, _, _ -> },
-                    onToggleCharging = { chargingToggled++ },
-                    onToggleChargePort = { portToggled++ },
+                    onSetCharging = {
+                        chargingToggled++
+                        chargingTargets += it
+                    },
+                    onSetChargePortOpen = {
+                        portToggled++
+                        portTargets += it
+                    },
                     onSetChargeLimit = { limits += it },
                     onSetChargeCurrentLimit = { rates += it }
                 )
@@ -632,6 +707,7 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("charging_start_stop").assertDoesNotExist()
         composeTestRule.onNodeWithTag("charging_port_toggle").performClick()
         assertEquals(1, portToggled)
+        assertEquals(listOf(true), portTargets)
 
         // Plugged in: the port is no longer offered; Start Charging fires immediately
         vehicle.value = vehicle.value.copy(chargeState = ChargeState.CABLE_CONNECTED)
@@ -646,20 +722,36 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithText("Stop Charging").performClick()
         composeTestRule.onNodeWithText("Stop Charging?").assertIsDisplayed()
         assertEquals(1, chargingToggled)
+        assertEquals(listOf(true), chargingTargets)
+        // The charge ends by itself while the question is up: "yes" still means stop, never start.
+        vehicle.value = vehicle.value.copy(chargeState = ChargeState.CABLE_CONNECTED, chargeRateKw = 0.0)
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertEquals(2, chargingToggled)
+        assertEquals(listOf(true, false), chargingTargets)
+        vehicle.value = vehicle.value.copy(chargeState = ChargeState.CHARGING, chargeRateKw = 11.0)
+        composeTestRule.waitForIdle()
 
         // Charge limit 85% -> 86% on confirm
         composeTestRule.onNodeWithTag("charging_limit_row").performClick()
         composeTestRule.onNodeWithTag("charge_limit_increase").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("charge_limit_confirm").performClick()
         assertEquals(listOf(86), limits)
 
-        // Charge rate: unknown (--) starts the editor at 80 A; minus once -> 75 A (5 A steps)
+        // Charge rate: unknown (--) starts the editor at the lowest, 10 A; plus once -> 15 A
+        // (5 A steps). More than the car reports (nothing) is asked about before it is sent.
         composeTestRule.onNodeWithTag("charging_rate_row").performClick()
-        composeTestRule.onNodeWithTag("charge_rate_decrease").performClick()
+        composeTestRule.onNodeWithText("10 A").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("charge_rate_increase").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
-        assertEquals(listOf(75), rates)
+        assertTrue(rates.isEmpty())
+        composeTestRule.onNodeWithText("Raise Rate to 15 A?").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(15), rates)
 
         // Touching the top of the arc picks the middle of the range: 10..80 A -> 45 A
         composeTestRule.onNodeWithTag("charging_rate_row").performClick()
@@ -668,16 +760,23 @@ class GravityWatchAppUiTest {
             down(Offset(centerX, centerY - radius))
             up()
         }
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
-        assertEquals(listOf(75, 45), rates)
+        composeTestRule.onNodeWithText("Raise Rate to 45 A?").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(15, 45), rates)
 
         // -/+ snap to multiples of 5 A from an in-between rate: 23 A, minus -> 20 A
         vehicle.value = vehicle.value.copy(sessionAcCurrentLimitAmps = 23)
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("charging_rate_row").performClick()
         composeTestRule.onNodeWithTag("charge_rate_decrease").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
-        assertEquals(listOf(75, 45, 20), rates)
+        // Less current is sent at once, without a question.
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(listOf(15, 45, 20), rates)
 
         // V2X_mode (READY_TO_DISCHARGE / DISCHARGING): bottom action pill is hidden
         vehicle.value = vehicle.value.copy(chargeState = ChargeState.READY_TO_DISCHARGE, chargeRateKw = 0.0)
@@ -705,7 +804,7 @@ class GravityWatchAppUiTest {
                     uiState = dashboardState(WatchPage.CHARGING, vehicle.value),
                     onSelectRegion = {},
                     onLogin = { _, _, _ -> },
-                    onToggleChargePort = { portToggled++ }
+                    onSetChargePortOpen = { portToggled++ }
                 )
             }
         }
@@ -743,6 +842,283 @@ class GravityWatchAppUiTest {
         assertTrue(flashed)
         assertTrue(honked)
         composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+    }
+
+    @Test
+    fun batteryLevel_opensSettings_evenWhileControlsAreFrozen() {
+        val openedPages = mutableListOf<WatchPage>()
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    // No fresh telemetry: every car control is frozen.
+                    uiState = dashboardState(WatchPage.HOME).copy(hasFreshTelemetry = false),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onOpenPage = { openedPages += it }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("settings_entry").performClick()
+        assertEquals(listOf(WatchPage.SETTINGS), openedPages)
+        // The level readout inside it is still there to read.
+        composeTestRule.onNodeWithTag("charge_level_text").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsPage_changesUnitsAndScreenLock_andSignsOutOnlyAfterConfirming() {
+        var unitToggles = 0
+        var screenLockToggles = 0
+        var wakeOnOpenToggles = 0
+        var signOuts = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.SETTINGS).copy(userEmail = "owner@lucidmotors.com"),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onToggleTemperatureUnit = { unitToggles++ },
+                    onToggleScreenLockRequired = { screenLockToggles++ },
+                    onToggleWakeOnOpen = { wakeOnOpenToggles++ },
+                    onLogout = { signOuts++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("settings_page").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("details_windows").assertTextEquals("Windows", "All closed")
+        composeTestRule.onNodeWithTag("settings_poll_profile").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_temperature_unit").performScrollTo().performClick()
+        assertEquals(1, unitToggles)
+        composeTestRule.onNodeWithTag("settings_screen_lock").performScrollTo().performClick()
+        assertEquals(1, screenLockToggles)
+        composeTestRule.onNodeWithTag("settings_wake_on_open").performScrollTo().performClick()
+        assertEquals(1, wakeOnOpenToggles)
+        composeTestRule.onNodeWithTag("settings_account").performScrollTo().assertIsDisplayed()
+
+        // Sign out asks first; cancelling keeps the user signed in.
+        composeTestRule.onNodeWithTag("settings_sign_out").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Sign Out?").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        assertEquals(0, signOuts)
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+
+        composeTestRule.onNodeWithTag("settings_sign_out").performScrollTo().performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(1, signOuts)
+    }
+
+    @Test
+    fun commandFeedback_usesConfirmAndRejectVibrations_withAFallbackOnOlderWatches() {
+        assertEquals(
+            android.view.HapticFeedbackConstants.CONFIRM,
+            hapticConstantFor(com.droid.lucidgravitywatch.viewmodel.CommandFeedback.CONFIRMED, sdkInt = 34)
+        )
+        assertEquals(
+            android.view.HapticFeedbackConstants.REJECT,
+            hapticConstantFor(com.droid.lucidgravitywatch.viewmodel.CommandFeedback.FAILED, sdkInt = 34)
+        )
+        assertEquals(
+            android.view.HapticFeedbackConstants.VIRTUAL_KEY,
+            hapticConstantFor(com.droid.lucidgravitywatch.viewmodel.CommandFeedback.CONFIRMED, sdkInt = 28)
+        )
+        assertEquals(
+            android.view.HapticFeedbackConstants.LONG_PRESS,
+            hapticConstantFor(com.droid.lucidgravitywatch.viewmodel.CommandFeedback.FAILED, sdkInt = 28)
+        )
+    }
+
+    @Test
+    fun carAsleepStatus_isAButtonThatWakesTheCar_whileWakingItIsNot() {
+        val asleep = sampleGravity.copy(powerState = PowerState.SLEEP)
+        val state = mutableStateOf(dashboardState(WatchPage.HOME, asleep))
+        var wakeRequests = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onWakeVehicle = { wakeRequests++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Car asleep · tap to wake").performClick()
+        assertEquals(1, wakeRequests)
+
+        // While a wake-up is under way there is nothing to tap.
+        state.value = state.value.copy(isWakingVehicle = true)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Waking car…").assertIsDisplayed().assertHasNoClickAction()
+    }
+
+    @Test
+    fun detailsPage_showsRangeOdometerDoorsAndSoftware_inTheChosenUnit() {
+        val vehicle = sampleGravity.copy(
+            remainingRangeKm = 540.0,
+            odometerKm = 12_345.0,
+            softwareVersion = "2.5.10",
+            frontLeftDoor = DoorState.CLOSED,
+            frontRightDoor = DoorState.CLOSED,
+            rearLeftDoor = DoorState.CLOSED,
+            rearRightDoor = DoorState.OPEN
+        )
+        val state = mutableStateOf(dashboardState(WatchPage.SETTINGS, vehicle).copy(useMiles = true))
+        var distanceToggles = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onToggleDistanceUnit = { distanceToggles++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("336 mi").assertIsDisplayed()
+        composeTestRule.onNodeWithText("7,671 mi").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Open: RR").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("2.5.10").performScrollTo().assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("settings_distance_unit").performScrollTo().performClick()
+        assertEquals(1, distanceToggles)
+        state.value = state.value.copy(useMiles = false)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("540 km").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("12,345 km").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun detailsPage_displaysTirePressuresInPsiOrBar_andShowsDashesWhenUnknown() {
+        val vehicle = sampleGravity.copy(
+            frontLeftTirePressureBar = 3.45,
+            frontRightTirePressureBar = 3.52,
+            rearLeftTirePressureBar = Double.NaN,
+            rearRightTirePressureBar = 0.0
+        )
+        val state = mutableStateOf(dashboardState(WatchPage.SETTINGS, vehicle).copy(usePsi = true))
+        var pressureToggles = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onTogglePressureUnit = { pressureToggles++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("tire_fl").performScrollTo().assertTextEquals("Front left", "50 PSI")
+        composeTestRule.onNodeWithTag("tire_fr").performScrollTo().assertTextEquals("Front right", "51 PSI")
+        composeTestRule.onNodeWithTag("tire_rl").performScrollTo().assertTextEquals("Rear left", "--")
+        composeTestRule.onNodeWithTag("tire_rr").performScrollTo().assertTextEquals("Rear right", "--")
+
+        composeTestRule.onNodeWithTag("settings_pressure_unit").performScrollTo()
+            .assertTextEquals("Pressure", "PSI")
+            .performClick()
+        assertEquals(1, pressureToggles)
+
+        state.value = state.value.copy(usePsi = false)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_pressure_unit").performScrollTo().assertTextEquals("Pressure", "Bar")
+        composeTestRule.onNodeWithTag("tire_fl").performScrollTo().assertTextEquals("Front left", "3.45 Bar")
+        composeTestRule.onNodeWithTag("tire_fr").performScrollTo().assertTextEquals("Front right", "3.52 Bar")
+        composeTestRule.onNodeWithTag("tire_rl").performScrollTo().assertTextEquals("Rear left", "--")
+        composeTestRule.onNodeWithTag("tire_rr").performScrollTo().assertTextEquals("Rear right", "--")
+    }
+
+    @Test
+    fun detailsPage_displaysBatteryHealthOrDashesOutside20To110Range() {
+        assertEquals("--", formatBatteryHealth(Double.NaN))
+        assertEquals("--", formatBatteryHealth(19.9))
+        assertEquals("20%", formatBatteryHealth(20.0))
+        assertEquals("95%", formatBatteryHealth(95.2))
+        assertEquals("110%", formatBatteryHealth(110.0))
+        assertEquals("--", formatBatteryHealth(110.1))
+
+        val state = mutableStateOf(
+            dashboardState(WatchPage.SETTINGS, sampleGravity.copy(batteryHealthPercent = 96.4))
+        )
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("details_battery_health").performScrollTo()
+            .assertTextEquals("Battery Health", "96%")
+
+        state.value = dashboardState(WatchPage.SETTINGS, sampleGravity.copy(batteryHealthPercent = 15.0))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("details_battery_health").performScrollTo()
+            .assertTextEquals("Battery Health", "--")
+
+        state.value = dashboardState(WatchPage.SETTINGS, sampleGravity.copy(batteryHealthPercent = 115.0))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("details_battery_health").performScrollTo()
+            .assertTextEquals("Battery Health", "--")
+    }
+
+    @Test
+    fun detailsPage_batteryPreconditioning_isAControlOnlyWhileTheCarCanBeControlled() {
+        val state = mutableStateOf(dashboardState(WatchPage.SETTINGS))
+        var preconToggles = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetBatteryPrecon = { preconToggles++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("details_battery_precon").performScrollTo()
+            .assertTextEquals("Precondition Battery", "Warm the battery for faster DC charging")
+            .performClick()
+        assertEquals(1, preconToggles)
+
+        // Active state updates both label and detail text.
+        val activeCar = sampleGravity.copy(batteryPreconStatus = BatteryPreconStatus.ON)
+        state.value = state.value.copy(vehicles = listOf(activeCar))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("details_battery_precon").performScrollTo()
+            .assertTextEquals("Preconditioning Battery", "Warming the battery for faster DC charging")
+
+        // Car state unknown: the row stays, the command is not offered.
+        state.value = state.value.copy(hasFreshTelemetry = false)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("details_battery_precon").performScrollTo().performClick()
+        assertEquals(1, preconToggles)
+    }
+
+    @Test
+    fun distancesAndDoors_areFormattedForReading() {
+        assertEquals("--", formatDistance(0.0, useMiles = true))
+        assertEquals("--", formatDistance(Double.NaN, useMiles = false))
+        assertEquals("1 km", formatDistance(0.6, useMiles = false))
+        assertEquals("62 mi", formatDistance(100.0, useMiles = true))
+
+        assertEquals("All closed", describeDoors(sampleGravity))
+        assertEquals(
+            "Open: FL RR",
+            describeDoors(sampleGravity.copy(frontLeftDoor = DoorState.OPEN, rearRightDoor = DoorState.AJAR))
+        )
+        assertEquals(
+            "--",
+            describeDoors(
+                sampleGravity.copy(
+                    frontLeftDoor = DoorState.UNKNOWN,
+                    frontRightDoor = DoorState.UNKNOWN,
+                    rearLeftDoor = DoorState.UNKNOWN,
+                    rearRightDoor = DoorState.UNKNOWN
+                )
+            )
+        )
     }
 
     @Test
@@ -826,6 +1202,11 @@ class GravityWatchAppUiTest {
 
     @Test
     fun formatMainScreenChargingPower_appendsRemainingTimeOrUnknownPlaceholder() {
+        // No time reported is not "0m left".
+        assertEquals(
+            "19 kW",
+            formatMainScreenChargingPower(sampleGravity.copy(chargeRateKw = 19.2, sessionMinutesRemaining = 0))
+        )
         assertEquals(
             "19 kW · 18m left",
             formatMainScreenChargingPower(sampleGravity.copy(chargeRateKw = 19.2, sessionMinutesRemaining = 18))
@@ -973,5 +1354,767 @@ class GravityWatchAppUiTest {
             )
         )
     }
-}
 
+
+    @Test
+    fun firstLoad_saysWhyThereIsNoCar_andOffersTheWayOutAtOnce() {
+        val uiState = mutableStateOf(GravityWatchUiState(isAuthenticated = true, isLoading = true))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = uiState.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        // Still fetching: no reason to show yet, and no buttons for the first seconds.
+        composeTestRule.onNodeWithText("Contacting Cloud…").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("empty_refresh_button").assertDoesNotExist()
+
+        // The fetch failed: say so and offer Refresh and Sign Out without the wait.
+        uiState.value = GravityWatchUiState(isAuthenticated = true, errorMessage = "No internet")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("No internet").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("empty_refresh_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("empty_logout_button").assertIsDisplayed()
+
+        // The fetch worked and the account has no car.
+        uiState.value = GravityWatchUiState(isAuthenticated = true, hasFreshTelemetry = true)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("No car on this Lucid account").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("empty_logout_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun nickname_opensTheCarList_onlyWhenThereIsMoreThanOneCar() {
+        val secondCar = sampleGravity.copy(vehicleId = "veh-air-pe", nickname = "PE GT", vin = "50EA1GBA7RA000002")
+        val oneCar = dashboardState(
+            WatchPage.HOME,
+            sampleGravity.copy(chargeState = ChargeState.NOT_CONNECTED, chargeRateKw = 0.0)
+        )
+        val uiState = mutableStateOf(oneCar)
+        var opened = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = uiState.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onOpenVehicleSelector = { opened++ }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_nickname_text").assertHasNoClickAction()
+
+        uiState.value = oneCar.copy(vehicles = oneCar.vehicles + secondCar)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("vehicle_nickname_text").performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun screenReader_hearsTheStateOfFrunkAndTrunk_andSignOutIsNotASwitch() {
+        val uiState = mutableStateOf(dashboardState(WatchPage.HOME))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = uiState.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithContentDescription("Frunk closed - Tap to open").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Trunk closed - Tap to open").assertIsDisplayed()
+
+        uiState.value = dashboardState(
+            WatchPage.HOME,
+            sampleGravity.copy(frunkState = DoorState.OPEN, rearTrunkState = DoorState.AJAR)
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("Frunk open - Tap to close").assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Trunk open - Tap to close").assertIsDisplayed()
+
+        uiState.value = dashboardState(WatchPage.SETTINGS)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("Sign Out").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Wake car on open").performScrollTo().assertIsDisplayed().assertIsOn()
+    }
+
+    @Test
+    fun detailsPage_keepsTheUnofficialAppNoticeReadableAfterSignIn() {
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.SETTINGS),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> }
+                )
+            }
+        }
+        composeTestRule.onNodeWithText(ABOUT_NOTICE).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "es")
+    fun spanishUnlockPromptNamesTheVehicle() {
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.HOME),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithText("¿Desbloquear?").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("confirmation_vehicle", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun ageRejectsMissingAndFutureReadings() {
+        assertEquals(null, readingAge(1000L, null))
+        assertEquals(null, readingAge(1000L, 61_001L))
+        assertEquals(60L, readingAge(61_000L, 1000L))
+    }
+
+    @Test
+    fun reportTimeAFewSecondsAheadOfTheWatchClock_isJustMade_notUnknown() {
+        // Lucid's clock against a watch that runs three seconds behind.
+        assertEquals(0L, readingAge(1000L, 4000L))
+        assertEquals(0L, readingAge(1000L, 61_000L))
+    }
+
+    @Test
+    @Config(qualifiers = "de")
+    fun failedFirstRead_isSaidInTheWatchLanguage() {
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = GravityWatchUiState(isAuthenticated = true, errorMessage = "No internet"),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("empty_status_text").assertTextEquals("Kein Internet")
+    }
+
+    @Test
+    fun unknownClosuresDoNotSuggestActions() {
+        val state = dashboardState(WatchPage.HOME, sampleGravity.copy(
+            frunkState = DoorState.UNKNOWN, rearTrunkState = DoorState.UNKNOWN, lockState = LockState.LOCKED
+        ))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithText("?").assertDoesNotExist()
+        listOf("Frunk state unknown", "Trunk state unknown").forEach {
+            composeTestRule.onNodeWithContentDescription(it).assertIsDisplayed().assertIsNotEnabled()
+        }
+        listOf(
+            "overview_frunk_button",
+            "primary_lock_toggle_button",
+            "overview_trunk_button",
+            "nav_charging_button",
+            "nav_climate_button",
+            "nav_flonk_button"
+        ).forEach { tag ->
+            composeTestRule.onNodeWithTag(tag).assertIsNotEnabled()
+        }
+    }
+
+
+    @Test
+    fun chargingHidesPlaceholdersButShowsAnActualZero() {
+        val state = mutableStateOf(sampleGravity.copy(hasBatteryReading = false, batteryPercent = 0.0))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = dashboardState(WatchPage.CHARGING, state.value),
+                    onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("charging_battery").assertTextEquals("--")
+        state.value = state.value.copy(hasBatteryReading = true)
+        composeTestRule.onNodeWithTag("charging_battery").assertTextEquals("0%")
+    }
+
+    @Test
+    fun carThatIsDriven_offersNothingThatOpensOrStartlesIt_andSaysWhy() {
+        val car = mutableStateOf(sampleGravity.copy(lockState = LockState.LOCKED))
+        val page = mutableStateOf(WatchPage.HOME)
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(page.value, car.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> }
+                )
+            }
+        }
+        // Parked: the question is asked. The car then drives off: the question goes away.
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        car.value = car.value.copy(
+            powerState = PowerState.DRIVE,
+            gearPosition = com.droid.lucidgravitywatch.model.GearPosition.DRIVE,
+            speedMps = 20.0
+        )
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car is in gear")
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("overview_frunk_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("overview_trunk_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("nav_flonk_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("nav_climate_button").assertIsEnabled()
+
+        // While moving, lock/unlock and flash/honk stay disabled even if unlocked; closing an open frunk stays available.
+        car.value = car.value.copy(lockState = LockState.UNLOCKED, frunkState = DoorState.OPEN)
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("nav_flonk_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("overview_frunk_button").assertIsEnabled()
+
+        page.value = WatchPage.FLONK
+        composeTestRule.onNodeWithTag("flonk_horn_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("flonk_lights_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("page_status_text").assertTextEquals("Car is in gear")
+    }
+
+    @Test
+    fun question_ignoresTheSecondHalfOfADoubleTap_andGoesAwayWhenNobodyAnswers() {
+        val lockTargets = mutableListOf<LockState>()
+        val state = mutableStateOf(dashboardState(WatchPage.HOME, sampleGravity.copy(lockState = LockState.LOCKED)))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetLock = { lockTargets += it }
+                )
+            }
+        }
+        // A double tap on the lock: the second tap lands where the tick appears. It does nothing.
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertTrue(lockTargets.isEmpty())
+        composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        // Half a second later the tick answers.
+        composeTestRule.mainClock.advanceTimeBy(CONFIRM_ARM_DELAY_MS + 50)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(LockState.UNLOCKED), lockTargets)
+
+        // A question nobody answers goes away by itself.
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(CONFIRM_TIMEOUT_MS + 100)
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+
+        // And one that is open when the watch is no longer looked at is closed.
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithText("Unlock Doors?").assertIsDisplayed()
+        state.value = state.value.copy(promptEpoch = state.value.promptEpoch + 1)
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(1, lockTargets.size)
+    }
+
+    @Test
+    fun climatePage_namesTheDirectionItShows_andAsksBeforeKeepClimateIsStopped() {
+        val climate = mutableListOf<Boolean>()
+        val defrost = mutableListOf<Boolean>()
+        val maxAc = mutableListOf<Boolean>()
+        val car = mutableStateOf(
+            sampleGravity.copy(hvacPower = HvacPower.KEEP_TEMP, defrostState = DefrostState.ON, maxAcEnabled = false)
+        )
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.CLIMATE, car.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetClimate = { climate += it },
+                    onSetDefrost = { defrost += it },
+                    onSetMaxAc = { maxAc += it }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("climate_defrost_toggle").performClick()
+        composeTestRule.onNodeWithTag("climate_max_ac_toggle").performClick()
+        assertEquals(listOf(false), defrost)
+        assertEquals(listOf(true), maxAc)
+
+        // Keep Climate holds the cabin for whoever is in the car: stopping it asks first.
+        composeTestRule.onNodeWithTag("climate_power_toggle").performClick()
+        assertTrue(climate.isEmpty())
+        composeTestRule.onNodeWithText("Stop Keep Climate?").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        assertTrue(climate.isEmpty())
+        composeTestRule.onNodeWithTag("climate_power_toggle").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(false), climate)
+
+        // Ordinary preconditioning stops on one tap, as before.
+        car.value = car.value.copy(hvacPower = HvacPower.PRECONDITION)
+        composeTestRule.onNodeWithTag("climate_power_toggle").performClick()
+        assertEquals(listOf(false, false), climate)
+    }
+
+    @Test
+    fun aDoorOrChargeStateWithNoReading_isNotCalledClosedOrUnplugged() {
+        // Three doors closed and one that reports nothing: that is not "All closed".
+        assertEquals("--", describeDoors(sampleGravity.copy(rearRightDoor = DoorState.UNKNOWN)))
+        // An open door is named; nothing is claimed about the one with no reading.
+        assertEquals(
+            "Open: FL",
+            describeDoors(sampleGravity.copy(frontLeftDoor = DoorState.OPEN, rearRightDoor = DoorState.UNKNOWN))
+        )
+        assertEquals("All closed", describeDoors(sampleGravity))
+
+        assertEquals("--", chargingSummary(sampleGravity.copy(chargeState = ChargeState.UNKNOWN, chargeRateKw = 0.0)))
+        assertEquals(
+            "Unplugged",
+            chargingSummary(sampleGravity.copy(chargeState = ChargeState.NOT_CONNECTED, chargeRateKw = 0.0))
+        )
+    }
+
+    @Test
+    fun chargePortWithNoReading_isNotOfferedAsClosed() {
+        // An Air (powered port door) that has not said whether the port is open.
+        val vehicle = mutableStateOf(
+            sampleGravity.copy(
+                model = VehicleModel.AIR,
+                chargeState = ChargeState.NOT_CONNECTED,
+                chargeRateKw = 0.0,
+                chargePortState = DoorState.UNKNOWN
+            )
+        )
+        val portTargets = mutableListOf<Boolean>()
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.CHARGING, vehicle.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetChargePortOpen = { portTargets += it }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("charging_port_toggle").assertIsNotEnabled()
+        composeTestRule.onNodeWithContentDescription("Charge port state unknown").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("charging_port_toggle").performClick()
+        assertTrue(portTargets.isEmpty())
+
+        // Once the car says it is closed, the pill opens it.
+        vehicle.value = vehicle.value.copy(chargePortState = DoorState.CLOSED)
+        composeTestRule.onNodeWithTag("charging_port_toggle").assertIsEnabled().performClick()
+        assertEquals(listOf(true), portTargets)
+    }
+
+    @Test
+    fun lockButtonWithUnknownLockState_locksOnTap_andNeverAsksToUnlock() {
+        val car = mutableStateOf(sampleGravity.copy(lockState = LockState.UNKNOWN))
+        val lockTargets = mutableListOf<LockState>()
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.HOME, car.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetLock = { lockTargets += it }
+                )
+            }
+        }
+        composeTestRule.onNodeWithContentDescription("Door lock state unknown - Tap to Lock")
+            .assertIsDisplayed().assertIsEnabled()
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").performClick()
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").assertDoesNotExist()
+        assertEquals(listOf(LockState.LOCKED), lockTargets)
+
+        // While the car is moving, lock/unlock and flash/honk are disabled regardless of lock state.
+        car.value = car.value.copy(
+            powerState = PowerState.DRIVE,
+            gearPosition = com.droid.lucidgravitywatch.model.GearPosition.DRIVE,
+            speedMps = 20.0
+        )
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("nav_flonk_button").assertIsNotEnabled()
+        car.value = car.value.copy(lockState = LockState.LOCKED)
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+    }
+
+    @Test
+    fun carWithUnknownPowerState_isNotShownAsAsleep_andTheLineStillWakesIt() {
+        val silent = sampleGravity.copy(powerState = PowerState.UNKNOWN)
+        var wakeRequests = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.HOME, silent),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onWakeVehicle = { wakeRequests++ }
+                )
+            }
+        }
+        composeTestRule.onNodeWithText("Car asleep · tap to wake").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Status unknown · tap to wake").assertIsDisplayed().performClick()
+        assertEquals(1, wakeRequests)
+    }
+
+    @Test
+    fun dimmedScreen_saysReadingCarStatus_dimsTheControls_andShowsNoAges() {
+        val state = mutableStateOf(
+            dashboardState(WatchPage.HOME).copy(isInteractive = true, readAtElapsedMs = android.os.SystemClock.elapsedRealtime())
+        )
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled()
+
+        // The screen dims with the state seconds old: it is no longer presented as current.
+        state.value = state.value.copy(isInteractive = false, isAmbient = true)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Tap screen to wake app")
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("overview_frunk_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("nav_climate_button").assertIsNotEnabled()
+
+        // Details gives no ages on a screen that is not refreshed.
+        state.value = state.value.copy(currentPage = WatchPage.SETTINGS)
+        composeTestRule.onNodeWithTag("read_age").performScrollTo().assertTextEquals("Cloud read", "Stale")
+        composeTestRule.onNodeWithTag("report_age").assertTextEquals("Report age", "--")
+
+        // Watched again: ages are back.
+        state.value = state.value.copy(isInteractive = true, isAmbient = false)
+        composeTestRule.onNodeWithTag("read_age").assertTextEquals("Cloud read", "0 s ago")
+    }
+
+    @Test
+    fun lockedCarWithSomethingOpen_saysSoWhereverItSaysLocked() {
+        assertEquals(null, sampleGravity.openClosuresText)
+        // No reading is not "open".
+        assertEquals(
+            null,
+            sampleGravity.copy(frontLeftDoor = DoorState.UNKNOWN, frunkState = DoorState.UNKNOWN).openClosuresText
+        )
+        assertEquals("Open: Trunk", sampleGravity.copy(rearTrunkState = DoorState.OPEN).openClosuresText)
+        val open = sampleGravity.copy(
+            lockState = LockState.LOCKED,
+            frontLeftDoor = DoorState.AJAR,
+            rearRightDoor = DoorState.OPEN,
+            frunkState = DoorState.OPEN,
+            rearTrunkState = DoorState.CLOSE_ERROR
+        )
+        assertEquals("Open: FL RR, Frunk, Trunk", open.openClosuresText)
+
+        // The tile has room for one word: not "Locked". The complication's spoken text has both.
+        val summary = com.droid.lucidgravitywatch.summary.VehicleSummary.from(open, nowMs = 1_792_113_000_000L)
+        assertTrue(summary.hasOpenClosure)
+        val shut = com.droid.lucidgravitywatch.summary.VehicleSummary.from(sampleGravity, nowMs = 1_792_113_000_000L)
+        assertTrue(!shut.hasOpenClosure)
+        assertTrue(summary.differsVisiblyFrom(shut.copy(batteryPercent = summary.batteryPercent, rangeKm = summary.rangeKm)))
+        fun tileLine(value: com.droid.lucidgravitywatch.summary.VehicleSummary) =
+            com.droid.lucidgravitywatch.tile.VehicleTileContent.from(value, true, true, java.util.Locale.US).footnote
+        assertTrue(tileLine(summary), tileLine(summary).startsWith("Car open · "))
+        assertTrue(tileLine(shut), tileLine(shut).startsWith("Locked · "))
+        assertTrue(
+            tileLine(summary.copy(lockState = LockState.UNLOCKED)),
+            tileLine(summary.copy(lockState = LockState.UNLOCKED)).startsWith("Unlocked · ")
+        )
+        val spoken = com.droid.lucidgravitywatch.complication.BatteryComplication.description(summary)
+        assertTrue(spoken, spoken.endsWith(", locked, car open"))
+
+        // The home screen: the notice after a Lock, and the lock button's spoken label.
+        val state = mutableStateOf(dashboardState(WatchPage.HOME, open).copy(errorMessage = open.openClosuresText))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Open: FL RR, Frunk, Trunk")
+        composeTestRule.onNodeWithContentDescription("Doors Locked - Tap to Unlock. Open: FL RR, Frunk, Trunk")
+            .assertIsDisplayed()
+
+        // Everything shut: "locked" stands alone again.
+        state.value = dashboardState(WatchPage.HOME, sampleGravity)
+        composeTestRule.onNodeWithContentDescription("Doors Locked - Tap to Unlock").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsPage_saysAtTheSwitch_whyTheLockRequirementStaysOn() {
+        val state = mutableStateOf(dashboardState(WatchPage.SETTINGS))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("settings_screen_lock").performScrollTo()
+            .assertTextContains("to unlock or open the car")
+
+        // The view model refused to turn it off. The page's status line is at the top, out of
+        // sight from here, so the row itself says what to do.
+        state.value = state.value.copy(
+            errorMessage = com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel.LOCK_SETTING_NEEDS_SIGN_IN_MESSAGE
+        )
+        composeTestRule.onNodeWithTag("settings_screen_lock").assertIsDisplayed()
+            .assertTextContains("Sign in again to turn this off")
+            .assertIsOn()
+
+        // Another error leaves the row as it is.
+        state.value = state.value.copy(errorMessage = "No internet")
+        composeTestRule.onNodeWithTag("settings_screen_lock").assertTextContains("to unlock or open the car")
+    }
+
+    @Test
+    fun lockRefusals_areShownInWords_onTheHomeScreen() {
+        val state = mutableStateOf(
+            dashboardState(WatchPage.HOME).copy(
+                errorMessage = com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel.SCREEN_LOCK_NOT_TRUSTED_MESSAGE
+            )
+        )
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Watch lock is new. Sign in again.")
+    }
+
+    @Test
+    fun demoSession_isMarkedOnTheHomeScreen_andARealOneIsNot() {
+        val state = mutableStateOf(dashboardState(WatchPage.HOME))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> })
+            }
+        }
+        composeTestRule.onNodeWithTag("demo_marker").assertDoesNotExist()
+
+        state.value = state.value.copy(isDemoSession = true)
+        composeTestRule.onNodeWithTag("demo_marker").assertIsDisplayed().assertTextEquals("DEMO")
+
+        // It stays while the status line is in use.
+        state.value = state.value.copy(errorMessage = "No internet")
+        composeTestRule.onNodeWithTag("demo_marker").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("No internet")
+    }
+
+    @Test
+    fun flonkPage_bothButtonsAreOff_forTheMomentAfterAHonkOrAFlash() {
+        var honks = 0
+        var flashes = 0
+        val state = mutableStateOf(
+            dashboardState(WatchPage.FLONK).copy(
+                isSignalCoolingDown = true,
+                signalCooldownLabel = "Honking horn…"
+            )
+        )
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onHonkHorn = { honks++ },
+                    onFlashLights = { flashes++ }
+                )
+            }
+        }
+        // Still there, dimmed, showing the active signal message, and a tap does nothing.
+        composeTestRule.onNodeWithTag("page_status_text").assertTextEquals("Honking horn…")
+        composeTestRule.onNodeWithTag("flonk_horn_button").assertIsDisplayed().assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("flonk_lights_button").assertIsDisplayed().assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("flonk_horn_button").performClick()
+        composeTestRule.onNodeWithTag("flonk_lights_button").performClick()
+        assertEquals(0, honks)
+        assertEquals(0, flashes)
+
+        state.value = state.value.copy(signalCooldownLabel = "Flashing headlights…")
+        composeTestRule.onNodeWithTag("page_status_text").assertTextEquals("Flashing lights…")
+
+        state.value = state.value.copy(isSignalCoolingDown = false, signalCooldownLabel = null)
+        composeTestRule.onNodeWithTag("page_status_text").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("flonk_horn_button").assertIsEnabled().performClick()
+        composeTestRule.onNodeWithTag("flonk_lights_button").assertIsEnabled().performClick()
+        assertEquals(1, honks)
+        assertEquals(1, flashes)
+    }
+
+    @Test
+    fun homeScreen_saysWhichDoorsAreOpen_whenItsStatusLineHasNothingMorePressing() {
+        var wakes = 0
+        val doorsOpen = sampleGravity.copy(frontLeftDoor = DoorState.OPEN, rearRightDoor = DoorState.AJAR)
+        val state = mutableStateOf(dashboardState(WatchPage.HOME, doorsOpen))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onWakeVehicle = { wakes++ }
+                )
+            }
+        }
+        fun statusColor(): androidx.compose.ui.graphics.Color {
+            val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            composeTestRule.onNodeWithTag("vehicle_status_text", useUnmergedTree = true).fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(results)
+            return results.single().layoutInput.style.color
+        }
+        val yellow = androidx.compose.ui.graphics.Color(0xFFFFEA00)
+
+        // Locked, plugged in, two doors open: the doors are named in place of the charging power.
+        // Yellow as a status, not red as an error, and not a button.
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Open: FL RR").assertHasNoClickAction()
+        assertEquals(yellow, statusColor())
+        composeTestRule.onNodeWithTag("charging_bolt_icon").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("vehicle_status_text").performClick()
+        assertEquals(0, wakes)
+
+        // Unlocked and unplugged: in place of the car's name.
+        state.value = dashboardState(
+            WatchPage.HOME,
+            doorsOpen.copy(lockState = LockState.UNLOCKED, chargeState = ChargeState.NOT_CONNECTED, chargeRateKw = 0.0)
+        )
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Open: FL RR")
+        composeTestRule.onNodeWithTag("vehicle_nickname_text").assertDoesNotExist()
+
+        // All doors closed: the line is the car's again. The frunk and the trunk have their
+        // rings, and a door without a reading is not called open.
+        for (shut in listOf(
+            sampleGravity,
+            sampleGravity.copy(frunkState = DoorState.OPEN, rearTrunkState = DoorState.OPEN),
+            sampleGravity.copy(frontRightDoor = DoorState.UNKNOWN)
+        )) {
+            state.value = dashboardState(WatchPage.HOME, shut)
+            composeTestRule.onNodeWithTag("vehicle_status_text").assertDoesNotExist()
+            composeTestRule.onNodeWithTag("vehicle_nickname_text").assertIsDisplayed()
+        }
+
+        // Everything else that uses the line comes first: an error (in red), frozen controls, a
+        // car that is being driven, a dimmed screen.
+        state.value = dashboardState(WatchPage.HOME, doorsOpen).copy(errorMessage = "No internet")
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("No internet")
+        assertEquals(CrimsonAlert, statusColor())
+        state.value = dashboardState(WatchPage.HOME, doorsOpen).copy(awaitingVehicleStateLabel = "Locking doors")
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Locking doors…")
+        state.value = dashboardState(
+            WatchPage.HOME,
+            doorsOpen.copy(
+                powerState = PowerState.DRIVE,
+                gearPosition = com.droid.lucidgravitywatch.model.GearPosition.DRIVE,
+                speedMps = 3.0
+            )
+        )
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car is in gear")
+        state.value = dashboardState(WatchPage.HOME, doorsOpen).copy(isAmbient = true)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Tap screen to wake app")
+
+        // A sleeping car's line stays the button that wakes it. A car sleeps for hours, so the
+        // open doors are not left to wait for it: they stand above that line, in yellow.
+        state.value = dashboardState(WatchPage.HOME, doorsOpen.copy(powerState = PowerState.SLEEP))
+            .copy(wakeOnOpen = false)
+        composeTestRule.onNodeWithTag("vehicle_status_text")
+            .assertTextEquals("Open: FL RR\nCar asleep · tap to wake").performClick()
+        assertEquals(1, wakes)
+        assertEquals(yellow, statusColor())
+        // The same for a car that reports no power state.
+        state.value = dashboardState(WatchPage.HOME, doorsOpen.copy(powerState = PowerState.UNKNOWN))
+            .copy(wakeOnOpen = false)
+        composeTestRule.onNodeWithTag("vehicle_status_text")
+            .assertTextEquals("Open: FL RR\nStatus unknown · tap to wake")
+        // Asleep with every door shut: the one line, as before.
+        state.value = dashboardState(WatchPage.HOME, sampleGravity.copy(powerState = PowerState.SLEEP))
+            .copy(wakeOnOpen = false)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car asleep · tap to wake")
+        // While the car is being woken the line is "Waking car…": the doors wait for its report.
+        state.value = dashboardState(WatchPage.HOME, doorsOpen.copy(powerState = PowerState.SLEEP))
+            .copy(wakeOnOpen = false, isWakingVehicle = true)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Waking car…")
+    }
+
+    @Test
+    fun chargeRateEditor_ignoresTheSecondHalfOfADoubleTap_andAsksBeforeItRaisesTheRate() {
+        val rates = mutableListOf<Int>()
+        // Charging at 16 A on a supply that could give 48 A: the owner turned the rate down.
+        val car = sampleGravity.copy(
+            chargeState = ChargeState.CHARGING,
+            chargeRateKw = 3.6,
+            sessionAcCurrentLimitAmps = 16,
+            acCurrentLimitAmps = 48
+        )
+        val state = mutableStateOf(dashboardState(WatchPage.CHARGING, car))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetChargeCurrentLimit = { rates += it }
+                )
+            }
+        }
+        fun openEditorAndPickTheTopOfTheRange() {
+            composeTestRule.onNodeWithTag("charging_rate_row").performClick()
+            composeTestRule.onNodeWithText("16 A").assertIsDisplayed()
+            // A touch at the end of the arc at the screen edge: the highest rate, in one stroke.
+            composeTestRule.onNodeWithTag("charge_rate_arc").performTouchInput {
+                val radius = minOf(width, height) / 2f - VALUE_ARC_INSET.toPx()
+                val end = Math.toRadians(45.0)
+                down(Offset(centerX + radius * kotlin.math.cos(end).toFloat(), centerY + radius * kotlin.math.sin(end).toFloat()))
+                up()
+            }
+            composeTestRule.onNodeWithText("48 A").assertIsDisplayed()
+        }
+
+        // The tick of an editor that has only just opened does nothing: a double tap on the
+        // field cannot send whatever the editor opened with.
+        composeTestRule.onNodeWithTag("charging_rate_row").performClick()
+        composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
+        composeTestRule.onNodeWithTag("charge_rate_editor").assertIsDisplayed()
+        assertTrue(rates.isEmpty())
+        composeTestRule.onNodeWithTag("charge_rate_cancel").performClick()
+
+        // Raising the rate asks first, naming the rate. "No" sends nothing.
+        openEditorAndPickTheTopOfTheRange()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
+        composeTestRule.onNodeWithText("Raise Rate to 48 A?").assertIsDisplayed()
+        assertTrue(rates.isEmpty())
+        composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertTrue(rates.isEmpty())
+
+        // The question closes when the controls freeze, and when the watch is no longer looked at.
+        openEditorAndPickTheTopOfTheRange()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
+        composeTestRule.onNodeWithText("Raise Rate to 48 A?").assertIsDisplayed()
+        state.value = state.value.copy(awaitingVehicleStateLabel = "Stopping Charge")
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        state.value = state.value.copy(awaitingVehicleStateLabel = null)
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        openEditorAndPickTheTopOfTheRange()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
+        composeTestRule.onNodeWithText("Raise Rate to 48 A?").assertIsDisplayed()
+        state.value = state.value.copy(promptEpoch = state.value.promptEpoch + 1)
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertTrue(rates.isEmpty())
+
+        // "Yes" sends it, once.
+        openEditorAndPickTheTopOfTheRange()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(48), rates)
+
+        // The same rate again, or a lower one, goes out without a question.
+        composeTestRule.onNodeWithTag("charging_rate_row").performClick()
+        composeTestRule.onNodeWithTag("charge_rate_decrease").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(listOf(48, 15), rates)
+    }
+}

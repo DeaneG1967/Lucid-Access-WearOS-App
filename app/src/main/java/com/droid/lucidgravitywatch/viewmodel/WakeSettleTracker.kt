@@ -18,6 +18,7 @@ import com.droid.lucidgravitywatch.model.VehicleModel
  *   The first CLOSED report ends this hold; a reading still not CLOSED [portHoldMaxMs] after the
  *   first awake report is believed (someone may really have opened it).
  * - With no reading from before the wake, the port is shown UNKNOWN while the car is in state 12.
+ *   That includes a state 12 that follows an awake report: the app was away while the car slept.
  * - Settling ends once the power state is documented (not 12/13), frunk and trunk are known, and
  *   the port is no longer held. The view model polls fast meanwhile.
  *
@@ -82,10 +83,19 @@ internal class WakeSettleTracker(private val portHoldMaxMs: Long = PORT_HOLD_MAX
                     event = "woke from ${previous.powerState.name}; settling" +
                         if (holdingPort) " (port CLOSED before wake)" else ""
                 }
-                previous == null && raw.powerState == PowerState.UNDOCUMENTED_12 -> {
+                // State 12 is the first thing a waking Gravity reports, so the car is waking even
+                // when this app never saw it asleep: nothing read yet, or the last report is from
+                // before the watch was put down and the car has slept and been woken since (by the
+                // phone, by a key). Whatever the port was then says nothing about it now.
+                raw.powerState == PowerState.UNDOCUMENTED_12 && previous?.powerState != PowerState.UNDOCUMENTED_12 -> {
                     startSettling(raw)
                     noPriorReading = true
-                    event = "first report is state 12 with no earlier reading; settling, port unknown"
+                    event = if (previous == null) {
+                        "first report is state 12 with no earlier reading; settling, port unknown"
+                    } else {
+                        "state 12 after ${previous.powerState.name}, a wake not seen from its start; " +
+                            "settling, port unknown"
+                    }
                 }
                 else -> return Result(raw)
             }

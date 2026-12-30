@@ -1,5 +1,7 @@
 package com.droid.lucidgravitywatch.ui
 
+import com.droid.lucidgravitywatch.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,11 +25,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.wear.compose.material3.Text
 import com.droid.lucidgravitywatch.model.ClimateSeat
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.model.SeatClimateKind
@@ -83,7 +83,7 @@ internal fun SeatClimatePage(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        PageTitle(if (isHeat) "SEAT HEAT" else "SEAT COOLING")
+        PageTitle(if (isHeat) stringResource(R.string.ui_seat_heat_page) else stringResource(R.string.ui_seat_cooling_page))
         // No caption while taps are queued; once sent, the status line shows the command.
         PageStatusLine(uiState)
         Spacer(modifier = Modifier.height(6.dp))
@@ -159,20 +159,24 @@ private fun SeatZone(
     height: Dp,
     onTap: () -> Unit
 ) {
+    val zoneName = stringResource(when (seat) {
+        ClimateSeat.DRIVER -> R.string.ready_driver
+        ClimateSeat.PASSENGER -> R.string.ready_passenger
+        ClimateSeat.REAR -> R.string.ui_rear
+    })
+    val function = stringResource(if (kind == SeatClimateKind.HEAT) R.string.ui_seat_heat else R.string.ui_seat_cooling)
     val levelName = when (bars) {
-        3 -> "High"
-        2 -> "Med"
-        1 -> "Low"
-        else -> "Off"
+        3 -> stringResource(R.string.ui_high)
+        2 -> stringResource(R.string.ui_med)
+        1 -> stringResource(R.string.ui_low)
+        else -> stringResource(R.string.ui_off)
     }
     Box(
         modifier = Modifier
             .offset(x, y)
             .size(width, height)
             .clickable(enabled = enabled, onClick = onTap)
-            .semantics {
-                contentDescription = "${seat.label} seat ${kind.label.lowercase()} $levelName"
-            }
+            .spokenLabel("$zoneName, $function, $levelName")
             .testTag("seat_zone_${seat.name.lowercase()}")
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -193,9 +197,9 @@ private fun SeatZone(
         ) {
             Text(
                 text = when (seat) {
-                    ClimateSeat.DRIVER -> "Left"
-                    ClimateSeat.PASSENGER -> "Right"
-                    ClimateSeat.REAR -> "Rear"
+                    ClimateSeat.DRIVER -> stringResource(R.string.ui_left)
+                    ClimateSeat.PASSENGER -> stringResource(R.string.ui_right)
+                    ClimateSeat.REAR -> stringResource(R.string.ui_rear)
                 },
                 color = (if (bars > 0) accent else LucidSilver).dimmedUnless(enabled),
                 fontSize = 8.sp,
@@ -286,7 +290,7 @@ private fun SteeringWheelZone(
             .offset(x, y)
             .size(36.dp, 32.dp)
             .clickable(enabled = enabled, onClick = onTap)
-            .semantics { contentDescription = "Steering wheel heat ${if (on) "on" else "off"}" }
+            .spokenState(stringResource(R.string.ready_wheel_heat), on)
             .testTag("seat_zone_steering_wheel")
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {

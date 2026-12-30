@@ -1,5 +1,6 @@
 package com.droid.lucidgravitywatch
 
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -10,14 +11,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.wear.compose.material3.LocalContentColor
+import androidx.wear.compose.material3.MaterialTheme
 import androidx.lifecycle.Lifecycle
-import com.droid.lucidgravitywatch.network.OkHttpLucidGrpcTransport
-import com.droid.lucidgravitywatch.repository.LucidCloudVehicleRepository
-import com.droid.lucidgravitywatch.storage.SharedPreferencesSessionStore
 import com.droid.lucidgravitywatch.theme.LucidGravityWatchTheme
 import com.droid.lucidgravitywatch.ui.GravityWatchApp
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel
@@ -25,14 +26,18 @@ import com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel
 class MainActivity : ComponentActivity() {
 
     private val viewModel: GravityWatchViewModel by viewModels {
-        val sessionStore = SharedPreferencesSessionStore(applicationContext)
-        val transport = OkHttpLucidGrpcTransport()
-        val repository = LucidCloudVehicleRepository(
-            transport = transport,
-            sessionStore = sessionStore,
-            autoWakeSleepingVehicle = true
+        // Shared with the tile and the complication (see LucidServices).
+        // The view model outlives this activity when the configuration changes (language, font
+        // size): what it is given must not hold on to the activity.
+        val appContext = applicationContext
+        GravityWatchViewModel.Factory(
+            repository = LucidServices.get(appContext).repository,
+            isDeviceSecure = {
+                (appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isDeviceSecure == true
+            },
+            wallClockMs = { System.currentTimeMillis() },
+            lockCanary = LucidServices.get(appContext).lockCanary
         )
-        GravityWatchViewModel.Factory(repository)
     }
 
     private val powerStateReceiver = object : BroadcastReceiver() {
@@ -48,13 +53,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // A tap that lands here through another app's window drawn on top is dropped: such a
+        // window could show anything over "Unlock Doors?" and its confirm button.
+        window.decorView.filterTouchesWhenObscured = true
         setContent {
             LucidGravityWatchTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    GravityWatchApp(viewModel = viewModel)
+                // The app's background and the default colour for text and icons.
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                        propagateMinConstraints = true
+                    ) {
+                        GravityWatchApp(viewModel = viewModel)
+                    }
                 }
             }
         }
@@ -72,7 +85,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        syncInteractivePowerState()
+        // The lifecycle still says STARTED inside onResume, so say it here: without this a resume
+        // with no change of window focus would leave the app in its slow, paused mode.
+        syncInteractivePowerState(isActivityResumed = true)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -90,14 +105,16 @@ class MainActivity : ComponentActivity() {
         // Not visible any more (backgrounded, or the watch returned to its face): stop polling so a
         // hidden app never spends the watch's battery or Lucid's rate limit.
         viewModel.suspendPolling()
-        runCatching { unregisterReceiver(powerStateReceiver) }
+        unregisterReceiver(powerStateReceiver)
         super.onStop()
     }
 
-    private fun syncInteractivePowerState(forceInteractive: Boolean? = null) {
+    private fun syncInteractivePowerState(
+        forceInteractive: Boolean? = null,
+        isActivityResumed: Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    ) {
         val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isScreenInteractive = forceInteractive ?: (powerManager?.isInteractive ?: true)
-        val isActivityResumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         viewModel.setInteractivePowerState(isActivityResumed && isScreenInteractive)
     }
 }

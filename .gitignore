@@ -25,3 +25,6 @@ app/keystore/
 *.apk
 *.aab
 
+
+# Local release signing settings (never commit)
+keystore.properties

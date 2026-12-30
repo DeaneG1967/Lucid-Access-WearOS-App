@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check translations and benchmark calculations
+        run: python3 -B -m unittest discover -s tools
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+
+      # Robolectric downloads its Android runtime from Maven Central the first time a test needs
+      # it. Keep it between runs: when that download fails, every Robolectric test fails with it.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: robolectric-
+
+      # Also exercise R8 and resource shrinking without release signing material.
+      - name: Test, lint and build
+        env:
+          LUCID_SCREENSHOT_DIR: ${{ github.workspace }}/app/build/reports/watch-screens
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug lintRelease assembleRelease
+
+      - name: Check watch renders
+        run: |
+          for screen in home multi-charging confirm-unlock details settings climate {es,fr,de}-{settings,climate,confirm-unlock}; do
+            test -s "app/build/reports/watch-screens/$screen.png"
+          done
+
+      - name: Verify packaged release settings
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print \
+            app/build/outputs/apk/release/LucidAccess-release-unsigned.apk |
+            python3 .github/scripts/verify_release.py
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: reports
+          path: |
+            app/build/reports/
+            app/build/test-results/
+          if-no-files-found: ignore

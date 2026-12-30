@@ -15,6 +15,7 @@ import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.storage.InMemorySessionStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -185,5 +186,178 @@ class LucidCloudVehicleRepositoryTest {
 
         repo.logout()
         assertNull(sessionStore.loadSession())
+    }
+
+    @Test
+    fun aCommandDoesNotWakeACarThatIsAsleepInstallingSoftware() = runTest {
+        val transport = FakeGrpcTransport()
+        val sessionStore = InMemorySessionStore()
+        sessionStore.saveSession(
+            LucidSession(
+                uid = "user-01",
+                idToken = "jwt-token-live",
+                refreshToken = "refresh-token-live",
+                gigyaJwt = "gigya-token",
+                expiryTimeSec = ((System.currentTimeMillis() / 1000L) + 3600L).toInt(),
+                userEmail = "driver@lucidmotors.com",
+                firstName = "Elena",
+                lastName = "Vance",
+                region = LucidRegion.US
+            )
+        )
+        transport.vehiclesResponseBytes = LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+            vehicleId = "veh-gravity-777",
+            vin = "50EA1GBA7RA000777",
+            nickname = "Gravity Dream",
+            modelCode = 2,
+            powerCode = 8, // SLEEP_UPDATE
+            lockCode = 2
+        )
+        val repo = LucidCloudVehicleRepository(transport, sessionStore)
+        val updating = repo.fetchVehicles().first()
+        assertEquals(PowerState.SLEEP_UPDATE, updating.powerState)
+
+        transport.recordedCalls.clear()
+        repo.setDoorLocks(updating, LockState.UNLOCKED)
+
+        val methods = transport.recordedCalls.map { it.second }
+        assertFalse(methods.any { it.endsWith("/WakeupVehicle") })
+        assertTrue(methods.any { it.endsWith("/DoorLocksControl") })
+    }
+
+    @Test
+    fun realAccountWithTheDemoAddress_isNotTheDemo_itsCommandsAreSent() = runTest {
+        // Only the token this app gives its own demo session marks the demo. An account whose
+        // e-mail happens to be the demo address is a real one: its car must get its commands.
+        val transport = FakeGrpcTransport()
+        val sessionStore = InMemorySessionStore()
+        sessionStore.saveSession(
+            LucidSession(
+                uid = "user-01",
+                idToken = "jwt-token-live",
+                refreshToken = "refresh-token-live",
+                gigyaJwt = "gigya-token",
+                expiryTimeSec = ((System.currentTimeMillis() / 1000L) + 3600L).toInt(),
+                userEmail = LucidCloudVehicleRepository.DEMO_REVIEWER_EMAIL.uppercase(),
+                firstName = "Elena",
+                lastName = "Vance",
+                region = LucidRegion.US
+            )
+        )
+        transport.vehiclesResponseBytes = LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+            vehicleId = "veh-gravity-777",
+            vin = "50EA1GBA7RA000777",
+            nickname = "Gravity Dream",
+            modelCode = 2,
+            powerCode = 9, // CLOUD_1 (awake)
+            lockCode = 3
+        )
+        val repo = LucidCloudVehicleRepository(transport, sessionStore)
+
+        assertFalse(repo.isDemoSession())
+        val car = repo.fetchVehicles().first()
+        assertEquals("veh-gravity-777", car.vehicleId)
+        transport.recordedCalls.clear()
+        repo.setDoorLocks(car, LockState.LOCKED)
+
+        assertEquals(
+            listOf("/mobilegateway.protos.VehicleStateService/DoorLocksControl"),
+            transport.recordedCalls.map { it.second }
+        )
+        assertEquals("jwt-token-live", transport.recordedCalls.single().third)
+    }
+
+    @Test
+    fun demoSignIn_isMarkedAsDemo_andSendsNothing() = runTest {
+        val transport = FakeGrpcTransport()
+        val repo = LucidCloudVehicleRepository(transport, InMemorySessionStore())
+        assertFalse(repo.isDemoSession())
+
+        val car = repo.login(
+            LucidCloudVehicleRepository.DEMO_REVIEWER_EMAIL,
+            LucidCloudVehicleRepository.DEMO_REVIEWER_PASSWORD,
+            LucidRegion.US
+        ).single()
+        repo.setDoorLocks(car, LockState.UNLOCKED)
+
+        assertTrue(repo.isDemoSession())
+        assertTrue(transport.recordedCalls.isEmpty())
+
+        repo.logout()
+        assertFalse(repo.isDemoSession())
+    }
+
+    @Test
+    fun carWithoutAnId_isSentNoCommandAndNoWakeUp() = runTest {
+        val transport = FakeGrpcTransport()
+        val sessionStore = InMemorySessionStore()
+        sessionStore.saveSession(
+            LucidSession(
+                uid = "user-01",
+                idToken = "jwt-token-live",
+                refreshToken = "refresh-token-live",
+                gigyaJwt = "gigya-token",
+                expiryTimeSec = ((System.currentTimeMillis() / 1000L) + 3600L).toInt(),
+                userEmail = "driver@lucidmotors.com",
+                firstName = "Elena",
+                lastName = "Vance",
+                region = LucidRegion.US
+            )
+        )
+        transport.vehiclesResponseBytes = LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+            vehicleId = "veh-gravity-777",
+            vin = "50EA1GBA7RA000777",
+            nickname = "Gravity Dream",
+            modelCode = 2,
+            powerCode = 1, // SLEEP: a command would send a wake-up first
+            lockCode = 2
+        )
+        val repo = LucidCloudVehicleRepository(transport, sessionStore)
+        val car = repo.fetchVehicles().first()
+        transport.recordedCalls.clear()
+
+        // The same car without its id (empty, or blank): a request for it would name no car.
+        for (noId in listOf(car.copy(vehicleId = ""), car.copy(vehicleId = "  "))) {
+            val commands = listOf<suspend () -> Unit>(
+                { repo.setDoorLocks(noId, LockState.UNLOCKED) },
+                { repo.setFrunkState(noId, DoorState.OPEN) },
+                { repo.setRearTrunkState(noId, DoorState.OPEN) },
+                { repo.setChargePortState(noId, DoorState.OPEN) },
+                { repo.setAllWindows(noId, vent = true) },
+                { repo.setCabinTemperature(noId, 21.5) },
+                { repo.setDefrost(noId, DefrostState.ON) },
+                { repo.setMaxAc(noId, true) },
+                { repo.setSeatClimate(noId, SeatClimateMode.HIGH, null, null) },
+                { repo.setSteeringWheelHeater(noId, SteeringWheelHeaterLevel.LEVEL_2) },
+                { repo.setBatteryPreconditioning(noId, BatteryPreconStatus.ON) },
+                { repo.setChargeLimit(noId, 80) },
+                { repo.setAcCurrentLimit(noId, 32) },
+                { repo.setChargingActive(noId, true) },
+                { repo.flashLights(noId) },
+                { repo.honkHorn(noId) },
+                { repo.wakeVehicle(noId) }
+            )
+            for ((index, command) in commands.withIndex()) {
+                try {
+                    command()
+                    throw AssertionError("command $index was not refused")
+                } catch (refused: com.droid.lucidgravitywatch.network.LucidApiException) {
+                    // Shown as "Vehicle not found".
+                    assertEquals(com.droid.lucidgravitywatch.network.GrpcStatus.NOT_FOUND, refused.grpcStatus)
+                }
+            }
+        }
+        // Nothing went out: no command, and no wake-up ahead of one.
+        assertTrue(transport.recordedCalls.isEmpty())
+
+        // With its id, the same car is woken and sent the command.
+        repo.setDoorLocks(car, LockState.LOCKED)
+        assertEquals(
+            listOf(
+                "/mobilegateway.protos.VehicleStateService/WakeupVehicle",
+                "/mobilegateway.protos.VehicleStateService/DoorLocksControl"
+            ),
+            transport.recordedCalls.map { it.second }
+        )
     }
 }
