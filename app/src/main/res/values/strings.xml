@@ -114,7 +114,7 @@
     <string name="status_car_asleep">Car asleep</string>
     <string name="status_car_status_unknown">Status unknown</string>
     <string name="status_reading_car_status">Reading car status…</string>
-    <string name="status_tap_screen_to_use_app">Tap screen to use app</string>
+    <string name="status_tap_screen_to_use_app">Tap screen to wake app</string>
     <string name="status_waking_car">Waking car…</string>
     <string name="status_sending_command">Sending command…</string>
     <string name="status_car_updating">Car updating</string>

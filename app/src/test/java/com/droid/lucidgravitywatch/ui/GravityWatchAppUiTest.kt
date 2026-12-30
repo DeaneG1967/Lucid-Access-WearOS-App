@@ -1773,7 +1773,7 @@ class GravityWatchAppUiTest {
 
         // The screen dims with the state seconds old: it is no longer presented as current.
         state.value = state.value.copy(isInteractive = false, isAmbient = true)
-        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Tap screen to use app")
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Tap screen to wake app")
         composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
         composeTestRule.onNodeWithTag("overview_frunk_button").assertIsNotEnabled()
         composeTestRule.onNodeWithTag("nav_climate_button").assertIsNotEnabled()
@@ -2007,7 +2007,7 @@ class GravityWatchAppUiTest {
         )
         composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car is in gear")
         state.value = dashboardState(WatchPage.HOME, doorsOpen).copy(isAmbient = true)
-        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Tap screen to use app")
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Tap screen to wake app")
 
         // A sleeping car's line stays the button that wakes it. A car sleeps for hours, so the
         // open doors are not left to wait for it: they stand above that line, in yellow.

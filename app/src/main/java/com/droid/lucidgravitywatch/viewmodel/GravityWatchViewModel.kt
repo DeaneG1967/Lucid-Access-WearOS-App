@@ -423,7 +423,7 @@ class GravityWatchViewModel(
          */
         const val LOCK_SETTING_AFTER_SIGN_IN_MS = 10 * 60_000L
         /** Shown while the watch display is dimmed in ambient mode. */
-        const val AMBIENT_MESSAGE = "Tap screen to use app"
+        const val AMBIENT_MESSAGE = "Tap screen to wake app"
         /** Shown on the sign-in screen after the session could not be refreshed. */
         const val SESSION_EXPIRED_MESSAGE = "Sign-in expired. Sign in again."
         /**

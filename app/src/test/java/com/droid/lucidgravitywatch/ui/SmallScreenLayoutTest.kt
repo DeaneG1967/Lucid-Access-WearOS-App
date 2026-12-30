@@ -375,7 +375,7 @@ class SmallScreenLayoutTest {
             fontScale = 1.24f
         )
 
-        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Tap screen to use app")
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Tap screen to wake app")
         assertFalse("the ambient prompt is cut off", isCut("vehicle_status_text"))
         val text = composeTestRule.onNodeWithTag("vehicle_status_text").getUnclippedBoundsInRoot()
         val button = composeTestRule.onNodeWithTag("primary_lock_toggle_button").getUnclippedBoundsInRoot()

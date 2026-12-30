@@ -36,7 +36,7 @@ internal fun statusText(message: String): String {
         "Car asleep" -> R.string.status_car_asleep
         "Status unknown" -> R.string.status_car_status_unknown
         "Reading car status" -> R.string.status_reading_car_status
-        "Tap screen to use app" -> R.string.status_tap_screen_to_use_app
+        "Tap screen to wake app" -> R.string.status_tap_screen_to_use_app
         "Waking car" -> R.string.status_waking_car
         "Sending command" -> R.string.status_sending_command
         "Car updating" -> R.string.status_car_updating
