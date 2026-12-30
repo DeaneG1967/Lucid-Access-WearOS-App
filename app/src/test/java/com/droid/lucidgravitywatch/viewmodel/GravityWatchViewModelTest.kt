@@ -4250,13 +4250,13 @@ class GravityWatchViewModelTest {
             // The screen dims (always-on display). From this moment what is drawn says it is not
             // the car's state now: no timer has to fire for that.
             viewModel.setInteractivePowerState(false)
-            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+            assertEquals(GravityWatchViewModel.AMBIENT_MESSAGE, viewModel.uiState.value.controlsLockedReason)
             assertTrue(viewModel.uiState.value.areControlsLocked)
             assertFalse(viewModel.uiState.value.canWakeManually)
 
             // Two hours pass in which Wear OS never runs the app: no poll, no expiry timer.
             now += 2 * 3_600_000L
-            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+            assertEquals(GravityWatchViewModel.AMBIENT_MESSAGE, viewModel.uiState.value.controlsLockedReason)
 
             // The wearer looks again. Until the car has been read the old state stays marked,
             // and no command goes out on it.
@@ -4289,7 +4289,7 @@ class GravityWatchViewModelTest {
             // A seat tap, and the wrist goes down before it is sent: it is sent all the same.
             viewModel.tapSeat(ClimateSeat.DRIVER, SeatClimateKind.HEAT)
             viewModel.setInteractivePowerState(false)
-            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+            assertEquals(GravityWatchViewModel.AMBIENT_MESSAGE, viewModel.uiState.value.controlsLockedReason)
             assertNull(viewModel.uiState.value.commandLockedReason)
             advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS)
             runCurrent()
@@ -4303,7 +4303,7 @@ class GravityWatchViewModelTest {
             assertTrue(repo.fetchStateCount > fetchesBefore)
             assertTrue(viewModel.uiState.value.hasFreshTelemetry)
             assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
-            assertEquals("Reading car status…", viewModel.uiState.value.controlsLockedReason)
+            assertEquals(GravityWatchViewModel.AMBIENT_MESSAGE, viewModel.uiState.value.controlsLockedReason)
 
             // Looked at again a few seconds after such a poll: the state is recent, and shown.
             viewModel.setInteractivePowerState(true)
@@ -4641,7 +4641,7 @@ class GravityWatchViewModelTest {
     }
 
     @Test
-    fun hornAndLights_areHeldBackForFiveSeconds_afterEitherWasSent() = runTest {
+    fun hornAndLights_areHeldBackForOneSecond_afterEitherWasSent() = runTest {
         val repo = awakeUnlockableRepo()
         val viewModel = signedIn(repo)
         runCurrent()
@@ -4659,9 +4659,9 @@ class GravityWatchViewModelTest {
             viewModel.honkHorn()
             viewModel.flashLights()
             runCurrent()
-            advanceTimeBy(1_000)
+            advanceTimeBy(200)
         }
-        advanceTimeBy(GravityWatchViewModel.SIGNAL_COOLDOWN_MS - 4_000 - 100)
+        advanceTimeBy(GravityWatchViewModel.SIGNAL_COOLDOWN_MS - 800 - 100)
         viewModel.honkHorn()
         viewModel.flashLights()
         runCurrent()
@@ -4670,7 +4670,7 @@ class GravityWatchViewModelTest {
         assertNull(viewModel.uiState.value.errorMessage)
         assertTrue(viewModel.uiState.value.isSignalCoolingDown)
 
-        // Five seconds after the honk: the lights flash, and that holds the horn back in turn.
+        // One second after the honk: the lights flash, and that holds the horn back in turn.
         advanceTimeBy(200)
         runCurrent()
         assertFalse(viewModel.uiState.value.isSignalCoolingDown)
@@ -4752,11 +4752,11 @@ class GravityWatchViewModelTest {
         assertFalse(viewModel.uiState.value.isSignalCoolingDown)
         viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
         runCurrent()
-        advanceTimeBy(GravityWatchViewModel.SIGNAL_COOLDOWN_MS - 1_000)
+        advanceTimeBy(GravityWatchViewModel.SIGNAL_COOLDOWN_MS - 200)
         viewModel.flashLights()
         runCurrent()
         assertEquals(1, repo.flashedLightsCount)
-        advanceTimeBy(2_000)
+        advanceTimeBy(400)
         runCurrent()
         assertTrue(viewModel.uiState.value.isSignalCoolingDown)
     }

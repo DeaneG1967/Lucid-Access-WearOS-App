@@ -1007,8 +1007,8 @@ internal fun PageStatusLine(uiState: GravityWatchUiState, atScreenTop: Boolean =
         fontSize = 10.sp,
         lineHeight = 12.sp,
         fontWeight = FontWeight.SemiBold,
-        // An error needs its cause, which is at the end: give it a second line.
-        maxLines = if (uiState.errorMessage != null) 2 else 1,
+        // An error or ambient prompt may need a second line on a small round screen.
+        maxLines = if (uiState.errorMessage != null || text == GravityWatchViewModel.AMBIENT_MESSAGE) 2 else 1,
         overflow = TextOverflow.Ellipsis,
         textAlign = TextAlign.Center,
         modifier = Modifier

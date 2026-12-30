@@ -941,7 +941,8 @@ private fun SimplifiedWatchDashboard(
                     // A car sleeps for hours, and its "asleep" line would keep an open door off
                     // this screen for as long: the doors get a line of their own above it.
                     val doorsAboveWake = openDoors.takeIf { offerWake }
-                    val twoLines = uiState.errorMessage != null || doorsAboveWake != null
+                    val twoLines = uiState.errorMessage != null || doorsAboveWake != null ||
+                        statusLine == GravityWatchViewModel.AMBIENT_MESSAGE
                     val smallError = shortScreen && twoLines
                     val wakeText = if (offerWake) stringResource(R.string.tap_wake, statusText(statusLine)) else null
                     Text(

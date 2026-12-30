@@ -114,6 +114,7 @@
     <string name="status_car_asleep">Véhicule en veille</string>
     <string name="status_car_status_unknown">État inconnu</string>
     <string name="status_reading_car_status">Lecture en cours…</string>
+    <string name="status_tap_screen_to_use_app">Toucher l’écran pour utiliser l’app</string>
     <string name="status_waking_car">Réveil…</string>
     <string name="status_sending_command">Envoi…</string>
     <string name="status_car_updating">Mise à jour</string>

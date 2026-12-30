@@ -174,9 +174,9 @@ data class GravityWatchUiState(
      * Why vehicle controls are frozen, or null when the car is awake and its status is known.
      *
      * While the app is on screen without being interactive ([isAmbient]: the screen dimmed by
-     * the always-on display, or the app covered) this is "Reading car status…" however fresh the
-     * state is. Such a screen is refreshed rarely or not at all, for as long as it stays up: what
-     * it shows must not pass for the car's state now ("Locked", so I walk away).
+     * the always-on display, or the app covered) this is [GravityWatchViewModel.AMBIENT_MESSAGE]
+     * however fresh the state is. Such a screen is refreshed rarely or not at all, for as long as
+     * it stays up: what it shows must not pass for the car's state now ("Locked", so I walk away).
      */
     val controlsLockedReason: String?
         get() = lockedReason(unwatched = isAmbient)
@@ -194,7 +194,8 @@ data class GravityWatchUiState(
             return when {
                 awaitingVehicleStateLabel != null -> "$awaitingVehicleStateLabel…"
                 isCommandPending -> "Sending command…"
-                !hasFreshTelemetry || unwatched -> "Reading car status…"
+                unwatched -> GravityWatchViewModel.AMBIENT_MESSAGE
+                !hasFreshTelemetry -> "Reading car status…"
                 isWakeSettling -> "Waking car…"
                 !isVehicleReachable -> when {
                     isWakingVehicle -> "Waking car…"
@@ -419,6 +420,8 @@ class GravityWatchViewModel(
          * off on a watch whose lock is not trusted.
          */
         const val LOCK_SETTING_AFTER_SIGN_IN_MS = 10 * 60_000L
+        /** Shown while the watch display is dimmed in ambient mode. */
+        const val AMBIENT_MESSAGE = "Tap screen to use app"
         /** Shown on the sign-in screen after the session could not be refreshed. */
         const val SESSION_EXPIRED_MESSAGE = "Sign-in expired. Sign in again."
         /**
@@ -426,7 +429,7 @@ class GravityWatchViewModel(
          * for this long. Both go out on a single tap: a sleeve or a pocket brushing the page must
          * not sound the horn in a volley.
          */
-        const val SIGNAL_COOLDOWN_MS = 5_000L
+        const val SIGNAL_COOLDOWN_MS = 1_000L
         /** Every seat level the watch can set: a seat's heat, or its cooling. */
         private val SEAT_LEVELS = listOf(
             ClimateSeat.DRIVER to SeatClimateKind.HEAT,
