@@ -38,7 +38,7 @@ The pictures on this page are drawn from the app's own screens with a made-up ca
 
 Battery SOC percentage is displayed at the top of the home screen. The battery icon changes to yellow, white, or green for charge levels less than or equal to 20%, greater than 20% and less than 80%, and 80% or greater respectively. Tap the percentage (or the gear next to it) to open [Details and settings](#details-and-settings).
 
-The area below the Battery SOC% shows the car's chosen nickname when the car isn't plugged in for charging. A status line ("Car asleep", a command in progress, an error) takes its place while there is one. The app can manage multiple Lucid vehicles on the same Lucid account - a small round button with two arrows appears to the left of that line; tap it to select a different vehicle.
+The area below the Battery SOC% shows the car's chosen nickname when the car isn't plugged in for charging. A status line ("Car asleep", a command in progress, an error) takes its place while there is one. When a door is open and the line has nothing else to say, it names the open doors in yellow, for example "Open: FL RR" for front left and rear right, in place of the nickname or the charging power. The app can manage multiple Lucid vehicles on the same Lucid account - a small round button with two arrows appears to the left of that line; tap it to select a different vehicle.
 
 If the car is plugged in, a lightning bolt indicator replaces the nickname, and charging power and remaining charging time are displayed. The charging power line turns blue for RangeXChange discharging, Silver for zero charging power (plugged in but not charging), and green for charging.
 
@@ -76,13 +76,13 @@ Swipe right, or press the watch's back button, to go back from a page. In a valu
 - The other buttons are defrost, Max A/C, seat heat, seat cooling (on cars with cooled seats) and windows. Venting and closing the windows both ask first, and neither is sent while the window state is unknown.
 - Turning Max A/C or defrost off leaves climate as it is, as in Lucid's app. Turn climate off with its own button.
 - While the car reports Keep Climate, stopping climate asks first, and the target temperature cannot be changed from the watch: the only mode that request can carry is preconditioning, which ends by itself.
-- On the seat pages, tap a seat or the steering wheel to step through its levels. The app waits a moment after the last tap and then sends the result: one request for the seats and one for the steering wheel, whichever changed. Leaving the page before that drops the taps, which is the way to take back a tap that was not meant.
+- On the seat pages, tap a seat or the steering wheel to step through its levels. The app waits a moment after the last tap and then sends the result: one request for the seats and one for the steering wheel, whichever changed. The seat request carries only the seats you changed, so a seat somebody has set in the car in the meantime is left as it is. If the seats are set and the steering wheel request is then refused, the message names the steering wheel ("Steering Heat On failed"), and the seats stay as set. Leaving the page before that drops the taps, which is the way to take back a tap that was not meant.
 
 ## Lights and horn
 
 <img src="docs/screenshots/flonk.png" width="230" alt="Flash and Honk buttons">
 
-**Flash** flashes the headlights and **Honk** sounds the horn. Both are sent at once, without a confirmation step. Neither is sent to a car that is being driven.
+**Flash** flashes the headlights and **Honk** sounds the horn. Both are sent at once, without a confirmation step. After either has been sent, both buttons are dimmed for five seconds and neither can be sent again until then, so a sleeve brushing the page does not sound the horn several times in a row. Neither is sent to a car that is being driven.
 
 ## Details and settings
 

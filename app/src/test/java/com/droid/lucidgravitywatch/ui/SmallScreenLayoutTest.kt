@@ -308,4 +308,42 @@ class SmallScreenLayoutTest {
         assertFalse(isCut("demo_marker"))
         assertTrue(isOnRoundScreen("demo_marker"))
     }
+
+    private val allDoorsOpen = gravity.copy(
+        frontLeftDoor = DoorState.OPEN,
+        frontRightDoor = DoorState.OPEN,
+        rearLeftDoor = DoorState.OPEN,
+        rearRightDoor = DoorState.OPEN
+    )
+
+    @Test
+    @Config(qualifiers = "+fr")
+    fun home_fourOpenDoorsAreAllNamed_inFrench() {
+        // The longest the line gets: every door, in the language with the longest word for it.
+        show(state(WatchPage.HOME, allDoorsOpen))
+
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Ouvertes : FL FR RL RR")
+        assertFalse("a door is cut off", isCut("vehicle_status_text"))
+        val text = composeTestRule.onNodeWithTag("vehicle_status_text").getUnclippedBoundsInRoot()
+        val button = composeTestRule.onNodeWithTag("primary_lock_toggle_button").getUnclippedBoundsInRoot()
+        assertTrue("the line ends at ${text.bottom}, the buttons start at ${button.top}", text.bottom <= button.top)
+        assertTrue("the line is off the round screen", isOnRoundScreen("vehicle_status_text"))
+    }
+
+    @Test
+    @Config(qualifiers = "+fr")
+    fun home_fourOpenDoorsAreAllNamed_nextToTheCarSwitch_withLargeText() {
+        // An account with two cars has the switch button to the left of the line.
+        show(
+            state(WatchPage.HOME, allDoorsOpen).copy(vehicles = listOf(allDoorsOpen, air)),
+            fontScale = 1.24f
+        )
+
+        composeTestRule.onNodeWithTag("swap_vehicle_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Ouvertes : FL FR RL RR")
+        assertFalse("a door is cut off", isCut("vehicle_status_text"))
+        val text = composeTestRule.onNodeWithTag("vehicle_status_text").getUnclippedBoundsInRoot()
+        val button = composeTestRule.onNodeWithTag("primary_lock_toggle_button").getUnclippedBoundsInRoot()
+        assertTrue("the line ends at ${text.bottom}, the buttons start at ${button.top}", text.bottom <= button.top)
+    }
 }

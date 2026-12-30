@@ -140,6 +140,11 @@ data class GravityWatchUiState(
     val seatDraft: SeatClimateSettings? = null,
     /** Steering heater level tapped in on the seat diagram; handled like [seatDraft]. */
     val steeringDraft: SteeringWheelHeaterLevel? = null,
+    /**
+     * A honk or a flash was sent within the last [GravityWatchViewModel.SIGNAL_COOLDOWN_MS]:
+     * neither is sent again until it is over, and the two buttons are dimmed meanwhile.
+     */
+    val isSignalCoolingDown: Boolean = false,
     /** Signed in to the demo: the car is made up and no command reaches Lucid. */
     val isDemoSession: Boolean = false
 ) {
@@ -228,6 +233,13 @@ data class GravityWatchUiState(
 private class PollTimedOut : SocketTimeoutException(
     "No answer from Lucid Cloud within ${GravityWatchViewModel.POLL_TIMEOUT_MS / 1000}s"
 )
+
+/**
+ * The second request of a two-request action failed after the first one went through. Carries
+ * the label of the request that failed, so that the message names it and not the action as a
+ * whole ("Steering Heat On failed", when the seats were set). [cause] is the failure itself.
+ */
+private class CommandStepFailed(val stepLabel: String, override val cause: Throwable) : Exception(cause)
 
 /** A state change a command should produce, described for the log. */
 private class ExpectedCondition(
@@ -395,6 +407,20 @@ class GravityWatchViewModel(
         const val LOCK_SETTING_AFTER_SIGN_IN_MS = 10 * 60_000L
         /** Shown on the sign-in screen after the session could not be refreshed. */
         const val SESSION_EXPIRED_MESSAGE = "Sign-in expired. Sign in again."
+        /**
+         * After a honk or a flash has been sent (accepted or failed alike) neither is sent again
+         * for this long. Both go out on a single tap: a sleeve or a pocket brushing the page must
+         * not sound the horn in a volley.
+         */
+        const val SIGNAL_COOLDOWN_MS = 5_000L
+        /** Every seat level the watch can set: a seat's heat, or its cooling. */
+        private val SEAT_LEVELS = listOf(
+            ClimateSeat.DRIVER to SeatClimateKind.HEAT,
+            ClimateSeat.DRIVER to SeatClimateKind.COOL,
+            ClimateSeat.PASSENGER to SeatClimateKind.HEAT,
+            ClimateSeat.PASSENGER to SeatClimateKind.COOL,
+            ClimateSeat.REAR to SeatClimateKind.HEAT
+        )
         private const val FLASH_LABEL = "Flashing headlights"
         private const val HONK_LABEL = "Honking horn"
         /** Commands that change nothing the car reports: Lucid Cloud taking them is all there is to know. */
@@ -417,6 +443,8 @@ class GravityWatchViewModel(
     }
 
     private var commandJob: Job? = null
+    /** Ends [GravityWatchUiState.isSignalCoolingDown]; see [startSignalCooldown]. */
+    private var signalCooldownJob: Job? = null
     private var loginJob: Job? = null
     private var pollingJob: Job? = null
     private var wakeJob: Job? = null
@@ -508,6 +536,11 @@ class GravityWatchViewModel(
     private var seatSendJob: Job? = null
     /** True once the seat draft has been sent; it is then kept until the command settles. */
     private var seatDraftSent: Boolean = false
+    /**
+     * The car's seat levels when the seat draft was started. A level the draft still has from
+     * here is one the wearer did not change, and is not sent (see [sendSeatDraft]).
+     */
+    private var seatDraftBase: SeatClimateSettings? = null
     /** Set when Max AC / Max Defrost is turned on from the watch; used when turning it off. */
 
     private val reports = LiveReportTracker(elapsedRealtimeMs)
@@ -1439,6 +1472,7 @@ class GravityWatchViewModel(
         fastPollWindowJob?.cancel()
         clearExpectedChanges()
         discardSeatDraft()
+        endSignalCooldown()
         stopFastPollUntil("vehicle changed")
         awaitingPostCommandPoll = false
         autoWakeAttempts = 0
@@ -1593,7 +1627,10 @@ class GravityWatchViewModel(
                     awaitingPostCommandPoll = false
                 }
                 releaseControlsIfSettled()
-            }.onFailure { err ->
+            }.onFailure { thrown ->
+                // What follows goes by the failure itself; only the message names the step.
+                val failedStep = (thrown as? CommandStepFailed)?.stepLabel
+                val err = (thrown as? CommandStepFailed)?.cause ?: thrown
                 if (err is CancellationException) throw err
                 if (generation != selectionGeneration) return@launch
                 if (err is LucidSessionExpiredException) {
@@ -1629,13 +1666,20 @@ class GravityWatchViewModel(
                 if ((limited || awaitsStateChange) && waitingForPoll && pollingJob?.isActive == true) {
                     startPollingLoop(pollImmediately = false)
                 }
-                _uiState.update { it.copy(isCommandPending = false, statusBanner = null) }
+                _uiState.update {
+                    it.copy(
+                        isCommandPending = false,
+                        statusBanner = null,
+                        // The first request went through: it is the step that is recorded as failed.
+                        awaitingVehicleStateLabel = it.awaitingVehicleStateLabel?.let { whole -> failedStep ?: whole }
+                    )
+                }
                 if (!awaitsStateChange && err.mayHaveBeenSent()) {
                     commandResult = CommandResult.UNCONFIRMED
                     showCommandError("$actionLabel not confirmed by car")
                 } else {
                     commandResult = CommandResult.FAILED
-                    showCommandError("$actionLabel failed: ${userFacingError(err)}")
+                    showCommandError("${failedStep ?: actionLabel} failed: ${userFacingError(err)}")
                 }
                 releaseControlsIfSettled()
             }
@@ -1980,7 +2024,7 @@ class GravityWatchViewModel(
      */
     fun tapSeat(seat: ClimateSeat, kind: SeatClimateKind) {
         val vehicle = seatDiagramVehicle("tap ${seat.label.lowercase()} seat") ?: return
-        val draft = _uiState.value.seatDraft ?: vehicle.seatClimate
+        val draft = _uiState.value.seatDraft ?: vehicle.seatClimate.also { seatDraftBase = it }
         val next = draft.level(seat, kind).nextTap()
         _uiState.update { it.copy(seatDraft = draft.with(seat, kind, next)) }
         scheduleSeatDraftSend()
@@ -2024,6 +2068,7 @@ class GravityWatchViewModel(
         seatSendJob?.cancel()
         seatSendJob = null
         seatDraftSent = false
+        seatDraftBase = null
         _uiState.update { it.copy(seatDraft = null, steeringDraft = null) }
     }
 
@@ -2035,7 +2080,31 @@ class GravityWatchViewModel(
             discardSeatDraft()
             return
         }
-        val seats = state.seatDraft?.takeUnless { it.sameLevelsAs(vehicle.seatClimate) }
+        // Only the levels the wearer changed are sent. The draft holds all of them, as the car
+        // had them at the first tap: a level it still has from then (seatDraftBase) may have been
+        // changed in the car since, and sending it again would undo that (the driver's seat heat
+        // back on, a second after the driver turned it off, because the passenger's was tapped).
+        // A level the car already reports is not sent either, nor one this car does not have.
+        val draft = state.seatDraft
+        val base = seatDraftBase
+        val car = vehicle.seatClimate
+        val tapped = if (draft == null) emptyList() else SEAT_LEVELS.filter { (seat, kind) ->
+            val wanted = draft.level(seat, kind).bars
+            wanted != car.level(seat, kind).bars &&
+                (base == null || wanted != base.level(seat, kind).bars) &&
+                (seat != ClimateSeat.REAR || vehicle.showsRearSeatHeat) &&
+                (seat != ClimateSeat.PASSENGER || kind != SeatClimateKind.COOL || vehicle.showsSeatCooling)
+        }
+        // A seat runs heat or cooling, not both: one that is turned on takes the other off with
+        // it, also when the other came on in the car after the taps began.
+        val changed = if (draft == null) tapped else tapped + SEAT_LEVELS.filter { (seat, kind) ->
+            (seat to kind) !in tapped && !draft.level(seat, kind).isOn && car.level(seat, kind).isOn &&
+                tapped.any { (other, otherKind) -> other == seat && otherKind != kind && draft.level(other, otherKind).isOn }
+        }
+        val seats = draft?.takeIf { changed.isNotEmpty() }
+        /** The draft's level for a seat that is sent; null leaves that seat out of the request. */
+        fun sent(seat: ClimateSeat, kind: SeatClimateKind): SeatClimateMode? =
+            seats?.level(seat, kind)?.takeIf { (seat to kind) in changed }
         val wheel = state.steeringDraft?.takeUnless { it.bars == vehicle.steeringHeaterSetting.bars }
         if (seats == null && wheel == null) {
             discardSeatDraft()
@@ -2048,36 +2117,46 @@ class GravityWatchViewModel(
             wheel!!.bars > 0 -> "Steering Heat On"
             else -> "Steering Heat Off"
         }
+        // The steering wheel request by its own name, for when it fails after the seats were set.
+        val wheelStep = if ((wheel?.bars ?: 0) > 0) "Steering Heat On" else "Steering Heat Off"
         executeConfirmedCommand(
             vehicle,
             actionLabel = label,
             expectation = listOfNotNull(
-                seats?.describe(),
+                seats?.let {
+                    changed.joinToString(", ") { (seat, kind) ->
+                        "${seat.label.lowercase()} ${kind.label.lowercase()} ${it.level(seat, kind).displayName}"
+                    }
+                },
                 wheel?.let { "steering heat ${it.displayName}" }
             ).joinToString("; "),
+            // Only what was sent is waited for: a seat somebody sets in the car meanwhile is not
+            // this command's, and must not turn its result into "not confirmed".
             isMet = { polled ->
-                (seats == null || polled.seatClimate.sameLevelsAs(seats)) &&
-                    (wheel == null || polled.steeringHeaterSetting.bars == wheel.bars)
+                (seats == null || changed.all { (seat, kind) ->
+                    polled.seatClimate.level(seat, kind).bars == seats.level(seat, kind).bars
+                }) && (wheel == null || polled.steeringHeaterSetting.bars == wheel.bars)
             }
         ) { target ->
             if (seats != null) {
                 repository.setSeatClimate(
                     vehicle = target,
-                    driverHeat = seats.driverHeat,
-                    driverVent = seats.driverVent,
-                    passengerHeat = seats.passengerHeat,
-                    // Rear heat and passenger cooling are only sent when they change, and only to
-                    // cars that have them.
-                    rearHeat = seats.rearHeat.takeIf {
-                        target.showsRearSeatHeat && it.bars != target.rearSeatHeatMode.bars
-                    },
-                    passengerVent = seats.passengerVent.takeIf {
-                        target.showsSeatCooling && it.bars != target.passengerSeatVentMode.bars
-                    }
+                    driverHeat = sent(ClimateSeat.DRIVER, SeatClimateKind.HEAT),
+                    driverVent = sent(ClimateSeat.DRIVER, SeatClimateKind.COOL),
+                    passengerHeat = sent(ClimateSeat.PASSENGER, SeatClimateKind.HEAT),
+                    rearHeat = sent(ClimateSeat.REAR, SeatClimateKind.HEAT),
+                    passengerVent = sent(ClimateSeat.PASSENGER, SeatClimateKind.COOL)
                 )
             }
             if (wheel != null) {
-                repository.setSteeringWheelHeater(target, wheel)
+                try {
+                    repository.setSteeringWheelHeater(target, wheel)
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (err: Throwable) {
+                    // With the seats set, "Setting Seats & Wheel failed" would be wrong by half.
+                    throw if (seats != null) CommandStepFailed(wheelStep, err) else err
+                }
             }
         }
     }
@@ -2195,18 +2274,51 @@ class GravityWatchViewModel(
 
     fun flashLights() {
         val current = controllableVehicle("flash lights") ?: return
+        if (isSignalHeldBack("flash lights")) return
         if (!maySendWhileDriven("flash lights", current)) return
         executeVehicleCommand(current, FLASH_LABEL, refreshAfter = false) { vehicle ->
             repository.flashLights(vehicle)
         }
+        startSignalCooldown()
     }
 
     fun honkHorn() {
         val current = controllableVehicle("honk horn") ?: return
+        if (isSignalHeldBack("honk horn")) return
         if (!maySendWhileDriven("honk horn", current)) return
         executeVehicleCommand(current, HONK_LABEL, refreshAfter = false) { vehicle ->
             repository.honkHorn(vehicle)
         }
+        startSignalCooldown()
+    }
+
+    /** True (and logged) while a honk or a flash was sent less than [SIGNAL_COOLDOWN_MS] ago. */
+    private fun isSignalHeldBack(action: String): Boolean {
+        if (!_uiState.value.isSignalCoolingDown) return false
+        AppLog.i(TAG) { "Ignoring \"$action\": horn or lights were sent a moment ago" }
+        return true
+    }
+
+    /**
+     * Holds the horn and the lights back from now until [SIGNAL_COOLDOWN_MS] after the command
+     * just started has been answered, whatever the answer: a request that failed may have reached
+     * the car all the same.
+     */
+    private fun startSignalCooldown() {
+        val sending = commandJob
+        signalCooldownJob?.cancel()
+        _uiState.update { it.copy(isSignalCoolingDown = true) }
+        signalCooldownJob = viewModelScope.launch {
+            sending?.join()
+            delay(SIGNAL_COOLDOWN_MS)
+            _uiState.update { it.copy(isSignalCoolingDown = false) }
+        }
+    }
+
+    private fun endSignalCooldown() {
+        signalCooldownJob?.cancel()
+        signalCooldownJob = null
+        _uiState.update { it.copy(isSignalCoolingDown = false) }
     }
 
     /**
@@ -2259,6 +2371,7 @@ class GravityWatchViewModel(
         rateLimitBackoffJob?.cancel()
         clearExpectedChanges()
         discardSeatDraft()
+        endSignalCooldown()
         stopFastPollUntil("signed out")
         awaitingPostCommandPoll = false
         errorHeldUntilMs = Long.MIN_VALUE

@@ -104,12 +104,15 @@ interface LucidVehicleRepository {
     suspend fun setMaxAc(vehicle: GravityVehicleSnapshot, enabled: Boolean): GravityVehicleSnapshot
     /** All windows to the vent position ([vent]) or closed. */
     suspend fun setAllWindows(vehicle: GravityVehicleSnapshot, vent: Boolean): GravityVehicleSnapshot
-    /** Sets the front seats; [rearHeat] sets all rear seats, or leaves them unchanged when null. */
+    /**
+     * Sets the seat levels that are given. A level that is null is left out of the request, and
+     * that seat stays as it is in the car. [rearHeat] sets all rear seats.
+     */
     suspend fun setSeatClimate(
         vehicle: GravityVehicleSnapshot,
-        driverHeat: SeatClimateMode,
-        driverVent: SeatClimateMode,
-        passengerHeat: SeatClimateMode,
+        driverHeat: SeatClimateMode?,
+        driverVent: SeatClimateMode?,
+        passengerHeat: SeatClimateMode?,
         rearHeat: SeatClimateMode? = null,
         passengerVent: SeatClimateMode? = null
     ): GravityVehicleSnapshot
@@ -541,6 +544,7 @@ class LucidCloudVehicleRepository(
         serviceMethod: String,
         requestProtobuf: ByteArray
     ): Boolean = withSession { session ->
+        requireVehicleId(vehicle)
         val demo = isDemoSession(session)
         if (!demo) {
             // The sign-in may just have been renewed and the car woken: each takes time. A
@@ -556,6 +560,15 @@ class LucidCloudVehicleRepository(
             )
         }
         demo
+    }
+
+    /**
+     * A request for a car with no id would name no car at all: an empty string is not written
+     * to a request (see the codec), and what Lucid Cloud does with a command for nobody is not
+     * known. Such a command, and a wake-up, is refused here, before anything is sent.
+     */
+    private fun requireVehicleId(vehicle: GravityVehicleSnapshot) {
+        if (vehicle.vehicleId.isBlank()) throw LucidApiException(GrpcStatus.NOT_FOUND, "Vehicle has no id")
     }
 
     override suspend fun fetchVehicles(): List<GravityVehicleSnapshot> {
@@ -639,6 +652,7 @@ class LucidCloudVehicleRepository(
     }
 
     override suspend fun wakeVehicle(vehicle: GravityVehicleSnapshot): GravityVehicleSnapshot {
+        requireVehicleId(vehicle)
         val demo = withSession { session ->
             val isDemo = isDemoSession(session)
             if (!isDemo) {
@@ -836,9 +850,9 @@ class LucidCloudVehicleRepository(
 
     override suspend fun setSeatClimate(
         vehicle: GravityVehicleSnapshot,
-        driverHeat: SeatClimateMode,
-        driverVent: SeatClimateMode,
-        passengerHeat: SeatClimateMode,
+        driverHeat: SeatClimateMode?,
+        driverVent: SeatClimateMode?,
+        passengerHeat: SeatClimateMode?,
         rearHeat: SeatClimateMode?,
         passengerVent: SeatClimateMode?
     ): GravityVehicleSnapshot {
@@ -855,9 +869,9 @@ class LucidCloudVehicleRepository(
             )
         )
         val updated = vehicle.copy(
-            driverSeatHeatMode = driverHeat,
-            driverSeatVentMode = driverVent,
-            passengerSeatHeatMode = passengerHeat,
+            driverSeatHeatMode = driverHeat ?: vehicle.driverSeatHeatMode,
+            driverSeatVentMode = driverVent ?: vehicle.driverSeatVentMode,
+            passengerSeatHeatMode = passengerHeat ?: vehicle.passengerSeatHeatMode,
             rearSeatHeatMode = rearHeat ?: vehicle.rearSeatHeatMode,
             passengerSeatVentMode = passengerVent ?: vehicle.passengerSeatVentMode,
             powerState = if (vehicle.powerState.isSleeping) PowerState.CLOUD_1 else vehicle.powerState,

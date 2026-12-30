@@ -1013,4 +1013,91 @@ class LucidProtobufCodecTest {
         assertEquals(3.40, carried.frontLeftTirePressureBar, 0.001)
         assertEquals(3.55, carried.rearRightTirePressureBar, 0.001)
     }
+
+    @Test
+    fun seatRequest_writesNoFieldsForASeatThatIsNotSet() {
+        fun request(
+            driverHeat: SeatClimateMode? = null,
+            driverVent: SeatClimateMode? = null,
+            passengerHeat: SeatClimateMode? = null,
+            rearHeat: SeatClimateMode? = null,
+            passengerVent: SeatClimateMode? = null
+        ) = LucidProtobufCodec.encodeSeatClimateControlRequest(
+            vehicleId = "veh-air",
+            driverHeat = driverHeat,
+            driverVent = driverVent,
+            passengerHeat = passengerHeat,
+            rearHeat = rearHeat,
+            passengerVent = passengerVent
+        )
+
+        // The passenger's seat heat alone: the vehicle id and fields 8-11, byte for byte.
+        val passengerOnly = request(passengerHeat = SeatClimateMode.HIGH)
+        val expected = LucidProtobufCodec.ProtoWriter().apply {
+            writeStringField(1, "veh-air")
+            for (field in 8..11) writeIntField(field, 5)
+        }.toByteArray()
+        assertArrayEquals(expected, passengerOnly)
+
+        fun varintFields(bytes: ByteArray) = LucidProtobufCodec.parseRawFields(bytes).varints.keys
+        assertEquals(setOf(8, 9, 10, 11), varintFields(passengerOnly))
+        assertEquals(setOf(2, 3, 4, 5), varintFields(request(driverHeat = SeatClimateMode.LOW)))
+        assertEquals(setOf(6, 7), varintFields(request(driverVent = SeatClimateMode.MEDIUM)))
+        assertEquals(setOf(12, 13), varintFields(request(passengerVent = SeatClimateMode.HIGH)))
+        assertEquals(setOf(14, 15, 16), varintFields(request(rearHeat = SeatClimateMode.HIGH)))
+
+        // "Off" is a level, and is written: it is "not set" (null) that leaves the seat alone.
+        val driverOff = LucidProtobufCodec.parseRawFields(request(driverHeat = SeatClimateMode.OFF))
+        assertEquals(setOf(2, 3, 4, 5), driverOff.varints.keys)
+        assertEquals(listOf(2L, 2L, 2L, 2L), (2..5).map { driverOff.getVarint(it) })
+
+        // Every request names the car.
+        for (bytes in listOf(passengerOnly, request(driverHeat = SeatClimateMode.OFF), request(rearHeat = SeatClimateMode.LOW))) {
+            assertEquals("veh-air", LucidProtobufCodec.parseRawFields(bytes).getString(1))
+        }
+    }
+
+    @Test
+    fun vehicleLists_leaveOutACarWithoutAnId() {
+        fun entry(id: String, name: String) = LucidProtobufCodec.buildGetUserVehiclesResponseBytesForTest(
+            vehicleId = id,
+            vin = "50EA1GBA7RA000001",
+            nickname = name
+        )
+        // A request for a car with an empty id carries no id at all: this is why it is left out.
+        assertEquals(0, LucidProtobufCodec.encodeHonkHornRequest("").size)
+        assertEquals(0, LucidProtobufCodec.encodeWakeupVehicleRequest("").size)
+
+        // No id, a blank id, and a real one, in one list.
+        val listed = LucidProtobufCodec.decodeGetUserVehiclesResponse(
+            entry("", "No id") + entry("  ", "Blank id") + entry("veh-1", "Car 1")
+        )
+        assertEquals(listOf("veh-1"), listed.map { it.vehicleId })
+        assertEquals("Car 1", listed.single().nickname)
+        // Alone on the account, it is no car at all.
+        assertTrue(LucidProtobufCodec.decodeGetUserVehiclesResponse(entry("", "No id")).isEmpty())
+
+        // The list that comes with the sign-in is read the same way.
+        fun login(id: String) = LucidProtobufCodec.buildLoginResponseBytesForTest(
+            uid = "uid-1",
+            idToken = "token",
+            refreshToken = "refresh",
+            gigyaJwt = "jwt",
+            expiryTimeSec = 0,
+            email = "owner@lucidmotors.com",
+            firstName = "A",
+            lastName = "B",
+            vehicleId = id,
+            vin = "50EA1GBA7RA000001",
+            nickname = "Car"
+        )
+        val noId = LucidProtobufCodec.decodeLoginResponse(login(""), LucidRegion.US)
+        assertEquals("token", noId.session.idToken)
+        assertTrue(noId.vehicles.isEmpty())
+        assertTrue(LucidProtobufCodec.decodeLoginResponse(login(" "), LucidRegion.US).vehicles.isEmpty())
+        assertEquals(
+            listOf("veh-1"),
+            LucidProtobufCodec.decodeLoginResponse(login("veh-1"), LucidRegion.US).vehicles.map { it.vehicleId }
+        )
+    }
 }
