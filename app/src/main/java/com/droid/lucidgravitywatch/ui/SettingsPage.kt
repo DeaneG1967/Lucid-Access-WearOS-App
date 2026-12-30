@@ -119,13 +119,20 @@ internal fun SettingsPage(
                 InfoRow(stringResource(R.string.window_rl), formatTirePressure(vehicle.rearLeftTirePressureBar, uiState.usePsi), "tire_rl")
                 InfoRow(stringResource(R.string.window_rr), formatTirePressure(vehicle.rearRightTirePressureBar, uiState.usePsi), "tire_rr")
                 if (vehicle.batteryPreconStatus != BatteryPreconStatus.UNAVAILABLE) {
+                    val isPreconditioning = vehicle.batteryPreconStatus.isEnabled
                     ToggleRow(
-                        label = stringResource(R.string.ui_battery_precondition),
-                        isOn = vehicle.batteryPreconStatus.isEnabled,
+                        label = stringResource(
+                            if (isPreconditioning) R.string.ui_battery_preconditioning
+                            else R.string.ui_battery_precondition
+                        ),
+                        isOn = isPreconditioning,
                         enabled = !uiState.areControlsLocked,
-                        onClick = { onSetBatteryPrecon(!vehicle.batteryPreconStatus.isEnabled) },
+                        onClick = { onSetBatteryPrecon(!isPreconditioning) },
                         testTag = "details_battery_precon",
-                        detail = stringResource(R.string.ui_warms_the_battery_for_fast_charging)
+                        detail = stringResource(
+                            if (isPreconditioning) R.string.ui_warming_the_battery_for_fast_charging
+                            else R.string.ui_warms_the_battery_for_fast_charging
+                        )
                     )
                 }
             }

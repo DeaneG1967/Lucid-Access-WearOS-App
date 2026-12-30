@@ -12,7 +12,9 @@
     <string name="ui_windows">Fenster</string>
     <string name="ui_software">Software</string>
     <string name="ui_battery_precondition">Akku vorwärmen</string>
-    <string name="ui_warms_the_battery_for_fast_charging">für schnelles Laden</string>
+    <string name="ui_warms_the_battery_for_fast_charging">Akku für schnelleres DC-Laden vorwärmen</string>
+    <string name="ui_battery_preconditioning">Akku wird vorgewärmt</string>
+    <string name="ui_warming_the_battery_for_fast_charging">Akku wird für schnelleres DC-Laden vorgewärmt</string>
     <string name="ui_recent">VERLAUF</string>
     <string name="ui_settings">OPTIONEN</string>
     <string name="ui_temperature">Temperatur</string>

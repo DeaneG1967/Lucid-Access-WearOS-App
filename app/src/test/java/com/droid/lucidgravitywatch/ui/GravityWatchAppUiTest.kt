@@ -1030,8 +1030,17 @@ class GravityWatchAppUiTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("details_battery_precon").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("details_battery_precon").performScrollTo()
+            .assertTextEquals("Precondition Battery", "Warm the battery for faster DC charging")
+            .performClick()
         assertEquals(1, preconToggles)
+
+        // Active state updates both label and detail text.
+        val activeCar = sampleGravity.copy(batteryPreconStatus = BatteryPreconStatus.ON)
+        state.value = state.value.copy(vehicles = listOf(activeCar))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("details_battery_precon").performScrollTo()
+            .assertTextEquals("Preconditioning Battery", "Warming the battery for faster DC charging")
 
         // Car state unknown: the row stays, the command is not offered.
         state.value = state.value.copy(hasFreshTelemetry = false)

@@ -12,7 +12,9 @@
     <string name="ui_windows">Ventanas</string>
     <string name="ui_software">Software</string>
     <string name="ui_battery_precondition">Preparar batería</string>
-    <string name="ui_warms_the_battery_for_fast_charging">calienta la batería para carga rápida</string>
+    <string name="ui_warms_the_battery_for_fast_charging">Calentar la batería para carga rápida CC</string>
+    <string name="ui_battery_preconditioning">Preparando batería</string>
+    <string name="ui_warming_the_battery_for_fast_charging">Calentando la batería para carga rápida CC</string>
     <string name="ui_recent">RECIENTES</string>
     <string name="ui_settings">AJUSTES</string>
     <string name="ui_temperature">Temperatura</string>

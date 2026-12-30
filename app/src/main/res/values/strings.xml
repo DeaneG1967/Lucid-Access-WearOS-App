@@ -11,8 +11,10 @@
     <string name="ui_doors">Doors</string>
     <string name="ui_windows">Windows</string>
     <string name="ui_software">Software</string>
-    <string name="ui_battery_precondition">Battery precondition</string>
-    <string name="ui_warms_the_battery_for_fast_charging">warms the battery for fast charging</string>
+    <string name="ui_battery_precondition">Precondition Battery</string>
+    <string name="ui_warms_the_battery_for_fast_charging">Warm the battery for faster DC charging</string>
+    <string name="ui_battery_preconditioning">Preconditioning Battery</string>
+    <string name="ui_warming_the_battery_for_fast_charging">Warming the battery for faster DC charging</string>
     <string name="ui_recent">RECENT</string>
     <string name="ui_settings">SETTINGS</string>
     <string name="ui_temperature">Temperature</string>

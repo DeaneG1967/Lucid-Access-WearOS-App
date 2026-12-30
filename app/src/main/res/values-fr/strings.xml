@@ -11,8 +11,10 @@
     <string name="ui_doors">Portes</string>
     <string name="ui_windows">Vitres</string>
     <string name="ui_software">Logiciel</string>
-    <string name="ui_battery_precondition">Préchauffage</string>
-    <string name="ui_warms_the_battery_for_fast_charging">chauffe la batterie avant une charge rapide</string>
+    <string name="ui_battery_precondition">Préchauffer la batterie</string>
+    <string name="ui_warms_the_battery_for_fast_charging">Réchauffer la batterie pour une charge CC rapide</string>
+    <string name="ui_battery_preconditioning">Préchauffage en cours</string>
+    <string name="ui_warming_the_battery_for_fast_charging">Réchauffage de la batterie pour une charge CC rapide</string>
     <string name="ui_recent">RÉCENT</string>
     <string name="ui_settings">RÉGLAGES</string>
     <string name="ui_temperature">Température</string>
