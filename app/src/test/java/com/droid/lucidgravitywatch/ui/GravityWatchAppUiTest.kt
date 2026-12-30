@@ -1902,7 +1902,12 @@ class GravityWatchAppUiTest {
     fun flonkPage_bothButtonsAreOff_forTheMomentAfterAHonkOrAFlash() {
         var honks = 0
         var flashes = 0
-        val state = mutableStateOf(dashboardState(WatchPage.FLONK).copy(isSignalCoolingDown = true))
+        val state = mutableStateOf(
+            dashboardState(WatchPage.FLONK).copy(
+                isSignalCoolingDown = true,
+                signalCooldownLabel = "Honking horn…"
+            )
+        )
         composeTestRule.setContent {
             LucidGravityWatchTheme {
                 GravityWatchScreen(
@@ -1914,7 +1919,8 @@ class GravityWatchAppUiTest {
                 )
             }
         }
-        // Still there, dimmed, and a tap does nothing.
+        // Still there, dimmed, showing the active signal message, and a tap does nothing.
+        composeTestRule.onNodeWithTag("page_status_text").assertTextEquals("Honking horn…")
         composeTestRule.onNodeWithTag("flonk_horn_button").assertIsDisplayed().assertIsNotEnabled()
         composeTestRule.onNodeWithTag("flonk_lights_button").assertIsDisplayed().assertIsNotEnabled()
         composeTestRule.onNodeWithTag("flonk_horn_button").performClick()
@@ -1922,7 +1928,11 @@ class GravityWatchAppUiTest {
         assertEquals(0, honks)
         assertEquals(0, flashes)
 
-        state.value = state.value.copy(isSignalCoolingDown = false)
+        state.value = state.value.copy(signalCooldownLabel = "Flashing headlights…")
+        composeTestRule.onNodeWithTag("page_status_text").assertTextEquals("Flashing lights…")
+
+        state.value = state.value.copy(isSignalCoolingDown = false, signalCooldownLabel = null)
+        composeTestRule.onNodeWithTag("page_status_text").assertDoesNotExist()
         composeTestRule.onNodeWithTag("flonk_horn_button").assertIsEnabled().performClick()
         composeTestRule.onNodeWithTag("flonk_lights_button").assertIsEnabled().performClick()
         assertEquals(1, honks)

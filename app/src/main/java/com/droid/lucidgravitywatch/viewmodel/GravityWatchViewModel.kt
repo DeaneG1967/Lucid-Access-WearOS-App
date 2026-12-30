@@ -148,6 +148,8 @@ data class GravityWatchUiState(
      * neither is sent again until it is over, and the two buttons are dimmed meanwhile.
      */
     val isSignalCoolingDown: Boolean = false,
+    /** Status text ("Honking horn…" / "Flashing headlights…") kept on the Flonk page until cooldown expires. */
+    val signalCooldownLabel: String? = null,
     /** Signed in to the demo: the car is made up and no command reaches Lucid. */
     val isDemoSession: Boolean = false
 ) {
@@ -2339,7 +2341,7 @@ class GravityWatchViewModel(
         executeVehicleCommand(current, FLASH_LABEL, refreshAfter = false) { vehicle ->
             repository.flashLights(vehicle)
         }
-        startSignalCooldown()
+        startSignalCooldown(FLASH_LABEL)
     }
 
     fun honkHorn() {
@@ -2349,7 +2351,7 @@ class GravityWatchViewModel(
         executeVehicleCommand(current, HONK_LABEL, refreshAfter = false) { vehicle ->
             repository.honkHorn(vehicle)
         }
-        startSignalCooldown()
+        startSignalCooldown(HONK_LABEL)
     }
 
     /** True (and logged) while a honk or a flash was sent less than [SIGNAL_COOLDOWN_MS] ago. */
@@ -2364,21 +2366,21 @@ class GravityWatchViewModel(
      * just started has been answered, whatever the answer: a request that failed may have reached
      * the car all the same.
      */
-    private fun startSignalCooldown() {
+    private fun startSignalCooldown(actionLabel: String) {
         val sending = commandJob
         signalCooldownJob?.cancel()
-        _uiState.update { it.copy(isSignalCoolingDown = true) }
+        _uiState.update { it.copy(isSignalCoolingDown = true, signalCooldownLabel = "$actionLabel…") }
         signalCooldownJob = viewModelScope.launch {
             sending?.join()
             delay(SIGNAL_COOLDOWN_MS)
-            _uiState.update { it.copy(isSignalCoolingDown = false) }
+            _uiState.update { it.copy(isSignalCoolingDown = false, signalCooldownLabel = null) }
         }
     }
 
     private fun endSignalCooldown() {
         signalCooldownJob?.cancel()
         signalCooldownJob = null
-        _uiState.update { it.copy(isSignalCoolingDown = false) }
+        _uiState.update { it.copy(isSignalCoolingDown = false, signalCooldownLabel = null) }
     }
 
     /**

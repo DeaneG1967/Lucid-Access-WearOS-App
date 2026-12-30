@@ -873,8 +873,9 @@ internal fun FlonkPage(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        PageStatusLine(uiState)
-        if (uiState.errorMessage != null || uiState.controlsLockedReason != null) {
+        PageStatusLine(uiState, extraStatus = uiState.signalCooldownLabel)
+        if (uiState.errorMessage != null || uiState.controlsLockedReason != null ||
+            uiState.drivingHazardReason != null || uiState.signalCooldownLabel != null) {
             Spacer(modifier = Modifier.height(8.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
@@ -999,8 +1000,12 @@ internal fun PageTitle(title: String) {
  * narrow: the line is kept narrower and a little lower so its ends are not cut off.
  */
 @Composable
-internal fun PageStatusLine(uiState: GravityWatchUiState, atScreenTop: Boolean = false) {
-    val text = uiState.errorMessage ?: uiState.controlsLockedReason ?: uiState.drivingHazardReason ?: return
+internal fun PageStatusLine(
+    uiState: GravityWatchUiState,
+    atScreenTop: Boolean = false,
+    extraStatus: String? = null
+) {
+    val text = uiState.errorMessage ?: uiState.controlsLockedReason ?: uiState.drivingHazardReason ?: extraStatus ?: return
     Text(
         text = statusText(text),
         color = if (uiState.errorMessage != null && !uiState.isRateLimited) CrimsonAlert else StatusYellow,

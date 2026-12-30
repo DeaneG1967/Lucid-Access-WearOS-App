@@ -4653,6 +4653,7 @@ class GravityWatchViewModelTest {
         // The command is over and the controls are free: only the pause holds the next one back.
         assertFalse(viewModel.uiState.value.areControlsLocked)
         assertTrue(viewModel.uiState.value.isSignalCoolingDown)
+        assertEquals("Honking horn…", viewModel.uiState.value.signalCooldownLabel)
 
         // A sleeve brushing the page: nothing more is sent, and nothing is called an error.
         repeat(4) {
@@ -4669,14 +4670,17 @@ class GravityWatchViewModelTest {
         assertEquals(0, repo.flashedLightsCount)
         assertNull(viewModel.uiState.value.errorMessage)
         assertTrue(viewModel.uiState.value.isSignalCoolingDown)
+        assertEquals("Honking horn…", viewModel.uiState.value.signalCooldownLabel)
 
         // One second after the honk: the lights flash, and that holds the horn back in turn.
         advanceTimeBy(200)
         runCurrent()
         assertFalse(viewModel.uiState.value.isSignalCoolingDown)
+        assertNull(viewModel.uiState.value.signalCooldownLabel)
         viewModel.flashLights()
         runCurrent()
         assertEquals(1, repo.flashedLightsCount)
+        assertEquals("Flashing headlights…", viewModel.uiState.value.signalCooldownLabel)
         viewModel.honkHorn()
         runCurrent()
         assertEquals(1, repo.honkedHornCount)
