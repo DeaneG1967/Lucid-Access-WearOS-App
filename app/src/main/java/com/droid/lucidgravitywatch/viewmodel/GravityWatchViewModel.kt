@@ -921,8 +921,13 @@ class GravityWatchViewModel(
     }
 
     /**
-     * How long the pause after this rate-limit answer lasts: [RATE_LIMIT_BACKOFF_MS], or what
+     * How long the call that got this rate-limit answer waits: [RATE_LIMIT_BACKOFF_MS], or what
      * Lucid Cloud asks for in the answer when that is longer.
+     *
+     * Only for the call that was refused. Lucid limits its calls separately (GetUserVehicles at
+     * about five a minute, GetVehicleState not at one a second), so a long wait named with a
+     * refused vehicle list or a refused wake-up does not slow the reads of the car's state for
+     * as long: after those the pause is the usual minute.
      */
     private fun Throwable.rateLimitPauseMs(): Long =
         (this as? LucidApiException)?.pauseMs(RATE_LIMIT_BACKOFF_MS) ?: RATE_LIMIT_BACKOFF_MS
@@ -1000,9 +1005,9 @@ class GravityWatchViewModel(
         retriesQuietly: Boolean = false
     ): Boolean {
         val ticket = ++readNumber
+        val activeVehicle = _uiState.value.activeVehicle
+        val readsList = activeVehicle == null || refreshVehicleList
         try {
-            val activeVehicle = _uiState.value.activeVehicle
-            val readsList = activeVehicle == null || refreshVehicleList
             // Abandoned after POLL_TIMEOUT_MS: one hung request must not stall the polling loop
             // (and the frozen controls) for as long as the network layer is willing to wait.
             val fetched = withTimeoutOrNull(POLL_TIMEOUT_MS) {
@@ -1119,7 +1124,10 @@ class GravityWatchViewModel(
             consecutivePollFailures++
             val rateLimited = err.isRateLimit()
             if (rateLimited) {
-                startRateLimitBackoff(err.rateLimitPauseMs())
+                // The read of the car's state is what this pause slows down: it follows a wait
+                // Lucid Cloud names for that read. A refused vehicle list waits by itself (the
+                // repository holds it back) and costs the state reads the usual minute.
+                startRateLimitBackoff(if (readsList) RATE_LIMIT_BACKOFF_MS else err.rateLimitPauseMs())
             }
             if (retriesQuietly && consecutivePollFailures == 1 && err.isPassingFault()) {
                 // Tried again in a second (see PollSchedule); the wearer is told if that fails too.
@@ -1419,7 +1427,7 @@ class GravityWatchViewModel(
                     wakeHoldReason = message
                     // A pause that is already running here is left as it is: it is the longer one.
                     if (rateLimitBackoffJob?.isActive != true) {
-                        startRateLimitBackoff(held.waitMs)
+                        startRateLimitBackoff(minOf(held.waitMs, RATE_LIMIT_BACKOFF_MS))
                         if (waitingForPoll && pollingJob?.isActive == true) startPollingLoop(pollImmediately = false)
                     }
                     _uiState.update { it.copy(isWakingVehicle = false, isWakeRequestUnderWay = false) }
@@ -1437,13 +1445,15 @@ class GravityWatchViewModel(
                 }
                 if (err.isRateLimit()) {
                     // Refused for asking too often: asking again in five seconds is the one thing
-                    // not to do. Polling slows down as after any rate limit, and no wake-up is
-                    // sent until that pause is over: not by itself (see wakeIfAsleep) and not for
-                    // a tap on the line, which is told so. The repository holds the same pause
-                    // for a screen that is closed and opened again meanwhile.
+                    // not to do. No wake-up is sent for as long as Lucid Cloud asks (a minute
+                    // when it names no wait): not by itself (see wakeIfAsleep) and not for a tap
+                    // on the line, which is told so. The repository holds the same pause for a
+                    // screen that is closed and opened again meanwhile. Polling slows down for
+                    // the usual minute, as after any rate limit, and no longer: the wait is for
+                    // wake-ups, and the reads of the car's state are not what was refused.
                     holdMs = err.rateLimitPauseMs()
                     wakeHoldReason = message
-                    startRateLimitBackoff(holdMs)
+                    startRateLimitBackoff()
                     if (waitingForPoll && pollingJob?.isActive == true) startPollingLoop(pollImmediately = false)
                     _uiState.update { it.copy(isWakingVehicle = false, isWakeRequestUnderWay = false) }
                 } else {
@@ -1957,7 +1967,7 @@ class GravityWatchViewModel(
                 if (fastPollUntilAction == actionLabel) stopFastPollUntil("command failed")
                 if (awaitsStateChange) fastPollWindowJob?.cancel()
                 val limited = err.isRateLimit()
-                if (limited) startRateLimitBackoff(err.rateLimitPauseMs())
+                if (limited) startRateLimitBackoff()
                 if ((limited || awaitsStateChange) && waitingForPoll && pollingJob?.isActive == true) {
                     startPollingLoop(pollImmediately = false)
                 }

@@ -4272,6 +4272,91 @@ class GravityWatchViewModelTest {
     }
 
     @Test
+    fun vehicleListRefusedWithALongWait_slowsTheStateReadsForTheUsualMinuteOnly() = runTest {
+        // Lucid limits GetUserVehicles to about five calls a minute and GetVehicleState not at
+        // all, as far as is known. Four minutes asked for with a refused list are for the list:
+        // the car's state is read at the usual pace again after the minute every refusal costs.
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            reportClock = { wallStart + testScheduler.currentTime }
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            advanceTimeBy(20_000)
+            runCurrent()
+            repo.nextVehiclesFetchError = LucidApiException(8, "RESOURCE_EXHAUSTED", retryAfterMs = 240_000L)
+            viewModel.refreshVehicles()
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isRateLimited)
+
+            // Inside the minute: the slow pace.
+            advanceTimeBy(30_000)
+            runCurrent()
+            val slow = repo.fetchStateCount
+            advanceTimeBy(9_000)
+            runCurrent()
+            assertTrue(repo.fetchStateCount - slow <= 1)
+
+            // After it, three minutes before the list may be asked for again: the usual pace.
+            advanceTimeBy(30_000)
+            runCurrent()
+            val usual = repo.fetchStateCount
+            advanceTimeBy(9_000)
+            runCurrent()
+            assertEquals(3, repo.fetchStateCount - usual)
+            assertFalse(viewModel.uiState.value.isRateLimited)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun wakeUpRefusedWithALongWait_holdsWakeUpsThatLong_butTheStateReadsOnlyTheUsualMinute() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = FakeLucidVehicleRepository().apply {
+            wakeHasNoEffect = true
+            reportClock = { wallStart + testScheduler.currentTime }
+            nextWakeError = LucidApiException(8, "RESOURCE_EXHAUSTED", retryAfterMs = 240_000L)
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(1, repo.failedWakeCount)
+            assertEquals(0, repo.wakeCount)
+
+            // Two minutes in: the minute of slow reads is over, the wait for wake-ups is not.
+            advanceTimeBy(120_000)
+            runCurrent()
+            val usual = repo.fetchStateCount
+            advanceTimeBy(9_000)
+            runCurrent()
+            assertEquals(3, repo.fetchStateCount - usual)
+            assertEquals(0, repo.wakeCount)
+            // A tap is told why it has to wait, and sends nothing.
+            viewModel.clearMessages()
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals("Wake failed: Rate limited, retrying", viewModel.uiState.value.errorMessage)
+            assertEquals(0, repo.wakeCount)
+            assertEquals(1, repo.failedWakeCount)
+
+            // After the four minutes a tap wakes the car.
+            advanceTimeBy(115_000)
+            runCurrent()
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
     fun appLeftOnTheScreen_wakesTheCarByItselfOnlyInTheFirstTenMinutes() = runTest {
         // A watch that keeps the app in front: every look used to start three more wake-ups,
         // for as long as the app stayed there.

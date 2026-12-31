@@ -213,6 +213,17 @@ class LucidCloudVehicleRepository(
     private var nextRead = 0L
     private var publishedRead = 0L
     private var retryReadsAt = Long.MIN_VALUE
+
+    /**
+     * No GetUserVehicles before [retryListAt], no GetVehicleState before [retryStateAt]
+     * ([elapsedRealtimeMs]): Lucid Cloud refused that very call and named a wait with the answer.
+     * Kept apart on purpose. The two are limited differently (GetUserVehicles at about five calls
+     * a minute, GetVehicleState not at one call a second), so a wait asked for with one says
+     * nothing about the other: a refused list must not stop the reads of the car's state, which
+     * would freeze the controls for as long. Guarded by [publicationLock].
+     */
+    private var retryListAt = Long.MIN_VALUE
+    private var retryStateAt = Long.MIN_VALUE
     private var listFlight: CompletableDeferred<List<GravityVehicleSnapshot>>? = null
 
     private suspend fun <T> recordLimits(call: suspend () -> T): T {
@@ -221,11 +232,10 @@ class LucidCloudVehicleRepository(
             return call()
         } catch (err: LucidApiException) {
             if (err.grpcStatus == 8) synchronized(publicationLock) {
-                // Never earlier than a pause that is already running: Lucid Cloud may have asked
-                // for a longer one with the answer before.
-                if (loginGeneration == generation) {
-                    retryReadsAt = maxOf(retryReadsAt, elapsedRealtimeMs() + err.pauseMs(READ_PAUSE_MS))
-                }
+                // The short pause every read keeps after any refusal. A longer wait that Lucid
+                // Cloud names with the answer is kept by the call it refused, and by that call
+                // only (see retryListAt and readVehicles; a wake-up keeps its own).
+                if (loginGeneration == generation) retryReadsAt = elapsedRealtimeMs() + READ_PAUSE_MS
             }
             throw err
         }
@@ -260,14 +270,27 @@ class LucidCloudVehicleRepository(
         snapshots: (T) -> List<GravityVehicleSnapshot>,
         request: suspend () -> T
     ): T {
-        val ticket = synchronized(publicationLock) {
+        val (ticket, generation) = synchronized(publicationLock) {
             val now = elapsedRealtimeMs()
-            if (now < retryReadsAt) {
-                throw LucidApiException(8, "Cooling down", retryAfterMs = retryReadsAt - now)
+            val retryAt = maxOf(retryReadsAt, if (list) retryListAt else retryStateAt)
+            if (now < retryAt) {
+                throw LucidApiException(8, "Cooling down", retryAfterMs = retryAt - now)
             }
-            ++nextRead
+            ++nextRead to loginGeneration
         }
-        val result = request()
+        val result = try {
+            request()
+        } catch (err: LucidApiException) {
+            if (err.grpcStatus == 8) synchronized(publicationLock) {
+                // This call was refused: it waits as long as Lucid Cloud asks, the other read
+                // does not. Never earlier than a wait that is already running.
+                if (loginGeneration == generation) {
+                    val retryAt = elapsedRealtimeMs() + err.pauseMs(READ_PAUSE_MS)
+                    if (list) retryListAt = maxOf(retryListAt, retryAt) else retryStateAt = maxOf(retryStateAt, retryAt)
+                }
+            }
+            throw err
+        }
         synchronized(publicationLock) {
             if (ticket < publishedRead) throw SupersededRead()
             val vehicles = snapshots(result)
@@ -1086,6 +1109,8 @@ class LucidCloudVehicleRepository(
             nextClockRefreshMs = Long.MIN_VALUE
             loginGeneration++
             retryReadsAt = Long.MIN_VALUE
+            retryListAt = Long.MIN_VALUE
+            retryStateAt = Long.MIN_VALUE
             listFlight = null
             publishedRead = ++nextRead
             lastReport = 0L

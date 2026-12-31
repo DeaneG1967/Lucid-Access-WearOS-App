@@ -31,6 +31,10 @@ class WakeUpPacingTest {
         var nextWakeError: Throwable? = null
         /** Thrown by the next GetUserVehicles call, then cleared. */
         var nextListError: Throwable? = null
+        /** Thrown by the next GetVehicleState call, then cleared. */
+        var nextStateError: Throwable? = null
+
+        fun count(method: String): Int = methods.count { it.endsWith("/$method") }
 
         val wakeUps: Int
             get() = methods.count { it.endsWith("/WakeupVehicle") }
@@ -55,11 +59,23 @@ class WakeUpPacingTest {
                     throw it
                 }
             }
-            return if (serviceMethod.endsWith("/GetUserVehicles")) vehiclesResponseBytes else ByteArray(0)
+            if (serviceMethod.endsWith("/GetVehicleState")) {
+                nextStateError?.let {
+                    nextStateError = null
+                    throw it
+                }
+            }
+            return when {
+                serviceMethod.endsWith("/GetUserVehicles") -> vehiclesResponseBytes
+                serviceMethod.endsWith("/GetVehicleState") ->
+                    LucidProtobufCodec.buildGetVehicleStateResponseBytesForTest(vehicleId = "veh-gravity-777")
+                else -> ByteArray(0)
+            }
         }
     }
 
     private var nowMs = 1_000_000L
+    private val READ_PAUSE = LucidCloudVehicleRepository.READ_PAUSE_MS
     private val transport = Transport()
     private val repo: LucidCloudVehicleRepository
     private val car: GravityVehicleSnapshot
@@ -191,6 +207,91 @@ class WakeUpPacingTest {
         nowMs += 30_000L
         repo.fetchVehicles()
         assertEquals(sent + 1, transport.methods.size)
+    }
+
+    @Test
+    fun vehicleListRefusedWithALongWait_doesNotStopTheReadsOfTheCarsState() = runTest {
+        // Lucid limits GetUserVehicles (about five calls a minute) and not GetVehicleState. A
+        // wait named with a refused list is for the list. Held against the state reads as well,
+        // it left the car unread, and with that its controls frozen, for as long.
+        transport.nextListError = LucidApiException(8, "RESOURCE_EXHAUSTED", retryAfterMs = 240_000L)
+        try {
+            repo.fetchVehicles()
+            fail("the refusal was swallowed")
+        } catch (err: LucidApiException) {
+            assertEquals(8, err.grpcStatus)
+        }
+
+        // The short pause that every read keeps after any refusal, as before.
+        nowMs += 10_000L
+        try {
+            repo.fetchVehicleState(car)
+            fail("a state read went out during the short pause")
+        } catch (held: LucidApiException) {
+            assertEquals(5_000L, held.retryAfterMs)
+        }
+        assertEquals(0, transport.count("GetVehicleState"))
+
+        // After it the car's state is read again, four minutes or not.
+        nowMs += 5_000L
+        repo.fetchVehicleState(car)
+        assertEquals(1, transport.count("GetVehicleState"))
+
+        // The list still waits, and is told how long. Nothing is sent for it.
+        val sent = transport.methods.size
+        try {
+            repo.fetchVehicles()
+            fail("the list was read during its wait")
+        } catch (held: LucidApiException) {
+            assertEquals(225_000L, held.retryAfterMs)
+        }
+        assertEquals(sent, transport.methods.size)
+        val lists = transport.count("GetUserVehicles")
+        nowMs += 225_000L
+        repo.fetchVehicles()
+        assertEquals(lists + 1, transport.count("GetUserVehicles"))
+    }
+
+    @Test
+    fun stateReadRefusedWithALongWait_waitsThatLong_andTheListDoesNot() = runTest {
+        // Not seen from Lucid so far. If it comes, it is kept, and again by that call only.
+        transport.nextStateError = LucidApiException(8, "RESOURCE_EXHAUSTED", retryAfterMs = 90_000L)
+        try {
+            repo.fetchVehicleState(car)
+            fail("the refusal was swallowed")
+        } catch (err: LucidApiException) {
+            assertEquals(8, err.grpcStatus)
+        }
+        nowMs += 60_000L
+        try {
+            repo.fetchVehicleState(car)
+            fail("a state read went out during its wait")
+        } catch (held: LucidApiException) {
+            assertEquals(30_000L, held.retryAfterMs)
+        }
+        assertEquals(1, transport.count("GetVehicleState"))
+        val lists = transport.count("GetUserVehicles")
+        repo.fetchVehicles()
+        assertEquals(lists + 1, transport.count("GetUserVehicles"))
+        nowMs += 30_000L
+        repo.fetchVehicleState(car)
+        assertEquals(2, transport.count("GetVehicleState"))
+    }
+
+    @Test
+    fun wakeUpRefusedWithALongWait_doesNotStopTheReadsOfTheCarsState() = runTest {
+        transport.nextWakeError = LucidApiException(8, "RESOURCE_EXHAUSTED", retryAfterMs = 240_000L)
+        try {
+            repo.wakeVehicle(car)
+            fail("the refusal was swallowed")
+        } catch (err: LucidApiException) {
+            assertEquals(8, err.grpcStatus)
+        }
+        // Wake-ups wait the four minutes; the reads only their short pause.
+        nowMs += READ_PAUSE
+        repo.fetchVehicleState(car)
+        assertEquals(1, transport.count("GetVehicleState"))
+        assertEquals(240_000L - READ_PAUSE, heldBack().waitMs)
     }
 
     @Test
