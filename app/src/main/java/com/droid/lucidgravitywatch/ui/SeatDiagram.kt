@@ -68,10 +68,10 @@ private const val CUSHION_FRACTION = 0.66f
  * Low -> Off; the view model sends the result once taps stop. In heat mode the steering wheel and
  * the rear bench (one shared setting) are tappable too; cooling is front seats only.
  *
- * With the battery nearly empty and the car not charging, the first tap that turns a seat's or
- * the wheel's heat on is asked about, like climate on the page before; "yes" holds for the
- * rest of the visit, so three seats are not three questions. Turning heat down or off, and seat
- * cooling (its fans draw next to nothing), are never asked about.
+ * With the battery nearly empty and the car not charging, the first tap that turns a seat's
+ * heat or cooling, or the wheel's heat, on is asked about, like climate on the page before;
+ * "yes" holds for the rest of the visit, so three seats are not three questions. Turning one
+ * down or off is never asked about.
  */
 @Composable
 internal fun SeatClimatePage(
@@ -91,8 +91,8 @@ internal fun SeatClimatePage(
     var lowBatteryStart by remember(uiState.promptEpoch, vehicle.vehicleId) { mutableStateOf<(() -> Unit)?>(null) }
     var lowBatteryAgreed by remember(uiState.promptEpoch, vehicle.vehicleId) { mutableStateOf(false) }
     if (!enabled) lowBatteryStart = null
-    val asksFirst = isHeat && GravityWatchViewModel.isBatteryNearlyEmpty(vehicle) && !lowBatteryAgreed
-    /** [tap] for a seat or the wheel that shows [bars]: from off, the tap turns its heat on. */
+    val asksFirst = GravityWatchViewModel.isBatteryNearlyEmpty(vehicle) && !lowBatteryAgreed
+    /** [tap] for a seat or the wheel that shows [bars]: from off, the tap turns it on. */
     fun tapOrAsk(bars: Int, tap: () -> Unit) {
         if (asksFirst && bars == 0) lowBatteryStart = tap else tap()
     }

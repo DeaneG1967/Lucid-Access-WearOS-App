@@ -870,7 +870,7 @@ class GravityWatchAppUiTest {
     }
 
     @Test
-    fun seatPages_areNotAskedAbout_whenTheCarIsCharging_orForSeatCooling() {
+    fun seatPages_areNotAskedAbout_whenTheCarIsCharging_andSeatCoolingIsAskedAboutLikeHeat() {
         val taps = mutableListOf<SeatClimateKind>()
         val lowCar = sampleGravity.copy(
             batteryPercent = 4.0, chargeState = ChargeState.NOT_CONNECTED, hasVentilatedFrontSeats = true
@@ -893,12 +893,24 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
         assertEquals(listOf(SeatClimateKind.HEAT), taps)
 
-        // Seat cooling is a pair of fans.
+        // Seat cooling, not charging: asked about like heat. "No" sends nothing.
         state.value = dashboardState(WatchPage.SEAT_COOLING, lowCar)
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("seat_zone_passenger").performClick()
+        composeTestRule.onNodeWithText("Battery at 4%. Start anyway?").assertIsDisplayed()
+        assertEquals(1, taps.size)
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
         composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
-        assertEquals(listOf(SeatClimateKind.HEAT, SeatClimateKind.COOL), taps)
+        assertEquals(1, taps.size)
+
+        // "Yes" taps the seat, and the driver's seat after it is not asked about again.
+        composeTestRule.onNodeWithTag("seat_zone_passenger").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        composeTestRule.onNodeWithTag("seat_zone_driver").performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(listOf(SeatClimateKind.HEAT, SeatClimateKind.COOL, SeatClimateKind.COOL), taps)
     }
 
     @Test
