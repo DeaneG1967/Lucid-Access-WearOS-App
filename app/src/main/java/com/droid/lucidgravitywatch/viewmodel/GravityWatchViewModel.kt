@@ -223,15 +223,18 @@ data class GravityWatchUiState(
         get() {
             val vehicle = activeVehicle ?: return null
             return when {
-                vehicle.isInMotion -> GravityWatchViewModel.CAR_MOVING_MESSAGE
+                // Asked first: an old report that says "in gear" says nothing about now either.
+                // The car may have lost its signal while driving, then parked and gone to sleep;
+                // named "in gear" it was never woken and stayed "in gear" on the watch for good.
                 isReportOld && !hasLiveReports -> GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE
+                vehicle.isInMotion -> GravityWatchViewModel.CAR_MOVING_MESSAGE
                 else -> null
             }
         }
 
     /**
-     * The car is asleep (or says nothing of its power state, or went silent with an old report)
-     * and nothing is trying to wake it: the user can tap the status line to ask for a wake-up.
+     * The car is asleep, says nothing of its power state, or has gone silent ("No recent
+     * report"), and nothing is trying to wake it: the user can ask for a wake-up.
      */
     val canWakeManually: Boolean
         get() = activeVehicle != null && awaitingVehicleStateLabel == null && !isCommandPending &&
@@ -961,7 +964,9 @@ class GravityWatchViewModel(
             }
             val liveReports = polledVehicle?.let { reports.observe(it.vehicleId, it.lastUpdatedMs) } ?: false
             val reportOld = polledVehicle != null && isReportOld(polledVehicle)
-            val silentReport = polledVehicle != null && !polledVehicle.isInMotion && reportOld && !liveReports
+            // Silent: the same test as drivingHazardReason's "No recent report". Whatever the
+            // old report says (awake, in gear), the car is woken like one that reported "asleep".
+            val silentReport = polledVehicle != null && reportOld && !liveReports
             val reachable = polledVehicle?.powerState?.isAwake == true || liveReports
             val now = elapsedRealtimeMs()
             lastFetchSuccessAtMs = now
@@ -1193,7 +1198,7 @@ class GravityWatchViewModel(
     }
 
     private fun wakeIfAsleep(vehicle: GravityVehicleSnapshot) {
-        val silentReport = !vehicle.isInMotion && _uiState.value.isReportOld && !_uiState.value.hasLiveReports
+        val silentReport = _uiState.value.isReportOld && !_uiState.value.hasLiveReports
         if ((vehicle.powerState.isAwake && !silentReport) || _uiState.value.hasLiveReports) return
         if (vehicle.powerState == PowerState.SLEEP_UPDATE) {
             // The car is installing software: leave it alone. The user can still tap to wake it,
@@ -1208,6 +1213,11 @@ class GravityWatchViewModel(
             return
         }
         if (wakeJob?.isActive == true) return
+        if (rateLimitBackoffJob?.isActive == true) {
+            // Lucid Cloud asked for fewer requests. The allowance belongs to the account, and the
+            // phone app draws on it too: no wake-up is sent unasked until the pause is over.
+            return
+        }
         if (!mayAutoWake()) {
             // Not waking (any more): show "Car asleep", which the user can tap to wake.
             if (_uiState.value.isWakingVehicle) _uiState.update { it.copy(isWakingVehicle = false) }
@@ -1244,8 +1254,17 @@ class GravityWatchViewModel(
                 if (reachableWhenSent || !_uiState.value.isVehicleReachable) {
                     showCommandError("Wake failed: ${userFacingError(err)}", feedback = false, failsCommand = false)
                 }
-                // The car was not asked to wake: do not sit out a wake that is not coming.
-                holdMs = WAKE_FAILED_RETRY_MS
+                if (err.isRateLimit()) {
+                    // Refused for asking too often: asking again in five seconds is the one thing
+                    // not to do. Polling slows down as after any rate limit, the next automatic
+                    // wake-up waits for that pause (see wakeIfAsleep), and a tap on the line is
+                    // held off for the usual interval.
+                    startRateLimitBackoff()
+                    if (waitingForPoll && pollingJob?.isActive == true) startPollingLoop(pollImmediately = false)
+                } else {
+                    // The car was not asked to wake: do not sit out a wake that is not coming.
+                    holdMs = WAKE_FAILED_RETRY_MS
+                }
             }
             delay(holdMs)
             // Still asleep (or silent with an old report) and no further automatic attempt will
@@ -1650,6 +1669,14 @@ class GravityWatchViewModel(
         }
         if (awaitsStateChange) {
             activateFastPolling()
+        }
+        if (_uiState.value.drivingHazardReason == NO_RECENT_REPORT_MESSAGE &&
+            wakeJob?.isActive != true && rateLimitBackoffJob?.isActive != true
+        ) {
+            // The car has gone silent and is most likely asleep. Its last report does not say
+            // so, and the repository only wakes a car whose report does: without this the
+            // command went to a sleeping car on its own and was never confirmed.
+            requestWake(vehicle)
         }
         // Counted from the tap, on a clock that runs while the watch sleeps.
         val sendBy = elapsedRealtimeMs() + COMMAND_SEND_WINDOW_MS

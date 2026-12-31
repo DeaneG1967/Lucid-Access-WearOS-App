@@ -3681,6 +3681,317 @@ class GravityWatchViewModelTest {
         }
     }
 
+    private fun kotlinx.coroutines.test.TestScope.signedInWithClock(
+        repo: FakeLucidVehicleRepository,
+        wallStart: Long
+    ) = GravityWatchViewModel.Factory(
+        repo,
+        elapsedRealtimeMs = { testScheduler.currentTime },
+        wallClockMs = { wallStart + testScheduler.currentTime }
+    ).create(GravityWatchViewModel::class.java).also {
+        it.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+    }
+
+    @Test
+    fun oldReportThatSaysInGear_isASilentCarToo_andIsWoken() = runTest {
+        // The signal was lost while driving (into a garage); the car then parked and went to
+        // sleep. Lucid Cloud still holds "in Drive, 12 m/s", three hours old. Named "Car is in
+        // gear" this car was never woken and had no line to tap: stuck, like the awake one was.
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(
+                powerState = PowerState.DRIVE, gearPosition = GearPosition.DRIVE, speedMps = 12.0,
+                lastUpdatedMs = wallStart - 3 * 3_600_000L
+            )
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE, viewModel.uiState.value.drivingHazardReason)
+            assertEquals(1, repo.wakeCount)
+            assertTrue(viewModel.uiState.value.isWakingVehicle)
+            // What opens the car stays refused: nothing is known about it now.
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            assertTrue(repo.lockStatesSent.isEmpty())
+
+            // No answer: after the usual attempts the line is the button that wakes it.
+            advanceTimeBy(600_000)
+            runCurrent()
+            assertEquals(GravityWatchViewModel.MAX_AUTO_WAKE_ATTEMPTS, repo.wakeCount)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+            assertEquals(GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE, viewModel.uiState.value.drivingHazardReason)
+
+            // It answers, parked: everything is back.
+            repo.snapshot = repo.snapshot.copy(
+                powerState = PowerState.CLOUD_1, gearPosition = GearPosition.PARK, speedMps = 0.0
+            )
+            repo.reportClock = { wallStart + testScheduler.currentTime }
+            viewModel.wakeVehicle()
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertNull(viewModel.uiState.value.drivingHazardReason)
+            assertFalse(viewModel.uiState.value.isWakingVehicle)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun carThatReportsBeingDrivenNow_isStillCarIsInGear_andIsNotWoken() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(powerState = PowerState.DRIVE, gearPosition = GearPosition.DRIVE, speedMps = 12.0)
+            reportClock = { wallStart + (testScheduler.currentTime / 1_500L) * 1_500L }
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(GravityWatchViewModel.CAR_MOVING_MESSAGE, viewModel.uiState.value.drivingHazardReason)
+            assertFalse(viewModel.uiState.value.canWakeManually)
+            assertEquals(0, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun wakeUpRefusedForRateLimit_isNotAskedAgainInAHurry() = runTest {
+        // Lucid's allowance is the account's: the phone app draws on it too. A wake-up refused
+        // for asking too often used to be sent again after 5 and after 10 seconds, and once
+        // more each time the watch was looked at.
+        val wallStart = 1_800_000_000_000L
+        for (asleep in listOf(false, true)) {
+            val repo = awakeUnlockableRepo().apply {
+                snapshot = if (asleep) {
+                    snapshot.copy(powerState = PowerState.SLEEP)
+                } else {
+                    snapshot.copy(lastUpdatedMs = wallStart - 3 * 3_600_000L)
+                }
+                wakeHasNoEffect = true
+                nextWakeError = LucidApiException(8, "RESOURCE_EXHAUSTED")
+            }
+            val viewModel = signedInWithClock(repo, wallStart)
+            runCurrent()
+            // Always stopped: a failed assertion must not leave the polling loop running.
+            try {
+                viewModel.setInteractivePowerState(true)
+                runCurrent()
+                assertEquals(1, repo.failedWakeCount)
+                assertEquals(
+                    GravityWatchViewModel.RATE_LIMITED_POLL_INTERVAL_MS,
+                    viewModel.uiState.value.currentPollIntervalMs
+                )
+                val fetchesBefore = repo.fetchStateCount
+
+                // For the whole pause nothing more is sent, also when the wearer looks away and back.
+                repeat(5) {
+                    advanceTimeBy(9_000)
+                    runCurrent()
+                    viewModel.setInteractivePowerState(false)
+                    runCurrent()
+                    viewModel.setInteractivePowerState(true)
+                    runCurrent()
+                }
+                assertEquals("asleep=$asleep", 1, repo.failedWakeCount)
+                assertEquals("asleep=$asleep", 0, repo.wakeCount)
+                // ...and the car is not polled every second meanwhile.
+                assertTrue("asleep=$asleep", repo.fetchStateCount - fetchesBefore <= 12)
+
+                // The pause over (a minute after the refusal), the automatic wake-up is tried again, once.
+                advanceTimeBy(GravityWatchViewModel.RATE_LIMIT_BACKOFF_MS - 45_000L + 16_000L)
+                runCurrent()
+                assertEquals("asleep=$asleep", 1, repo.wakeCount)
+            } finally {
+                viewModel.suspendPolling()
+            }
+        }
+    }
+
+    @Test
+    fun wakeUpRefusedForRateLimit_aTapOnTheLineIsHeldOffForTheUsualInterval() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(powerState = PowerState.SLEEP)
+            wakeHasNoEffect = true
+            wakeOnOpenPref = false
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            repo.nextWakeError = LucidApiException(8, "RESOURCE_EXHAUSTED")
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(1, repo.failedWakeCount)
+            // Tapping again and again sends nothing for the next half minute...
+            repeat(5) {
+                advanceTimeBy(5_000)
+                viewModel.wakeVehicle()
+                runCurrent()
+            }
+            assertEquals(1, repo.failedWakeCount)
+            assertEquals(0, repo.wakeCount)
+            // ...then a tap is a wake-up again: the wearer asked.
+            advanceTimeBy(GravityWatchViewModel.WAKE_RETRY_INTERVAL_MS)
+            runCurrent()
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun commandToASilentCar_takesAWakeUpWithIt() = runTest {
+        // "Wake car on open" is off, the car is silent and unlocked, the wearer taps the lock.
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(lastUpdatedMs = wallStart - 3 * 3_600_000L, lockState = LockState.UNLOCKED)
+            wakeOnOpenPref = false
+            wakeHasNoEffect = true
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(0, repo.wakeCount)
+
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+            assertEquals(1, repo.wakeCount)
+
+            // A second command while that wake-up is under way does not send another.
+            advanceTimeBy(2_000)
+            runCurrent()
+            viewModel.clearMessages()
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun commandToACarThatIsReporting_sendsNoWakeUp() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(lockState = LockState.UNLOCKED)
+            reportClock = { wallStart + (testScheduler.currentTime / 1_500L) * 1_500L }
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+            assertEquals(0, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun silentCarThatDoesNotAnswer_isLeftToTheWearer_afterTheUsualAttempts() = runTest {
+        // Out of coverage, or a wake-up that does not get through.
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(lastUpdatedMs = wallStart - 3 * 3_600_000L)
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isWakingVehicle)
+            assertFalse(viewModel.uiState.value.canWakeManually)
+
+            advanceTimeBy(600_000)
+            runCurrent()
+            assertEquals(GravityWatchViewModel.MAX_AUTO_WAKE_ATTEMPTS, repo.wakeCount)
+            assertFalse(viewModel.uiState.value.isWakingVehicle)
+            assertEquals(GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE, viewModel.uiState.value.drivingHazardReason)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+            // ...and it is no longer polled every second.
+            assertEquals(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS, viewModel.uiState.value.currentPollIntervalMs)
+
+            // The line is a button: one tap, one wake-up.
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(GravityWatchViewModel.MAX_AUTO_WAKE_ATTEMPTS + 1, repo.wakeCount)
+            assertTrue(viewModel.uiState.value.isWakingVehicle)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun silentCar_withWakeOnOpenOff_isWokenByATapOnly() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(lastUpdatedMs = wallStart - 3 * 3_600_000L)
+            wakeOnOpenPref = false
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(0, repo.wakeCount)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+
+            repo.reportClock = { wallStart + testScheduler.currentTime }
+            viewModel.wakeVehicle()
+            advanceTimeBy(3_000)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertNull(viewModel.uiState.value.drivingHazardReason)
+            assertFalse(viewModel.uiState.value.canWakeManually)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun silentCar_isWokenOnOpen_andRecoversWhenItReports() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(lastUpdatedMs = wallStart - 3 * 3_600_000L)
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertTrue(viewModel.uiState.value.isWakingVehicle)
+            repo.reportClock = { wallStart + testScheduler.currentTime }
+            advanceTimeBy(3_000)
+            runCurrent()
+            assertNull(viewModel.uiState.value.drivingHazardReason)
+            assertFalse(viewModel.uiState.value.isWakingVehicle)
+            advanceTimeBy(120_000)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
     private fun signedIn(repo: FakeLucidVehicleRepository): GravityWatchViewModel =
         GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java).also {
             it.login("owner@lucidmotors.com", "password123", LucidRegion.US)

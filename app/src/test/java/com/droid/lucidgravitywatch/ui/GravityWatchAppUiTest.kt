@@ -1789,6 +1789,82 @@ class GravityWatchAppUiTest {
     }
 
     @Test
+    fun silentCar_lineIsTheButtonThatWakesIt_andSaysWakingMeanwhile() {
+        // The newest report says "awake" and is old: the car went to sleep without saying so.
+        val state = mutableStateOf(dashboardState(WatchPage.HOME).copy(isReportOld = true, wakeOnOpen = false))
+        var wakeRequests = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onWakeVehicle = { wakeRequests++ }
+                )
+            }
+        }
+        // Nothing that opens the car on an old report's word.
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("vehicle_status_text")
+            .assertTextEquals("No recent report · tap to wake").performClick()
+        assertEquals(1, wakeRequests)
+
+        // While the wake-up is under way the line says so, and there is nothing to tap.
+        state.value = state.value.copy(isWakingVehicle = true)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Waking car…").assertHasNoClickAction()
+
+        // Reports that keep arriving outweigh the watch's clock: no line, nothing held back.
+        state.value = state.value.copy(isWakingVehicle = false, hasLiveReports = true)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled()
+    }
+
+    @Test
+    fun silentCar_withADoorOpen_namesTheDoorAboveTheWakeLine() {
+        val doorsOpen = sampleGravity.copy(frontLeftDoor = DoorState.OPEN, rearRightDoor = DoorState.AJAR)
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.HOME, doorsOpen).copy(isReportOld = true, wakeOnOpen = false),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_status_text")
+            .assertTextEquals("Open: FL RR\nNo recent report · tap to wake")
+    }
+
+    @Test
+    fun oldReportThatSaysInGear_isShownAsNoRecentReport_andCanBeWoken() {
+        // "In Drive" three hours ago is not "in Drive" now: see the view model test of that name.
+        val drove = sampleGravity.copy(
+            powerState = PowerState.DRIVE,
+            gearPosition = com.droid.lucidgravitywatch.model.GearPosition.DRIVE,
+            speedMps = 12.0
+        )
+        val state = mutableStateOf(dashboardState(WatchPage.HOME, drove).copy(isReportOld = true, wakeOnOpen = false))
+        var wakeRequests = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onWakeVehicle = { wakeRequests++ }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_status_text")
+            .assertTextEquals("No recent report · tap to wake").performClick()
+        assertEquals(1, wakeRequests)
+
+        // The same car reporting now is being driven: said so, and not offered a wake-up.
+        state.value = state.value.copy(isReportOld = false)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Car is in gear").assertHasNoClickAction()
+    }
+
+    @Test
     fun dimmedScreen_saysReadingCarStatus_dimsTheControls_andShowsNoAges() {
         val state = mutableStateOf(
             dashboardState(WatchPage.HOME).copy(isInteractive = true, readAtElapsedMs = android.os.SystemClock.elapsedRealtime())
