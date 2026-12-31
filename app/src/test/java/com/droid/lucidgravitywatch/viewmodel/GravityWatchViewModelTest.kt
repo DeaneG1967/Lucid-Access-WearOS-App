@@ -91,6 +91,8 @@ class GravityWatchViewModelTest {
         var maxAcFailsOnce = false
         /** Thrown by the next fetchVehicleState call, then cleared. */
         var nextStateFetchError: Throwable? = null
+        /** Thrown by every fetchVehicleState call while set. */
+        var everyStateFetchError: Throwable? = null
         /** When > 0, each fetchVehicleState call returns a report this much newer (an online car). */
         var advanceReportOnStateFetchMs: Long = 0L
         /** When true, WakeupVehicle is accepted but the car's state does not change. */
@@ -237,6 +239,7 @@ class GravityWatchViewModelTest {
                 nextStateFetchError = null
                 throw it
             }
+            everyStateFetchError?.let { throw it }
             if (shouldFailRequests) throw IllegalStateException("Fetch failed")
             if (advanceReportOnStateFetchMs > 0L) {
                 snapshot = snapshot.copy(lastUpdatedMs = snapshot.lastUpdatedMs + advanceReportOnStateFetchMs)
@@ -4262,6 +4265,187 @@ class GravityWatchViewModelTest {
             advanceTimeBy(9_000)
             runCurrent()
             assertEquals(3, repo.fetchStateCount - usual)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun appLeftOnTheScreen_wakesTheCarByItselfOnlyInTheFirstTenMinutes() = runTest {
+        // A watch that keeps the app in front: every look used to start three more wake-ups,
+        // for as long as the app stayed there.
+        val wallStart = 1_800_000_000_000L
+        val repo = FakeLucidVehicleRepository().apply { wakeHasNoEffect = true }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        val round = GravityWatchViewModel.MAX_AUTO_WAKE_ATTEMPTS
+        fun lookAwayAndBack() {
+            viewModel.setInteractivePowerState(false)
+            runCurrent()
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+        }
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(300_000)
+            runCurrent()
+            assertEquals(round, repo.wakeCount)
+
+            // Five minutes in, a look starts another round, as before.
+            lookAwayAndBack()
+            advanceTimeBy(120_000)
+            runCurrent()
+            assertEquals(2 * round, repo.wakeCount)
+
+            // Eleven minutes in, it does not: the line is there to tap.
+            advanceTimeBy(240_000)
+            runCurrent()
+            lookAwayAndBack()
+            advanceTimeBy(120_000)
+            runCurrent()
+            assertEquals(2 * round, repo.wakeCount)
+            assertEquals("Car asleep", viewModel.uiState.value.controlsLockedReason)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+
+            // A tap wakes the car, and is followed by the app's own attempts again.
+            viewModel.wakeVehicle()
+            advanceTimeBy(120_000)
+            runCurrent()
+            assertEquals(3 * round + 1, repo.wakeCount)
+
+            // An hour later a look does nothing...
+            advanceTimeBy(3_600_000)
+            runCurrent()
+            lookAwayAndBack()
+            advanceTimeBy(120_000)
+            runCurrent()
+            assertEquals(3 * round + 1, repo.wakeCount)
+
+            // ...and the app opened again (it left the screen, and came back) wakes the car.
+            viewModel.suspendPolling()
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(120_000)
+            runCurrent()
+            assertEquals(4 * round + 1, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun detailsPageWake_isSentToACarThatReadsAsAwake_andIsListedUnderRecent() = runTest {
+        // A car that went quiet less than five minutes ago still reads as awake: the status line
+        // offers no "tap to wake" for it. The Details page asks nothing of the report.
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            reportClock = { wallStart + testScheduler.currentTime }
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.canWakeManually)
+            assertEquals(0, repo.wakeCount)
+
+            viewModel.wakeVehicle(fromDetails = true)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertTrue(viewModel.uiState.value.isWakeRequestUnderWay)
+            assertEquals(
+                CommandOutcome(GravityWatchViewModel.WAKE_LABEL, CommandResult.ACCEPTED),
+                viewModel.uiState.value.recentCommands.first()
+            )
+            // The home screen does not call an awake car "waking", and holds no control for it.
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+
+            // A second tap while that one is on its way sends nothing.
+            advanceTimeBy(10_000)
+            runCurrent()
+            viewModel.wakeVehicle(fromDetails = true)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+
+            // Half a minute after the request it is over, and nothing followed it.
+            advanceTimeBy(25_000)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.isWakeRequestUnderWay)
+            advanceTimeBy(300_000)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun detailsPageWake_worksWhileTheCarCannotBeRead() = runTest {
+        // Every read fails (Lucid sends something the app cannot make sense of): the status
+        // line has only the error to show, and no wake-up to offer.
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            reportClock = { wallStart + testScheduler.currentTime }
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            repo.everyStateFetchError = LucidApiException(13, "unreadable")
+            advanceTimeBy(30_000)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.hasFreshTelemetry)
+            assertFalse(viewModel.uiState.value.canWakeManually)
+            assertEquals(0, repo.wakeCount)
+
+            viewModel.wakeVehicle(fromDetails = true)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertEquals(CommandResult.ACCEPTED, viewModel.uiState.value.recentCommands.first().result)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun detailsPageWake_thatFails_saysSo_andKeepsToThePauseAfterARateLimit() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            reportClock = { wallStart + testScheduler.currentTime }
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(5_000)
+            runCurrent()
+            repo.nextWakeError = LucidApiException(8, "RESOURCE_EXHAUSTED")
+            viewModel.wakeVehicle(fromDetails = true)
+            runCurrent()
+            assertEquals(1, repo.failedWakeCount)
+            assertEquals("Wake failed: Rate limited, retrying", viewModel.uiState.value.errorMessage)
+            assertFalse(viewModel.uiState.value.isWakeRequestUnderWay)
+            assertEquals(
+                CommandOutcome(GravityWatchViewModel.WAKE_LABEL, CommandResult.FAILED),
+                viewModel.uiState.value.recentCommands.first()
+            )
+
+            // Tapping the row again during the minute sends nothing, and says why.
+            advanceTimeBy(30_000)
+            runCurrent()
+            viewModel.clearMessages()
+            viewModel.wakeVehicle(fromDetails = true)
+            runCurrent()
+            assertEquals(0, repo.wakeCount)
+            assertEquals(1, repo.failedWakeCount)
+            assertEquals("Wake failed: Rate limited, retrying", viewModel.uiState.value.errorMessage)
+
+            advanceTimeBy(31_000)
+            runCurrent()
+            viewModel.wakeVehicle(fromDetails = true)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
         } finally {
             viewModel.suspendPolling()
         }

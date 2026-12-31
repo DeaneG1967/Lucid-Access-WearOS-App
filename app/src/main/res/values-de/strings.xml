@@ -42,6 +42,7 @@
     <string name="ui_refresh">Aktualisieren</string>
     <string name="ui_battery_charge">Akkustand</string>
     <string name="ui_wake_car">Auto wecken</string>
+    <string name="ui_sends_one_wake_request">sendet eine Weckanfrage</string>
     <string name="ui_charging_power">Ladeleistung</string>
     <string name="ui_choose_vehicle">AUTO WÄHLEN</string>
     <string name="ui_frunk_open_tap_to_close">Frunk offen, zum Schließen tippen</string>

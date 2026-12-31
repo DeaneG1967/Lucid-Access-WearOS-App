@@ -1097,6 +1097,48 @@ class GravityWatchAppUiTest {
     }
 
     @Test
+    fun detailsPage_alwaysOffersAWakeUp_andSaysWhatBecameOfIt() {
+        // The car reads as awake and the home screen has no "tap to wake" for it.
+        val state = mutableStateOf(dashboardState(WatchPage.SETTINGS))
+        var wakes = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onWakeVehicleFromDetails = { wakes++ }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("details_wake_car").performScrollTo()
+            .assertTextEquals("Wake car", "sends one wake request")
+            .performClick()
+        assertEquals(1, wakes)
+
+        state.value = state.value.copy(isWakeRequestUnderWay = true)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("details_wake_car").performScrollTo()
+            .assertTextEquals("Wake car", "Waking car…")
+
+        // A failure is said on the row, where the tap was: the status line is out of sight.
+        state.value = state.value.copy(
+            isWakeRequestUnderWay = false,
+            errorMessage = "Wake failed: Rate limited, retrying"
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("details_wake_car").performScrollTo()
+            .assertTextEquals("Wake car", "Wake failed: Rate limited, retrying")
+
+        // The row stays a button while the car's state is unknown: that is what it is for.
+        state.value = state.value.copy(hasFreshTelemetry = false, errorMessage = null)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("details_wake_car").performScrollTo().performClick()
+        assertEquals(2, wakes)
+    }
+
+    @Test
     fun distancesAndDoors_areFormattedForReading() {
         assertEquals("--", formatDistance(0.0, useMiles = true))
         assertEquals("--", formatDistance(Double.NaN, useMiles = false))

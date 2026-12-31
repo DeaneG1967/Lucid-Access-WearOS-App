@@ -76,6 +76,7 @@ internal fun SettingsPage(
     onToggleScreenLockRequired: () -> Unit,
     onTogglePrivacy: () -> Unit = {},
     onToggleWakeOnOpen: () -> Unit,
+    onWakeVehicle: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
@@ -136,6 +137,24 @@ internal fun SettingsPage(
                         )
                     )
                 }
+                // Always there, whatever the car's last report says and whether or not it could
+                // be read: the home screen offers "tap to wake" only for a car that reads as
+                // asleep or silent, and a report can be wrong about that. What became of the
+                // request is said here, where the tap was, and listed under "Recent" below.
+                val wakeFailure = uiState.errorMessage?.takeIf { it.startsWith("Wake failed") }
+                ToggleRow(
+                    label = stringResource(R.string.ui_wake_car),
+                    isOn = false,
+                    showsState = false,
+                    enabled = true,
+                    onClick = onWakeVehicle,
+                    testTag = "details_wake_car",
+                    detail = when {
+                        wakeFailure != null -> statusText(wakeFailure)
+                        uiState.isWakeRequestUnderWay -> stringResource(R.string.status_waking_car)
+                        else -> stringResource(R.string.ui_sends_one_wake_request)
+                    }
+                )
             }
             if (uiState.recentCommands.isNotEmpty()) {
                 SectionLabel(stringResource(R.string.ui_recent))

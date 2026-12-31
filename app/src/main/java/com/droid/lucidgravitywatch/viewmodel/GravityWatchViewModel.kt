@@ -115,6 +115,12 @@ data class GravityWatchUiState(
     /** Monotonic time of the accepted cloud read for this vehicle. */
     val readAtElapsedMs: Long? = null,
     val isWakingVehicle: Boolean = false,
+    /**
+     * A wake-up is being sent or was accepted a moment ago, whatever the car's report says.
+     * [isWakingVehicle] is for a car that reads as asleep or silent; this one also holds for a
+     * wake-up the wearer asked for on the Details page for a car that reads as awake.
+     */
+    val isWakeRequestUnderWay: Boolean = false,
     val isWakeSettling: Boolean = false,
     /** Label of the command whose effect on the car has not been confirmed yet. */
     val awaitingVehicleStateLabel: String? = null,
@@ -376,6 +382,15 @@ class GravityWatchViewModel(
          * through; when it keeps failing, asking every five seconds only adds to the trouble.
          */
         const val WAKE_FAILED_RETRY_MS = 5_000L
+        /**
+         * The app wakes the car by itself only for this long after it came to the screen (see
+         * [autoWakeWindowStartMs]). "Wake car on open" is about opening the app. An app that is
+         * left in front, on a watch that keeps it there, would otherwise wake the car again at
+         * every look for hours, and a car that is kept awake draws on its drive battery all the
+         * while. After this the line reads "Car asleep", and a tap wakes the car.
+         */
+        const val AUTO_WAKE_WINDOW_MS = 10 * 60_000L
+
         /** Failed wake-ups count as "in a row" when they are no further apart than this. */
         const val WAKE_FAILURE_MEMORY_MS = 5 * 60_000L
         /**
@@ -430,6 +445,8 @@ class GravityWatchViewModel(
         const val SEAT_TAP_SETTLE_MS = 1_500L
         private const val GRPC_RESOURCE_EXHAUSTED = GrpcStatus.RESOURCE_EXHAUSTED
         private const val RATE_LIMITED_TEXT = "Rate limited, retrying"
+        /** A wake-up in the list of recent commands. */
+        const val WAKE_LABEL = "Wake"
         /** Shown when an opening command is refused because the watch has no screen lock. */
         const val SCREEN_LOCK_NEEDED_MESSAGE = "Watch screen lock needed"
         /**
@@ -559,6 +576,16 @@ class GravityWatchViewModel(
     private var consecutivePollFailures: Int = 0
     /** Automatic wake-ups sent since the car was last reachable (see [MAX_AUTO_WAKE_ATTEMPTS]). */
     private var autoWakeAttempts: Int = 0
+    /**
+     * When the app came to the screen ([elapsedRealtimeMs]), for [AUTO_WAKE_WINDOW_MS]; null
+     * while it is off the screen. A tap on "tap to wake", another car and a sign-in start it
+     * anew; a look at a watch that still shows the app does not.
+     */
+    private var autoWakeWindowStartMs: Long? = null
+
+    /** Tells the wake-up that is under way from one it replaced (see [requestWake]). */
+    private var wakeToken: Any? = null
+
     /** Wake-up requests that failed in a row, and when the last one did (see [WAKE_FAILED_RETRY_MS]). */
     private var wakeFailuresInARow: Int = 0
     private var lastWakeFailureAtMs: Long = 0L
@@ -714,6 +741,7 @@ class GravityWatchViewModel(
                 isPolling = if (!interactive) false else it.isPolling
             )
         }
+        if (interactive && autoWakeWindowStartMs == null) autoWakeWindowStartMs = elapsedRealtimeMs()
         if (interactive != wasInteractive) {
             AppLog.d(TAG) { "Watch power state -> ${if (interactive) "interactive" else "ambient"}" }
             if (interactive) returnHomeAfterAbsence() else noteWatchLeft()
@@ -726,7 +754,8 @@ class GravityWatchViewModel(
             isScreenLockTrusted()
             markTelemetryStaleIfOld()
             scheduleExpiry()
-            // The user is looking again: try at once, and allow a new round of wake-ups.
+            // The user is looking again: try at once, and allow a new round of wake-ups (while
+            // the app has not been on the screen for longer than AUTO_WAKE_WINDOW_MS).
             consecutivePollFailures = 0
             autoWakeAttempts = 0
             startPollingLoop(pollImmediately = rateLimitBackoffJob?.isActive != true)
@@ -791,6 +820,7 @@ class GravityWatchViewModel(
      */
     fun suspendPolling() {
         if (_uiState.value.isInteractive) noteWatchLeft()
+        autoWakeWindowStartMs = null
         noteReadable(interactive = false)
         freshnessJob?.cancel()
         AppLog.d(TAG) { "Polling suspended" }
@@ -1277,7 +1307,13 @@ class GravityWatchViewModel(
     }
 
     private fun mayAutoWake(): Boolean =
-        _uiState.value.wakeOnOpen && autoWakeAttempts < MAX_AUTO_WAKE_ATTEMPTS
+        _uiState.value.wakeOnOpen && autoWakeAttempts < MAX_AUTO_WAKE_ATTEMPTS &&
+            autoWakeWindowStartMs?.let { elapsedRealtimeMs() - it < AUTO_WAKE_WINDOW_MS } == true
+
+    /** Something the wearer did (a tap to wake, another car, a sign-in) starts the window anew. */
+    private fun restartAutoWakeWindow() {
+        autoWakeWindowStartMs = elapsedRealtimeMs()
+    }
 
     /**
      * The car's last report shows its drive battery nearly empty, and the car is not charging.
@@ -1315,18 +1351,28 @@ class GravityWatchViewModel(
      * stays asleep. The line is a button again, and a tap during the wait is told why it has to
      * wait (see [wakeVehicle]).
      *
-     * [automatic] marks a wake-up nobody asked for (see [wakeIfAsleep]).
+     * [automatic] marks a wake-up nobody asked for (see [wakeIfAsleep]). With [record] set, what
+     * became of the request is listed under "Recent" on the Details page, where it was asked for.
      */
-    private fun requestWake(vehicle: GravityVehicleSnapshot, automatic: Boolean = false) {
+    private fun requestWake(vehicle: GravityVehicleSnapshot, automatic: Boolean = false, record: Boolean = false) {
         val reachableWhenSent = _uiState.value.isVehicleReachable
         wakeHoldReason = null
-        _uiState.update { it.copy(isWakingVehicle = true) }
+        val token = Any()
+        wakeToken = token
+        _uiState.update { it.copy(isWakingVehicle = true, isWakeRequestUnderWay = true) }
+        fun recordWake(result: CommandResult) {
+            if (!record) return
+            _uiState.update {
+                it.copy(recentCommands = listOf(CommandOutcome(WAKE_LABEL, result)) + it.recentCommands.take(4))
+            }
+        }
         wakeJob = viewModelScope.launch {
             AppLog.i(TAG) { "Car is ${vehicle.powerState.displayName}; sending WakeupVehicle" }
             var holdMs = WAKE_RETRY_INTERVAL_MS
             try {
                 repository.wakeVehicle(vehicle)
                 wakeFailuresInARow = 0
+                recordWake(CommandResult.ACCEPTED)
             } catch (err: CancellationException) {
                 throw err
             } catch (err: LucidSessionExpiredException) {
@@ -1349,11 +1395,13 @@ class GravityWatchViewModel(
                         startRateLimitBackoff(held.waitMs)
                         if (waitingForPoll && pollingJob?.isActive == true) startPollingLoop(pollImmediately = false)
                     }
-                    _uiState.update { it.copy(isWakingVehicle = false) }
+                    _uiState.update { it.copy(isWakingVehicle = false, isWakeRequestUnderWay = false) }
+                    recordWake(CommandResult.FAILED)
                 }
                 // Otherwise a wake-up Lucid Cloud accepted is on its way: that is the one waited for.
             } catch (err: Throwable) {
                 AppLog.w(TAG) { "WakeupVehicle failed: ${err.javaClass.simpleName}" }
+                recordWake(CommandResult.FAILED)
                 val message = "Wake failed: ${userFacingError(err)}"
                 // A request can fail long after it was sent (the call timeout is 25 s). When the
                 // car has turned out to be reachable meanwhile there is nothing to report.
@@ -1370,7 +1418,7 @@ class GravityWatchViewModel(
                     wakeHoldReason = message
                     startRateLimitBackoff(holdMs)
                     if (waitingForPoll && pollingJob?.isActive == true) startPollingLoop(pollImmediately = false)
-                    _uiState.update { it.copy(isWakingVehicle = false) }
+                    _uiState.update { it.copy(isWakingVehicle = false, isWakeRequestUnderWay = false) }
                 } else {
                     val now = elapsedRealtimeMs()
                     if (now - lastWakeFailureAtMs > WAKE_FAILURE_MEMORY_MS) wakeFailuresInARow = 0
@@ -1381,14 +1429,14 @@ class GravityWatchViewModel(
                             // Lucid's answer is no: no further wake-up is sent unasked.
                             autoWakeAttempts = MAX_AUTO_WAKE_ATTEMPTS
                             wakeHoldReason = message
-                            _uiState.update { it.copy(isWakingVehicle = false) }
+                            _uiState.update { it.copy(isWakingVehicle = false, isWakeRequestUnderWay = false) }
                         }
                         // The car was not asked to wake: do not sit out a wake that is not coming.
                         wakeFailuresInARow == 1 -> holdMs = WAKE_FAILED_RETRY_MS
                         // It keeps failing: the next one waits as long as after a wake-up sent.
                         else -> {
                             wakeHoldReason = message
-                            _uiState.update { it.copy(isWakingVehicle = false) }
+                            _uiState.update { it.copy(isWakingVehicle = false, isWakeRequestUnderWay = false) }
                         }
                     }
                 }
@@ -1402,6 +1450,12 @@ class GravityWatchViewModel(
             if (stillNeedsWake && !mayAutoWake()) {
                 AppLog.i(TAG) { "Car did not wake; waiting for the user to ask again" }
                 _uiState.update { it.copy(isWakingVehicle = false) }
+            }
+        }.also { job ->
+            // Over, however it ended (also cancelled with the car or the sign-in), unless a
+            // newer wake-up has taken its place.
+            job.invokeOnCompletion {
+                if (wakeToken === token) _uiState.update { it.copy(isWakeRequestUnderWay = false) }
             }
         }
     }
@@ -1566,6 +1620,7 @@ class GravityWatchViewModel(
                 val preferredId = resolveSelectedVehicleId(signedInVehicles)
                 val rawPreferred = signedInVehicles.firstOrNull { v -> v.vehicleId == preferredId }
                 AppLog.i(TAG) { "Signed in" }
+                if (autoWakeWindowStartMs != null) restartAutoWakeWindow()
                 val preferredVehicle = rawPreferred?.let { settleWake(it) }
                 val vehicles = signedInVehicles.replacing(preferredVehicle)
                 lastListSuccessAtMs = elapsedRealtimeMs()
@@ -1673,6 +1728,7 @@ class GravityWatchViewModel(
         stopFastPollUntil("vehicle changed")
         awaitingPostCommandPoll = false
         autoWakeAttempts = 0
+        if (autoWakeWindowStartMs != null) restartAutoWakeWindow()
         wakeFailuresInARow = 0
         wakeHoldReason = null
         errorHeldUntilMs = Long.MIN_VALUE
@@ -1945,7 +2001,18 @@ class GravityWatchViewModel(
     }
 
     /** Manually requests a wake-up, even while the watch is in ambient mode. */
-    fun wakeVehicle() {
+    /**
+     * A wake-up the wearer asks for: by a tap on the status line, which is offered for a car
+     * that reads as asleep or silent (see [GravityWatchUiState.canWakeManually]), or on the
+     * Details page ([fromDetails]).
+     *
+     * The Details page asks nothing of the car's last report, and needs no read that got
+     * through: it is the way to wake a car whose report is wrong about it (a car that went
+     * quiet less than five minutes ago still reads as awake, and so does one seen from a watch
+     * whose clock is off), or whose state cannot be read at all just now. It keeps to the pace
+     * of wake-ups like every other one. What became of it is listed under "Recent" there.
+     */
+    fun wakeVehicle(fromDetails: Boolean = false) {
         val current = _uiState.value.activeVehicle ?: return
         if (wakeJob?.isActive == true) {
             AppLog.i(TAG) { "Ignoring wake request: wake already in progress" }
@@ -1956,7 +2023,8 @@ class GravityWatchViewModel(
         }
         // The user asked: this attempt does not count, and automatic retries may follow it again.
         autoWakeAttempts = 0
-        requestWake(current)
+        restartAutoWakeWindow()
+        requestWake(current, record = fromDetails)
         activateFastPolling()
     }
 

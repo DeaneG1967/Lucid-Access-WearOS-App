@@ -148,7 +148,8 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         onToggleWakeOnOpen = viewModel::toggleWakeOnOpen,
         onToggleWatchBezelFrame = viewModel::toggleWatchBezelFrame,
         onRefresh = viewModel::refreshVehicles,
-        onWakeVehicle = viewModel::wakeVehicle,
+        onWakeVehicle = { viewModel.wakeVehicle() },
+        onWakeVehicleFromDetails = { viewModel.wakeVehicle(fromDetails = true) },
         onSetLock = viewModel::setLock,
         onSetFrunkOpen = viewModel::setFrunkOpen,
         onSetRearTrunkOpen = viewModel::setRearTrunkOpen,
@@ -189,6 +190,7 @@ fun GravityWatchScreen(
     onToggleWatchBezelFrame: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onWakeVehicle: () -> Unit = {},
+    onWakeVehicleFromDetails: () -> Unit = {},
     onSetLock: (LockState) -> Unit = {},
     onSetFrunkOpen: (Boolean) -> Unit = {},
     onSetRearTrunkOpen: (Boolean) -> Unit = {},
@@ -354,6 +356,7 @@ fun GravityWatchScreen(
                                     onToggleScreenLockRequired = onToggleScreenLockRequired,
                                     onTogglePrivacy = onTogglePrivacy,
                                     onToggleWakeOnOpen = onToggleWakeOnOpen,
+                                    onWakeVehicle = onWakeVehicleFromDetails,
                                     onLogout = onLogout
                                 )
                                 WatchPage.HOME -> Unit

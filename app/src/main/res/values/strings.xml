@@ -42,6 +42,7 @@
     <string name="ui_refresh">Refresh</string>
     <string name="ui_battery_charge">Battery Charge</string>
     <string name="ui_wake_car">Wake car</string>
+    <string name="ui_sends_one_wake_request">sends one wake request</string>
     <string name="ui_charging_power">Charging Power</string>
     <string name="ui_choose_vehicle">CHOOSE VEHICLE</string>
     <string name="ui_frunk_open_tap_to_close">Frunk open - Tap to close</string>
