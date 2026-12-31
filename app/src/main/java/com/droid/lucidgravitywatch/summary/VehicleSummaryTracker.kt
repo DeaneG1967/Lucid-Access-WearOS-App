@@ -1,7 +1,9 @@
 package com.droid.lucidgravitywatch.summary
 
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
+import com.droid.lucidgravitywatch.model.LucidSession
 import com.droid.lucidgravitywatch.model.PowerState
+import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
 import com.droid.lucidgravitywatch.repository.LucidVehicleRepository
 import com.droid.lucidgravitywatch.repository.VehicleStateObserver
 import com.droid.lucidgravitywatch.util.AppLog
@@ -38,6 +40,30 @@ class VehicleSummaryTracker(
     private var refresh: Refresh? = null
     private var failedAt: Long? = null
 
+    /**
+     * The mark ([markOf]) of a sign-in that Lucid Cloud has refused for good, or null; guarded
+     * by [lock] and kept in the store, because the system may start a new process for every
+     * draw. While it matches the saved sign-in, a draw asks Lucid nothing: the answer is known,
+     * and every draw would otherwise send one or two requests that fail, for as long as the app
+     * is not opened. It does not sign out. That is left to the app, which tells the wearer why.
+     */
+    private var expiredSignIn: String? = null
+    private var expiredSignInLoaded = false
+
+    private fun expiredSignIn(): String? {
+        if (!expiredSignInLoaded) {
+            expiredSignIn = store.loadExpiredSignIn()
+            expiredSignInLoaded = true
+        }
+        return expiredSignIn
+    }
+
+    private fun markExpiredSignIn(mark: String?) {
+        if (expiredSignIn() == mark) return
+        expiredSignIn = mark
+        store.saveExpiredSignIn(mark)
+    }
+
     private var hidden = initiallyPrivate
 
     /** The last car state seen was a waking car's placeholders and was left out (see [onVehicleState]). */
@@ -73,6 +99,8 @@ class VehicleSummaryTracker(
     }
 
     override fun onVehicleState(vehicle: GravityVehicleSnapshot) {
+        // A car state got through: whatever was refused before, this sign-in works.
+        synchronized(lock) { markExpiredSignIn(null) }
         // A waking car's first reports are partial: no battery reading (stored as it comes, that
         // is 0 % and 0 km, or the last known level stamped with the present time), and on a
         // Gravity the first awake report (power state 12) is wrong about more than that. The app
@@ -136,7 +164,8 @@ class VehicleSummaryTracker(
         fun selected() = current()?.takeIf {
             repository.getActiveSession() != null && it.vehicleId == repository.getSelectedVehicleId()
         }
-        if (repository.privateSurfaces() || repository.getActiveSession() == null) return null
+        if (repository.privateSurfaces()) return null
+        val signIn = markOf(repository.getActiveSession() ?: return null)
         val context = currentCoroutineContext()
         val flight = synchronized(lock) {
             if (hidden) return null
@@ -144,6 +173,9 @@ class VehicleSummaryTracker(
             val now = nowMs()
             if (stored != null && now - stored.updatedAtMs in 0 until refreshAfterMs(stored, maxAgeMs)) return stored
             if (failedAt?.let { now - it in 0 until RETRY_DELAY_MS } == true) return stored
+            // Refused for good: nothing is asked until the wearer signs in again, or the app
+            // gets a car state through with this sign-in after all.
+            if (expiredSignIn() == signIn) return stored
             val id = repository.getSelectedVehicleId()
             val shared = refresh?.takeIf { it.selection == id } ?: run {
                 // Neither service owns the other one's request. The last reader cancels the work.
@@ -158,6 +190,10 @@ class VehicleSummaryTracker(
                         } == true
                     } catch (err: CancellationException) {
                         throw err
+                    } catch (err: LucidSessionExpiredException) {
+                        AppLog.w(TAG) { "Background refresh: sign-in expired, not asking again" }
+                        synchronized(lock) { markExpiredSignIn(signIn) }
+                        false
                     } catch (err: Exception) {
                         AppLog.w(TAG) { "Background refresh failed: ${err.javaClass.simpleName}" }
                         false
@@ -194,6 +230,15 @@ class VehicleSummaryTracker(
 
     companion object {
         private const val TAG = "LucidSummary"
+
+        /**
+         * Tells one sign-in from the next without keeping anything of it: the start of a SHA-256
+         * of its refresh token, which a new sign-in replaces.
+         */
+        internal fun markOf(session: LucidSession): String =
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest(session.refreshToken.ifBlank { session.idToken }.toByteArray())
+                .take(8).joinToString("") { "%02x".format(it) }
         /** The stored summary's time is refreshed at least this often while the app is open. */
         const val RESAVE_INTERVAL_MS = 60_000L
         /** A tile or complication draw refreshes a summary older than this. */

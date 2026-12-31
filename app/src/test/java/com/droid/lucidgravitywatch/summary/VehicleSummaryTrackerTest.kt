@@ -75,6 +75,12 @@ class VehicleSummaryTrackerTest {
         override fun clear() {
             summary = null
         }
+
+        private var expiredSignIn: String? = null
+        override fun loadExpiredSignIn(): String? = expiredSignIn
+        override fun saveExpiredSignIn(mark: String?) {
+            expiredSignIn = mark
+        }
     }
 
     private var now = 1_000_000L
@@ -91,12 +97,12 @@ class VehicleSummaryTrackerTest {
         elapsedRealtimeMs = { elapsed }
     )
 
-    private fun signIn() {
+    private fun signIn(refreshToken: String = "refresh-token") {
         sessionStore.saveSession(
             LucidSession(
                 uid = "user-01",
                 idToken = "id-token",
-                refreshToken = "refresh-token",
+                refreshToken = refreshToken,
                 gigyaJwt = "gigya",
                 expiryTimeSec = ((System.currentTimeMillis() / 1000L) + 3600L).toInt(),
                 userEmail = "driver@lucidmotors.com",
@@ -275,6 +281,88 @@ class VehicleSummaryTrackerTest {
         val summary = tracker.currentOrRefreshed(repository)
 
         assertEquals(stored, summary)
+    }
+
+    /**
+     * The token refresh runs on the repository's own scope, by default on an IO thread. A draw
+     * waits for its answer for a few seconds of this test's virtual time, which pass at once
+     * while a real thread works: run it inline instead, so that the draw sees the refusal.
+     */
+    private fun repositoryRefreshingInline() = LucidCloudVehicleRepository(
+        transport = transport,
+        sessionStore = sessionStore,
+        vehicleStateObserver = tracker,
+        ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+        elapsedRealtimeMs = { elapsed }
+    )
+
+    @Test
+    fun signInRefusedForGood_isNotTriedAgainOnEveryDraw_untilTheWearerSignsInAgain() = runTest {
+        signIn()
+        val repository = repositoryRefreshingInline()
+        repository.fetchVehicles()
+        val stored = tracker.current()
+        val callsBefore = transport.calls
+
+        // Lucid rejects the session, and the token refresh too: the sign-in is over.
+        now += VehicleSummaryTracker.REFRESH_AFTER_MS * 3
+        transport.failure = LucidApiException(16, "unauthenticated")
+        assertEquals(stored, tracker.currentOrRefreshed(repository))
+        assertEquals(callsBefore + 2, transport.calls)
+
+        // Draw after draw, for hours, and in a new process each time: nothing more is asked.
+        // It used to be the same two requests on every draw until the app was opened.
+        repeat(8) {
+            now += VehicleSummaryTracker.MAX_REFRESH_AFTER_MS
+            assertEquals(stored, tracker.currentOrRefreshed(repository))
+            val newProcess = VehicleSummaryTracker(store, nowMs = { now })
+            assertEquals(stored, newProcess.currentOrRefreshed(repository))
+        }
+        assertEquals(callsBefore + 2, transport.calls)
+        // The watch is still signed in: signing out is the app's to do, where the wearer sees why.
+        assertNotNull(repository.getActiveSession())
+
+        // A new sign-in is asked about again.
+        transport.failure = null
+        signIn(refreshToken = "refresh-token-of-the-new-sign-in")
+        now += VehicleSummaryTracker.MAX_REFRESH_AFTER_MS
+        val summary = tracker.currentOrRefreshed(repository)
+        assertEquals(callsBefore + 3, transport.calls)
+        assertEquals(now, summary?.updatedAtMs)
+    }
+
+    @Test
+    fun signInThatWasRefused_isAskedAboutAgain_onceACarStateGetsThroughWithIt() = runTest {
+        signIn()
+        val repository = repositoryRefreshingInline()
+        repository.fetchVehicles()
+        now += VehicleSummaryTracker.REFRESH_AFTER_MS * 3
+        transport.failure = LucidApiException(16, "unauthenticated")
+        tracker.currentOrRefreshed(repository)
+        val refused = transport.calls
+
+        // The refusal was Lucid's mistake, or passed: the app, opened later, reads the car.
+        transport.failure = null
+        repository.fetchVehicles()
+        assertEquals(refused + 1, transport.calls)
+
+        now += VehicleSummaryTracker.MAX_REFRESH_AFTER_MS
+        tracker.currentOrRefreshed(repository)
+        assertEquals(refused + 2, transport.calls)
+    }
+
+    @Test
+    fun refreshThatFailsForAnotherReason_isTriedAgain_asBefore() = runTest {
+        signIn()
+        repository.fetchVehicles()
+        now += VehicleSummaryTracker.REFRESH_AFTER_MS * 3
+        transport.failure = LucidApiException(14, "unavailable")
+        tracker.currentOrRefreshed(repository)
+        val failed = transport.calls
+
+        now += VehicleSummaryTracker.RETRY_DELAY_MS
+        tracker.currentOrRefreshed(repository)
+        assertEquals(failed + 1, transport.calls)
     }
 
     @Test

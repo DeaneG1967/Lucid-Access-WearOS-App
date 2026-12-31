@@ -41,6 +41,23 @@ class VehicleSummaryStoreTest {
     }
 
     @Test
+    fun expiredSignInMark_isKeptAcrossAppRuns_andLeftAloneByClear() {
+        val store = SharedPreferencesVehicleSummaryStore(context)
+        assertNull(store.loadExpiredSignIn())
+
+        store.save(summary)
+        store.saveExpiredSignIn("0123456789abcdef")
+        assertEquals("0123456789abcdef", SharedPreferencesVehicleSummaryStore(context).loadExpiredSignIn())
+
+        // The summary goes when another car is chosen; the sign-in is still the one refused.
+        store.clear()
+        assertEquals("0123456789abcdef", SharedPreferencesVehicleSummaryStore(context).loadExpiredSignIn())
+
+        store.saveExpiredSignIn(null)
+        assertNull(SharedPreferencesVehicleSummaryStore(context).loadExpiredSignIn())
+    }
+
+    @Test
     fun summaryJson_roundTrips_andIgnoresGarbage() {
         assertEquals(summary, VehicleSummary.fromJson(summary.toJson()))
         assertNull(VehicleSummary.fromJson("{"))

@@ -91,11 +91,20 @@ interface VehicleSummaryStore {
     fun load(): VehicleSummary?
     fun save(summary: VehicleSummary)
     fun clear()
+
+    /**
+     * The mark of a sign-in that Lucid Cloud has refused for good (see
+     * [VehicleSummaryTracker.currentOrRefreshed]), or null. Kept apart from the summary:
+     * [clear] leaves it alone.
+     */
+    fun loadExpiredSignIn(): String? = null
+    fun saveExpiredSignIn(mark: String?) {}
 }
 
 /**
  * Keeps the summary in its own preferences file. It holds no credentials (battery level, range,
- * lock state, the car's nickname); like all app data it is excluded from backups.
+ * lock state, the car's nickname, and a short one-way mark of a sign-in that has expired); like
+ * all app data it is excluded from backups.
  */
 class SharedPreferencesVehicleSummaryStore(context: Context) : VehicleSummaryStore {
     private val prefs: SharedPreferences =
@@ -111,14 +120,26 @@ class SharedPreferencesVehicleSummaryStore(context: Context) : VehicleSummarySto
         prefs.edit { remove(KEY_SUMMARY) }
     }
 
+    override fun loadExpiredSignIn(): String? = prefs.getString(KEY_EXPIRED_SIGN_IN, null)
+
+    override fun saveExpiredSignIn(mark: String?) {
+        prefs.edit { if (mark == null) remove(KEY_EXPIRED_SIGN_IN) else putString(KEY_EXPIRED_SIGN_IN, mark) }
+    }
+
     companion object {
         const val PREFS_NAME = "lucid_vehicle_summary"
         private const val KEY_SUMMARY = "summary"
+        private const val KEY_EXPIRED_SIGN_IN = "expired_sign_in"
     }
 }
 
 class InMemoryVehicleSummaryStore : VehicleSummaryStore {
     private var summary: VehicleSummary? = null
+    private var expiredSignIn: String? = null
+    override fun loadExpiredSignIn(): String? = expiredSignIn
+    override fun saveExpiredSignIn(mark: String?) {
+        expiredSignIn = mark
+    }
     override fun load(): VehicleSummary? = summary
     override fun save(summary: VehicleSummary) {
         this.summary = summary
