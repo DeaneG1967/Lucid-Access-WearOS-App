@@ -92,6 +92,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        // Android may tell of the lost focus after onStop. Taken up then, it would read as "still
+        // on screen, dimmed" and start the slow polling again in an app nobody can see, for as
+        // long as the process lives. A stopped activity has nothing to say until it is started.
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         syncInteractivePowerState()
     }
 

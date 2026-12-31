@@ -42,6 +42,17 @@ import kotlinx.coroutines.sync.withLock
 
 internal class SupersededRead : java.io.IOException("Vehicle read superseded")
 
+/**
+ * A wake-up that was not sent, because one went out to this car a moment ago or because Lucid
+ * Cloud refused the last one for asking too often (see [LucidCloudVehicleRepository.sendWakeUp]).
+ * Nothing reached Lucid: this is no answer of theirs, and no new reason to slow down.
+ *
+ * [waitMs] is how long until a wake-up may be sent again. With [refusedByLucid] the wait is the
+ * pause after a rate limit; without it a wake-up Lucid accepted is already on its way to the car.
+ */
+class WakeHeldBackException(val waitMs: Long, val refusedByLucid: Boolean) :
+    java.io.IOException("Wake-up held back")
+
 interface LucidVehicleRepository {
     fun getActiveSession(): LucidSession?
     suspend fun restoreSession(): LucidSession? = getActiveSession()
@@ -215,6 +226,15 @@ class LucidCloudVehicleRepository(
         }
     }
     private var lastReport = 0L
+
+    /**
+     * No wake-up is sent before this time ([elapsedRealtimeMs]): Lucid Cloud refused the last
+     * one for asking too often. Guarded by [publicationLock].
+     */
+    private var wakeRefusedUntil = Long.MIN_VALUE
+
+    /** When a wake-up last went out to each car ([elapsedRealtimeMs]); guarded by [publicationLock]. */
+    private val wakeSentAt = HashMap<String, Long>()
 
     /** When an answer was first dropped for carrying an older report than [lastReport], or null. */
     private var olderReportSince: Long? = null
@@ -642,12 +662,59 @@ class LucidCloudVehicleRepository(
         if (autoWakeSleepingVehicle && vehicle.powerState.isSleeping &&
             vehicle.powerState != PowerState.SLEEP_UPDATE
         ) {
+            try {
+                sendWakeUp(session, vehicle)
+            } catch (_: WakeHeldBackException) {
+                // A wake-up is on its way to this car already, or Lucid asked for fewer of them.
+                // The command is the wearer's and goes out all the same, without another one.
+            }
+        }
+    }
+
+    /**
+     * Sends WakeupVehicle, at a pace that holds for the whole app: the screen, a command's own
+     * wake-up, and the screen once more after it was closed and opened again all come through
+     * here, and the pace is kept in this object, which outlives them.
+     *
+     * - After Lucid Cloud refused a wake-up for asking too often, none is sent, to any car, for
+     *   [WAKE_REFUSED_HOLD_MS]. The allowance is the account's: Lucid's own app, which the owner
+     *   may need to wake the car, draws on the same one.
+     * - To one car, no second wake-up is sent within [WAKE_MIN_SPACING_MS] of the last: that
+     *   one is still on its way, and a car takes about that long to answer.
+     *
+     * A wake-up that is held back throws [WakeHeldBackException] and sends nothing. Signing out
+     * does not end either wait: they are short, and the next sign-in is most often the same account.
+     */
+    private suspend fun sendWakeUp(session: LucidSession, vehicle: GravityVehicleSnapshot) {
+        val sentAt: Long
+        synchronized(publicationLock) {
+            sentAt = elapsedRealtimeMs()
+            if (sentAt < wakeRefusedUntil) {
+                throw WakeHeldBackException(wakeRefusedUntil - sentAt, refusedByLucid = true)
+            }
+            val sinceLast = wakeSentAt[vehicle.vehicleId]?.let { sentAt - it }
+            if (sinceLast != null && sinceLast in 0L until WAKE_MIN_SPACING_MS) {
+                throw WakeHeldBackException(WAKE_MIN_SPACING_MS - sinceLast, refusedByLucid = false)
+            }
+            // Noted before the request, so that two callers at once send one wake-up, not two.
+            wakeSentAt[vehicle.vehicleId] = sentAt
+        }
+        try {
             transport.unaryCall(
                 region = session.region,
                 serviceMethod = METHOD_WAKEUP_VEHICLE,
                 requestProtobuf = LucidProtobufCodec.encodeWakeupVehicleRequest(vehicle.vehicleId),
                 bearerToken = session.idToken
             )
+        } catch (err: Throwable) {
+            synchronized(publicationLock) {
+                // Not accepted: there is no wake-up on its way to wait for.
+                if (wakeSentAt[vehicle.vehicleId] == sentAt) wakeSentAt.remove(vehicle.vehicleId)
+                if (err is LucidApiException && err.grpcStatus == GrpcStatus.RESOURCE_EXHAUSTED) {
+                    wakeRefusedUntil = elapsedRealtimeMs() + WAKE_REFUSED_HOLD_MS
+                }
+            }
+            throw err
         }
     }
 
@@ -655,14 +722,7 @@ class LucidCloudVehicleRepository(
         requireVehicleId(vehicle)
         val demo = withSession { session ->
             val isDemo = isDemoSession(session)
-            if (!isDemo) {
-                transport.unaryCall(
-                    region = session.region,
-                    serviceMethod = METHOD_WAKEUP_VEHICLE,
-                    requestProtobuf = LucidProtobufCodec.encodeWakeupVehicleRequest(vehicle.vehicleId),
-                    bearerToken = session.idToken
-                )
-            }
+            if (!isDemo) sendWakeUp(session, vehicle)
             isDemo
         }
         val updated = vehicle.copy(
@@ -1044,6 +1104,12 @@ class LucidCloudVehicleRepository(
          * a server that lags behind, short enough that a clock set back does not freeze the app.
          */
         const val OLDER_REPORT_GRACE_MS = 30_000L
+
+        /** The shortest time between two wake-ups to one car (see [sendWakeUp]). */
+        const val WAKE_MIN_SPACING_MS = 30_000L
+
+        /** How long no wake-up is sent after Lucid Cloud refused one for asking too often. */
+        const val WAKE_REFUSED_HOLD_MS = 60_000L
 
         const val DEMO_REVIEWER_EMAIL = "demo@lucidcars.app"
         const val DEMO_REVIEWER_PASSWORD = "GooglePlayReview2026"

@@ -82,6 +82,25 @@ class MainActivityTest {
     }
 
     @Test
+    fun focusChangeThatArrivesAfterTheAppWasStopped_doesNotStartPollingAgain() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val viewModel = androidx.lifecycle.ViewModelProvider(activity)[
+            com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel::class.java
+        ]
+        controller.pause().stop()
+        assertFalse(viewModel.uiState.value.isAmbient)
+
+        // Android does not promise that the loss of focus is told before onStop.
+        activity.onWindowFocusChanged(false)
+
+        // "Ambient" is on screen but dimmed, and the app polls in that state: a stopped app
+        // taken for it would go on asking Lucid every 30 seconds with nobody looking.
+        assertFalse(viewModel.uiState.value.isAmbient)
+        assertFalse(viewModel.uiState.value.isInteractive)
+    }
+
+    @Test
     fun appScreen_isGivenTheLockCanaryTheTileAndTheComplicationShare() {
         // A stored sign-in on a watch that has a lock, and a canary that says the lock was
         // taken off in between.

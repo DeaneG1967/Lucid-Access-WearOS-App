@@ -119,6 +119,14 @@ enum class PowerState(val protoValue: Int, val displayName: String) {
     val isAwake: Boolean
         get() = !isSleeping && this != UNKNOWN
 
+    /**
+     * The car is installing software, awake ([LIVE_UPDATE]) or asleep ([SLEEP_UPDATE]). Nothing
+     * wakes such a car unasked, also when its report has grown old: a car that is being flashed
+     * is a likely one to send nothing for a while.
+     */
+    val isUpdating: Boolean
+        get() = this == LIVE_UPDATE || this == SLEEP_UPDATE
+
     /** Not in Lucid's published enum; 12 is the first state a waking Gravity reports. */
     val isUndocumented: Boolean
         get() = this == UNDOCUMENTED_12 || this == UNDOCUMENTED_13
