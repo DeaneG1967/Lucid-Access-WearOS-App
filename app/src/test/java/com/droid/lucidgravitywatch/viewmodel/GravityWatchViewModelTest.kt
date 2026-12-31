@@ -4223,6 +4223,51 @@ class GravityWatchViewModelTest {
     }
 
     @Test
+    fun rateLimitAnswerThatAsksForALongerWait_isGivenIt_andALaterRefusalDoesNotCutItShort() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            reportClock = { wallStart + testScheduler.currentTime }
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            // Lucid asks for three minutes with the refusal; the app's own pause is one.
+            repo.nextStateFetchError = LucidApiException(8, "RESOURCE_EXHAUSTED", retryAfterMs = 180_000L)
+            advanceTimeBy(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isRateLimited)
+
+            // A command refused 100 seconds in, with no wait named, starts the usual minute.
+            // That must not end the three minutes at 160 seconds.
+            advanceTimeBy(100_000)
+            runCurrent()
+            repo.nextHornError = LucidApiException(8, "RESOURCE_EXHAUSTED")
+            viewModel.honkHorn()
+            runCurrent()
+
+            // 15 seconds before the three minutes are over, reads still come at the slow pace.
+            advanceTimeBy(65_000)
+            runCurrent()
+            val slow = repo.fetchStateCount
+            advanceTimeBy(9_000)
+            runCurrent()
+            assertTrue(repo.fetchStateCount - slow <= 1)
+
+            // Over: the usual pace is back.
+            advanceTimeBy(20_000)
+            runCurrent()
+            val usual = repo.fetchStateCount
+            advanceTimeBy(9_000)
+            runCurrent()
+            assertEquals(3, repo.fetchStateCount - usual)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
     fun commandToASilentCar_takesAWakeUpWithIt() = runTest {
         // "Wake car on open" is off, the car is silent and unlocked, the wearer taps the lock.
         val wallStart = 1_800_000_000_000L

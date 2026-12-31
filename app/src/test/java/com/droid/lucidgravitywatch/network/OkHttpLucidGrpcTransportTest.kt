@@ -140,6 +140,71 @@ class OkHttpLucidGrpcTransportTest {
     }
 
     @Test
+    fun rateLimitAnswer_carriesTheWaitLucidAsksFor() = runTest {
+        // Seconds, as most servers send it.
+        val seconds = callExpectingFailure(MockResponse().setResponseCode(429).addHeader("Retry-After", "120"))
+        assertEquals(GrpcStatus.RESOURCE_EXHAUSTED, seconds.grpcStatus)
+        assertEquals(120_000L, seconds.retryAfterMs)
+
+        // A date, measured against the answer's own Date and not the watch's clock.
+        val date = callExpectingFailure(
+            MockResponse().setResponseCode(429)
+                .addHeader("Date", "Wed, 21 Oct 2015 07:28:00 GMT")
+                .addHeader("Retry-After", "Wed, 21 Oct 2015 07:29:30 GMT")
+        )
+        assertEquals(90_000L, date.retryAfterMs)
+
+        // On a gRPC answer, in the header gRPC uses for it.
+        val grpc = callExpectingFailure(
+            MockResponse().setResponseCode(200)
+                .addHeader("content-type", "application/grpc")
+                .addHeader("grpc-status", "8")
+                .addHeader("grpc-retry-pushback-ms", "45000")
+        )
+        assertEquals(GrpcStatus.RESOURCE_EXHAUSTED, grpc.grpcStatus)
+        assertEquals(45_000L, grpc.retryAfterMs)
+
+        // Nothing said, or nothing that can be read: no wait is made up.
+        assertNull(callExpectingFailure(MockResponse().setResponseCode(429)).retryAfterMs)
+        for (garbled in listOf("soon", "-5", "1e9", "", "99999999999999999999999")) {
+            val err = callExpectingFailure(MockResponse().setResponseCode(429).addHeader("Retry-After", garbled))
+            assertNull("Retry-After: $garbled", err.retryAfterMs)
+        }
+    }
+
+    @Test
+    fun waitAskedFor_isReadFromTrailersToo_andTheLongestCounts() {
+        val headers = okhttp3.Headers.headersOf("Retry-After", "10")
+        val trailers = okhttp3.Headers.headersOf("grpc-status", "8", "grpc-retry-pushback-ms", "25000")
+        assertEquals(25_000L, OkHttpLucidGrpcTransport.retryAfterMs(headers, trailers))
+        assertEquals(10_000L, OkHttpLucidGrpcTransport.retryAfterMs(headers, null))
+        // "Do not retry" says nothing about how long.
+        assertNull(
+            OkHttpLucidGrpcTransport.retryAfterMs(okhttp3.Headers.headersOf("grpc-retry-pushback-ms", "-1"), null)
+        )
+        // A date that has passed is no wait.
+        assertEquals(
+            0L,
+            OkHttpLucidGrpcTransport.retryAfterMs(
+                okhttp3.Headers.headersOf(
+                    "Date", "Wed, 21 Oct 2015 07:28:00 GMT",
+                    "Retry-After", "Wed, 21 Oct 2015 07:00:00 GMT"
+                ),
+                null
+            )
+        )
+    }
+
+    @Test
+    fun pauseAfterARateLimit_isTheAppsOwn_orLucidsWhenLonger_butNeverPastFiveMinutes() {
+        assertEquals(60_000L, LucidApiException(8, "x").pauseMs(60_000L))
+        assertEquals(60_000L, LucidApiException(8, "x", retryAfterMs = 5_000L).pauseMs(60_000L))
+        assertEquals(150_000L, LucidApiException(8, "x", retryAfterMs = 150_000L).pauseMs(60_000L))
+        assertEquals(MAX_RETRY_AFTER_MS, LucidApiException(8, "x", retryAfterMs = 86_400_000L).pauseMs(60_000L))
+        assertEquals(60_000L, LucidApiException(8, "x", retryAfterMs = -1L).pauseMs(60_000L))
+    }
+
+    @Test
     fun httpError_carryingAGrpcStatus_reportsThatStatus() = runTest {
         val err = callExpectingFailure(
             MockResponse().setResponseCode(500).addHeader("grpc-status", "8")

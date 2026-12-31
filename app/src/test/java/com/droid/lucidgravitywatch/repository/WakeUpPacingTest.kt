@@ -7,6 +7,7 @@ import com.droid.lucidgravitywatch.model.LucidSession
 import com.droid.lucidgravitywatch.model.PowerState
 import com.droid.lucidgravitywatch.network.LucidApiException
 import com.droid.lucidgravitywatch.network.LucidGrpcTransport
+import com.droid.lucidgravitywatch.network.MAX_RETRY_AFTER_MS
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.storage.InMemorySessionStore
 import kotlinx.coroutines.test.runTest
@@ -28,6 +29,8 @@ class WakeUpPacingTest {
         var vehiclesResponseBytes: ByteArray = ByteArray(0)
         /** Thrown by the next WakeupVehicle call, then cleared. */
         var nextWakeError: Throwable? = null
+        /** Thrown by the next GetUserVehicles call, then cleared. */
+        var nextListError: Throwable? = null
 
         val wakeUps: Int
             get() = methods.count { it.endsWith("/WakeupVehicle") }
@@ -43,6 +46,12 @@ class WakeUpPacingTest {
             if (serviceMethod.endsWith("/WakeupVehicle")) {
                 nextWakeError?.let {
                     nextWakeError = null
+                    throw it
+                }
+            }
+            if (serviceMethod.endsWith("/GetUserVehicles")) {
+                nextListError?.let {
+                    nextListError = null
                     throw it
                 }
             }
@@ -122,6 +131,66 @@ class WakeUpPacingTest {
         nowMs += 40_000L
         repo.wakeVehicle(car)
         assertEquals(2, transport.wakeUps)
+    }
+
+    @Test
+    fun wakeUpRefusedWithAWaitAskedFor_isHeldBackThatLong_butNeverPastFiveMinutes() = runTest {
+        suspend fun refused(retryAfterMs: Long) {
+            transport.nextWakeError = LucidApiException(8, "RESOURCE_EXHAUSTED", retryAfterMs = retryAfterMs)
+            try {
+                repo.wakeVehicle(car)
+                fail("the refusal was swallowed")
+            } catch (err: LucidApiException) {
+                assertEquals(8, err.grpcStatus)
+            }
+        }
+
+        // Lucid asks for two and a half minutes: the app's own minute is not enough.
+        refused(150_000L)
+        nowMs += 100_000L
+        assertEquals(50_000L, heldBack().waitMs)
+        nowMs += 50_000L
+
+        // A shorter wait than the app's own does not shorten it.
+        refused(5_000L)
+        nowMs += 30_000L
+        assertEquals(30_000L, heldBack().waitMs)
+        nowMs += 30_000L
+
+        // An hour is believed for five minutes: after that the wearer can try the car again.
+        refused(3_600_000L)
+        assertEquals(MAX_RETRY_AFTER_MS, heldBack().waitMs)
+        nowMs += MAX_RETRY_AFTER_MS
+        repo.wakeVehicle(car)
+        assertEquals(4, transport.wakeUps)
+    }
+
+    @Test
+    fun readRefusedWithAWaitAskedFor_noReadIsSentUntilItIsOver() = runTest {
+        transport.nextListError = LucidApiException(8, "RESOURCE_EXHAUSTED", retryAfterMs = 90_000L)
+        try {
+            repo.fetchVehicles()
+            fail("the refusal was swallowed")
+        } catch (err: LucidApiException) {
+            assertEquals(8, err.grpcStatus)
+        }
+        val sent = transport.methods.size
+
+        // The app's own pause is 15 seconds. A minute later nothing is sent yet, and the caller
+        // is told how long is left.
+        nowMs += 60_000L
+        try {
+            repo.fetchVehicles()
+            fail("a read went out during the wait")
+        } catch (held: LucidApiException) {
+            assertEquals(8, held.grpcStatus)
+            assertEquals(30_000L, held.retryAfterMs)
+        }
+        assertEquals(sent, transport.methods.size)
+
+        nowMs += 30_000L
+        repo.fetchVehicles()
+        assertEquals(sent + 1, transport.methods.size)
     }
 
     @Test

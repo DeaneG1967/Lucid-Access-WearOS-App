@@ -25,6 +25,7 @@ import com.droid.lucidgravitywatch.network.LucidApiException
 import com.droid.lucidgravitywatch.network.SendDeadline
 import com.droid.lucidgravitywatch.network.GrpcStatus
 import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
+import com.droid.lucidgravitywatch.network.pauseMs
 import com.droid.lucidgravitywatch.repository.LucidCloudVehicleRepository
 import com.droid.lucidgravitywatch.repository.LucidVehicleRepository
 import com.droid.lucidgravitywatch.repository.WakeHeldBackException
@@ -860,11 +861,30 @@ class GravityWatchViewModel(
         }
     }
 
+    /** When the running [rateLimitBackoffJob] ends ([elapsedRealtimeMs]). */
+    private var rateLimitedUntilMs = 0L
+
+    /**
+     * Starts the pause after a rate-limit answer, or carries on with the one that is running
+     * when that lasts longer: Lucid Cloud may have asked for more than the usual minute (see
+     * [rateLimitPauseMs]), and a second refusal must not cut that short.
+     */
     private fun startRateLimitBackoff(durationMs: Long = RATE_LIMIT_BACKOFF_MS) {
+        val now = elapsedRealtimeMs()
+        val running = if (rateLimitBackoffJob?.isActive == true) rateLimitedUntilMs - now else 0L
+        val pauseMs = maxOf(durationMs, running)
         rateLimitBackoffJob?.cancel()
-        AppLog.w(TAG) { "Rate limited by Lucid Cloud; polling every ${RATE_LIMITED_POLL_INTERVAL_MS / 1000}s for ${durationMs / 1000}s" }
-        rateLimitBackoffJob = viewModelScope.launch { delay(durationMs) }
+        AppLog.w(TAG) { "Rate limited by Lucid Cloud; polling every ${RATE_LIMITED_POLL_INTERVAL_MS / 1000}s for ${pauseMs / 1000}s" }
+        rateLimitedUntilMs = now + pauseMs
+        rateLimitBackoffJob = viewModelScope.launch { delay(pauseMs) }
     }
+
+    /**
+     * How long the pause after this rate-limit answer lasts: [RATE_LIMIT_BACKOFF_MS], or what
+     * Lucid Cloud asks for in the answer when that is longer.
+     */
+    private fun Throwable.rateLimitPauseMs(): Long =
+        (this as? LucidApiException)?.pauseMs(RATE_LIMIT_BACKOFF_MS) ?: RATE_LIMIT_BACKOFF_MS
 
     private var waitingForPoll = false
 
@@ -1044,7 +1064,7 @@ class GravityWatchViewModel(
             consecutivePollFailures++
             val rateLimited = err.isRateLimit()
             if (rateLimited) {
-                startRateLimitBackoff()
+                startRateLimitBackoff(err.rateLimitPauseMs())
             }
             if (retriesQuietly && consecutivePollFailures == 1 && err.isPassingFault()) {
                 // Tried again in a second (see PollSchedule); the wearer is told if that fails too.
@@ -1346,9 +1366,9 @@ class GravityWatchViewModel(
                     // sent until that pause is over: not by itself (see wakeIfAsleep) and not for
                     // a tap on the line, which is told so. The repository holds the same pause
                     // for a screen that is closed and opened again meanwhile.
-                    holdMs = RATE_LIMIT_BACKOFF_MS
+                    holdMs = err.rateLimitPauseMs()
                     wakeHoldReason = message
-                    startRateLimitBackoff()
+                    startRateLimitBackoff(holdMs)
                     if (waitingForPoll && pollingJob?.isActive == true) startPollingLoop(pollImmediately = false)
                     _uiState.update { it.copy(isWakingVehicle = false) }
                 } else {
@@ -1854,7 +1874,7 @@ class GravityWatchViewModel(
                 if (fastPollUntilAction == actionLabel) stopFastPollUntil("command failed")
                 if (awaitsStateChange) fastPollWindowJob?.cancel()
                 val limited = err.isRateLimit()
-                if (limited) startRateLimitBackoff()
+                if (limited) startRateLimitBackoff(err.rateLimitPauseMs())
                 if ((limited || awaitsStateChange) && waitingForPoll && pollingJob?.isActive == true) {
                     startPollingLoop(pollImmediately = false)
                 }

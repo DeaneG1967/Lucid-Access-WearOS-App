@@ -25,6 +25,7 @@ import com.droid.lucidgravitywatch.network.LucidApiException
 import com.droid.lucidgravitywatch.network.checkSendDeadline
 import com.droid.lucidgravitywatch.network.LucidGrpcTransport
 import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
+import com.droid.lucidgravitywatch.network.pauseMs
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.storage.SessionStore
 import android.os.SystemClock
@@ -220,7 +221,11 @@ class LucidCloudVehicleRepository(
             return call()
         } catch (err: LucidApiException) {
             if (err.grpcStatus == 8) synchronized(publicationLock) {
-                if (loginGeneration == generation) retryReadsAt = elapsedRealtimeMs() + 15_000L
+                // Never earlier than a pause that is already running: Lucid Cloud may have asked
+                // for a longer one with the answer before.
+                if (loginGeneration == generation) {
+                    retryReadsAt = maxOf(retryReadsAt, elapsedRealtimeMs() + err.pauseMs(READ_PAUSE_MS))
+                }
             }
             throw err
         }
@@ -256,7 +261,10 @@ class LucidCloudVehicleRepository(
         request: suspend () -> T
     ): T {
         val ticket = synchronized(publicationLock) {
-            if (elapsedRealtimeMs() < retryReadsAt) throw LucidApiException(8, "Cooling down")
+            val now = elapsedRealtimeMs()
+            if (now < retryReadsAt) {
+                throw LucidApiException(8, "Cooling down", retryAfterMs = retryReadsAt - now)
+            }
             ++nextRead
         }
         val result = request()
@@ -711,7 +719,7 @@ class LucidCloudVehicleRepository(
                 // Not accepted: there is no wake-up on its way to wait for.
                 if (wakeSentAt[vehicle.vehicleId] == sentAt) wakeSentAt.remove(vehicle.vehicleId)
                 if (err is LucidApiException && err.grpcStatus == GrpcStatus.RESOURCE_EXHAUSTED) {
-                    wakeRefusedUntil = elapsedRealtimeMs() + WAKE_REFUSED_HOLD_MS
+                    wakeRefusedUntil = elapsedRealtimeMs() + err.pauseMs(WAKE_REFUSED_HOLD_MS)
                 }
             }
             throw err
@@ -1107,6 +1115,9 @@ class LucidCloudVehicleRepository(
 
         /** The shortest time between two wake-ups to one car (see [sendWakeUp]). */
         const val WAKE_MIN_SPACING_MS = 30_000L
+
+        /** No read is sent for this long after one was refused for asking too often. */
+        const val READ_PAUSE_MS = 15_000L
 
         /** How long no wake-up is sent after Lucid Cloud refused one for asking too often. */
         const val WAKE_REFUSED_HOLD_MS = 60_000L

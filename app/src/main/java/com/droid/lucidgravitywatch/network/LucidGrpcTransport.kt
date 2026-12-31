@@ -10,6 +10,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Headers
 import okhttp3.Interceptor
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
@@ -32,8 +33,27 @@ open class LucidApiException(
     val grpcStatus: Int,
     override val message: String,
     cause: Throwable? = null,
-    val httpStatus: Int? = null
+    val httpStatus: Int? = null,
+    /**
+     * How long Lucid Cloud asks to be left alone before the next request, in milliseconds, when
+     * its answer says (HTTP `Retry-After`, gRPC `grpc-retry-pushback-ms`); null when it does not.
+     */
+    val retryAfterMs: Long? = null
 ) : IOException(message, cause)
+
+/**
+ * The longest wait Lucid Cloud can ask for that is taken at its word. A longer one, or one that
+ * is garbled, must not lock the wearer out of the car: after this the app asks again and finds
+ * out.
+ */
+const val MAX_RETRY_AFTER_MS = 5 * 60_000L
+
+/**
+ * How long to send nothing after this rate-limit answer: [atLeast], the app's own pause, or what
+ * Lucid Cloud asks for when that is longer, up to [MAX_RETRY_AFTER_MS].
+ */
+fun LucidApiException.pauseMs(atLeast: Long): Long =
+    maxOf(atLeast, (retryAfterMs ?: 0L).coerceIn(0L, MAX_RETRY_AFTER_MS))
 
 /**
  * The sign-in can't be used any more: Lucid Cloud rejected the session and it could not be
@@ -231,7 +251,8 @@ class OkHttpLucidGrpcTransport(
             throw LucidApiException(
                 grpcStatus = status,
                 message = "Lucid Cloud HTTP ${response.code}",
-                httpStatus = response.code
+                httpStatus = response.code,
+                retryAfterMs = retryAfterMs(response.headers, null)
             )
         }
         val contentType = response.header("content-type").orEmpty()
@@ -268,7 +289,8 @@ class OkHttpLucidGrpcTransport(
             AppLog.w(TAG) { "← $normalizedMethod grpc-status=$grpcStatus (${elapsedMs}ms)" }
             throw LucidApiException(
                 grpcStatus = grpcStatus,
-                message = "Lucid Cloud API Error ($grpcStatus): $decodedMessage"
+                message = "Lucid Cloud API Error ($grpcStatus): $decodedMessage",
+                retryAfterMs = retryAfterMs(response.headers, runCatching { response.trailers() }.getOrNull())
             )
         }
 
@@ -322,6 +344,35 @@ class OkHttpLucidGrpcTransport(
         }
 
         private val GRPC_MEDIA_TYPE = "application/grpc".toMediaType()
+
+        /**
+         * How long the answer asks the client to wait before it asks again, or null when it does
+         * not say. HTTP's `Retry-After` is a number of seconds or a date; gRPC's
+         * `grpc-retry-pushback-ms` is milliseconds (a negative one means "do not retry", which
+         * says nothing about how long). Either may come in the headers or the trailers; the
+         * longest counts. A date is measured against the answer's own `Date`, so that a watch
+         * with a wrong clock reads it right. Bounded to a day here, so that no sum made with it
+         * overflows; how much of it is believed is the caller's business (see [pauseMs]).
+         */
+        internal fun retryAfterMs(headers: Headers, trailers: Headers?): Long? {
+            val waits = listOfNotNull(headers, trailers).flatMap { source ->
+                listOfNotNull(
+                    source["grpc-retry-pushback-ms"]?.trim()?.toLongOrNull()?.takeIf { it >= 0L },
+                    source["Retry-After"]?.trim()?.let { text ->
+                        if (text.isNotEmpty() && text.all { it in '0'..'9' }) {
+                            text.toLongOrNull()?.coerceAtMost(DAY_MS / 1000L)?.times(1000L)
+                        } else {
+                            source.getDate("Retry-After")?.let { until ->
+                                until.time - (headers.getDate("Date")?.time ?: System.currentTimeMillis())
+                            }
+                        }
+                    }
+                )
+            }
+            return waits.maxOrNull()?.coerceIn(0L, DAY_MS)
+        }
+
+        private const val DAY_MS = 24 * 60 * 60_000L
 
         /**
          * The two reads change nothing and may be sent again. Everything else acts on the car or
