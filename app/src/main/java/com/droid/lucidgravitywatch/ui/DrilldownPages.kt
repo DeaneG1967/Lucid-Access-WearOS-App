@@ -394,9 +394,12 @@ internal fun ChargingPage(
     var confirmStop by remember(uiState.promptEpoch) { mutableStateOf(false) }
     // The rate a "raise the charge rate?" question is open for; null when none is.
     var raiseRateTo by remember(uiState.promptEpoch, vehicle.vehicleId) { mutableStateOf<Int?>(null) }
+    // The limit a "set the limit?" question is open for; null when none is.
+    var setLimitTo by remember(uiState.promptEpoch, vehicle.vehicleId) { mutableStateOf<Int?>(null) }
     val controlsEnabled = uiState.controlsLockedReason == null
     if (!controlsEnabled && confirmStop) confirmStop = false
     if (!controlsEnabled && raiseRateTo != null) raiseRateTo = null
+    if (!controlsEnabled && setLimitTo != null) setLimitTo = null
 
     if (editingLimit) {
         ValueEditor(
@@ -417,7 +420,11 @@ internal fun ChargingPage(
             onCancel = { editingLimit = false },
             onConfirm = { value ->
                 editingLimit = false
-                onSetChargeLimit(value.roundToInt())
+                val percent = value.roundToInt()
+                // With no limit reported the editor opened on a stand-in (80 %), not on the
+                // car's limit: a ✓ on it without a turn of the crown would set 80 % on a car
+                // that may have been set to charge full for a trip. That is asked about first.
+                if (vehicle.hasChargeLimit) onSetChargeLimit(percent) else setLimitTo = percent
             }
         )
         return
@@ -531,10 +538,27 @@ internal fun ChargingPage(
                 }
             }
         }
+        setLimitTo?.let { percent ->
+            ConfirmationOverlay(
+                vehicleName = vehicle.nickname,
+                prompt = stringResource(R.string.ui_set_charge_limit_prompt, percent),
+                onCancel = { setLimitTo = null },
+                onConfirm = {
+                    setLimitTo = null
+                    onSetChargeLimit(percent)
+                }
+            )
+        }
         raiseRateTo?.let { amps ->
             ConfirmationOverlay(
                 vehicleName = vehicle.nickname,
-                prompt = stringResource(R.string.ui_raise_charge_rate_prompt, amps),
+                // With no rate reported, the one chosen may be lower than the car's: it is not
+                // called a raise.
+                prompt = stringResource(
+                    if (currentLimitAmps > 0) R.string.ui_raise_charge_rate_prompt
+                    else R.string.ui_set_charge_rate_prompt,
+                    amps
+                ),
                 onCancel = { raiseRateTo = null },
                 onConfirm = {
                     raiseRateTo = null

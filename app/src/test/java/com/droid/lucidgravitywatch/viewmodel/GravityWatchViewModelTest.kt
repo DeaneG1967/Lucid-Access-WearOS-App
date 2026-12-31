@@ -461,6 +461,7 @@ class GravityWatchViewModelTest {
             status: BatteryPreconStatus
         ): GravityVehicleSnapshot {
             batteryPreconCommandsSent += status
+            if (deferCloudStateUpdateOnCommand) return vehicle
             snapshot = snapshot.copy(batteryPreconStatus = status)
             return snapshot
         }
@@ -4993,30 +4994,187 @@ class GravityWatchViewModelTest {
             viewModel.setInteractivePowerState(true)
             runCurrent()
 
-            // Battery preconditioning is done with once Lucid Cloud takes it: the watch does not
-            // wait for the car to report it. That is "accepted", and not the car's confirmation.
+            // Lucid Cloud takes the request for battery preconditioning: that is "accepted", not
+            // the car's confirmation, and is not reported as done.
+            repo.deferCloudStateUpdateOnCommand = true
             viewModel.toggleBatteryPreconditioning()
+            runCurrent()
+            assertEquals("Starting Battery Precon", viewModel.uiState.value.awaitingVehicleStateLabel)
+            assertTrue(viewModel.uiState.value.recentCommands.isEmpty())
+            assertTrue(feedback.isEmpty())
+            // The car reports that it is warming its battery: now it is done.
+            repo.snapshot = repo.snapshot.copy(batteryPreconStatus = BatteryPreconStatus.ON)
+            advanceTimeBy(GravityWatchViewModel.FAST_POLL_INTERVAL_MS)
             runCurrent()
             assertNull(viewModel.uiState.value.awaitingVehicleStateLabel)
             assertEquals(
-                CommandOutcome("Starting Battery Precon", CommandResult.ACCEPTED),
+                CommandOutcome("Starting Battery Precon", CommandResult.CONFIRMED),
                 viewModel.uiState.value.recentCommands.first()
             )
-            assertTrue(feedback.isEmpty())
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+            repo.deferCloudStateUpdateOnCommand = false
 
             // Flash and honk change nothing the car reports: accepted is all there is.
             viewModel.honkHorn()
             runCurrent()
-            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+            assertEquals(List(2) { CommandFeedback.CONFIRMED }, feedback)
             advanceTimeBy(GravityWatchViewModel.SIGNAL_COOLDOWN_MS + 1)
             viewModel.flashLights()
             runCurrent()
-            assertEquals(listOf(CommandFeedback.CONFIRMED, CommandFeedback.CONFIRMED), feedback)
+            assertEquals(List(3) { CommandFeedback.CONFIRMED }, feedback)
 
             // A command the car confirms by reporting the new state.
             viewModel.setFrunkOpen(true)
             runCurrent()
-            assertEquals(List(3) { CommandFeedback.CONFIRMED }, feedback)
+            assertEquals(List(4) { CommandFeedback.CONFIRMED }, feedback)
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun batteryPreconditioningTheCarNeverStarts_isReportedAsNotConfirmed() = runTest {
+        // Lucid Cloud says OK and the car does nothing. This used to end as "Accepted", in
+        // silence, with the toggle still off.
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1)
+            deferCloudStateUpdateOnCommand = true
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo, elapsedRealtimeMs = { testScheduler.currentTime })
+            .create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            viewModel.setBatteryPreconditioning(true)
+            runCurrent()
+            assertEquals(listOf(BatteryPreconStatus.ON), repo.batteryPreconCommandsSent)
+
+            advanceTimeBy(GravityWatchViewModel.STATE_CONFIRMATION_TIMEOUT_MS + 2_000)
+            runCurrent()
+            assertEquals("Starting Battery Precon not confirmed by car", viewModel.uiState.value.errorMessage)
+            assertEquals(
+                CommandOutcome("Starting Battery Precon", CommandResult.UNCONFIRMED),
+                viewModel.uiState.value.recentCommands.first()
+            )
+            assertEquals(listOf(CommandFeedback.FAILED), feedback)
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun chargeThatWasStarting_andEndsInAFault_isReported() = runTest {
+        // "Starting Charge" is confirmed, with the "done" vibration, when the car reports a
+        // starting stage. A session that then fails only changed a word on the charging page.
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1, chargeState = ChargeState.CABLE_CONNECTED)
+            deferCloudStateUpdateOnCommand = true
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo, elapsedRealtimeMs = { testScheduler.currentTime })
+            .create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            viewModel.setCharging(true)
+            runCurrent()
+            repo.snapshot = repo.snapshot.copy(chargeState = ChargeState.ESTABLISHING_SESSION)
+            advanceTimeBy(GravityWatchViewModel.FAST_POLL_INTERVAL_MS)
+            runCurrent()
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+            assertNull(viewModel.uiState.value.errorMessage)
+
+            // Ten seconds later the charger gives up.
+            advanceTimeBy(10_000)
+            runCurrent()
+            repo.snapshot = repo.snapshot.copy(chargeState = ChargeState.EVSE_MALFUNCTION)
+            advanceTimeBy(GravityWatchViewModel.FAST_POLL_INTERVAL_MS)
+            runCurrent()
+            assertEquals("Starting Charge failed: Charger Fault", viewModel.uiState.value.errorMessage)
+            assertEquals(listOf(CommandFeedback.CONFIRMED, CommandFeedback.FAILED), feedback)
+
+            // Said once: the fault is still there on the next reads.
+            viewModel.clearMessages()
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertNull(viewModel.uiState.value.errorMessage)
+            assertEquals(2, feedback.size)
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun chargeThatStarts_isNotReportedAsFailed() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1, chargeState = ChargeState.CABLE_CONNECTED)
+            deferCloudStateUpdateOnCommand = true
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo, elapsedRealtimeMs = { testScheduler.currentTime })
+            .create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            viewModel.setCharging(true)
+            runCurrent()
+            repo.snapshot = repo.snapshot.copy(chargeState = ChargeState.CHARGER_PREPARATION)
+            advanceTimeBy(GravityWatchViewModel.FAST_POLL_INTERVAL_MS)
+            runCurrent()
+            repo.snapshot = repo.snapshot.copy(chargeState = ChargeState.CHARGING)
+            advanceTimeBy(30_000)
+            runCurrent()
+            assertNull(viewModel.uiState.value.errorMessage)
+            assertEquals(listOf(CommandFeedback.CONFIRMED), feedback)
+        } finally {
+            viewModel.suspendPolling()
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun seatTapsThatCannotBeSent_areNotDroppedInSilence() = runTest {
+        // The read that comes between the last tap and the send fails: the controls freeze,
+        // and the taps were given up with a log line. The diagram went back to the car's
+        // levels, as if "seat heat off" had gone through.
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.CLOUD_1, driverSeatHeatMode = SeatClimateMode.HIGH)
+        }
+        val viewModel = GravityWatchViewModel.Factory(repo, elapsedRealtimeMs = { testScheduler.currentTime })
+            .create(GravityWatchViewModel::class.java)
+        val feedback = mutableListOf<CommandFeedback>()
+        val collector = launch { viewModel.commandFeedback.collect { feedback += it } }
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            // Tapped half a second before the next read, which fails.
+            advanceTimeBy(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS - 500)
+            runCurrent()
+            viewModel.tapSeat(ClimateSeat.DRIVER, SeatClimateKind.HEAT)
+            runCurrent()
+            // Not a fault that is asked again in silence: the controls freeze at once.
+            repo.everyStateFetchError = LucidApiException(7, "denied")
+            advanceTimeBy(GravityWatchViewModel.SEAT_TAP_SETTLE_MS + 100)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.hasFreshTelemetry)
+            assertTrue(repo.frontSeatsSent.isEmpty())
+            assertEquals("Setting Seats failed: Not sent in time", viewModel.uiState.value.errorMessage)
+            assertEquals(listOf(CommandFeedback.FAILED), feedback)
         } finally {
             viewModel.suspendPolling()
             collector.cancel()

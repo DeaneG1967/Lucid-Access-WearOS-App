@@ -748,7 +748,8 @@ class GravityWatchAppUiTest {
         composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
         assertTrue(rates.isEmpty())
-        composeTestRule.onNodeWithText("Raise Rate to 15 A?").assertIsDisplayed()
+        // The car's own rate is not known and may be higher: the question does not say "raise".
+        composeTestRule.onNodeWithText("Set Rate to 15 A?").assertIsDisplayed()
         composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertEquals(listOf(15), rates)
@@ -762,7 +763,7 @@ class GravityWatchAppUiTest {
         }
         composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
-        composeTestRule.onNodeWithText("Raise Rate to 45 A?").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Set Rate to 45 A?").assertIsDisplayed()
         composeTestRule.mainClock.advanceTimeBy(600)
         composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
         assertEquals(listOf(15, 45), rates)
@@ -2178,6 +2179,54 @@ class GravityWatchAppUiTest {
         state.value = dashboardState(WatchPage.HOME, doorsOpen.copy(powerState = PowerState.SLEEP))
             .copy(wakeOnOpen = false, isWakingVehicle = true)
         composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Waking car…")
+    }
+
+    @Test
+    fun chargeLimitEditor_asksBeforeItSendsALimit_whenTheCarReportedNone() {
+        val limits = mutableListOf<Int>()
+        // No limit in any report yet: the pill reads "--" and the editor opens on a stand-in.
+        val car = sampleGravity.copy(chargeState = ChargeState.CABLE_CONNECTED, chargeLimitPercent = 80, hasChargeLimit = false)
+        val state = mutableStateOf(dashboardState(WatchPage.CHARGING, car))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetChargeLimit = { limits += it }
+                )
+            }
+        }
+
+        // A ✓ on the value the editor opened with is not sent as if the wearer had chosen it.
+        composeTestRule.onNodeWithTag("charging_limit_row").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("charge_limit_confirm").performClick()
+        composeTestRule.onNodeWithText("Set Limit to 80%?").assertIsDisplayed()
+        assertTrue(limits.isEmpty())
+        composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertTrue(limits.isEmpty())
+
+        // "Yes" sends it.
+        composeTestRule.onNodeWithTag("charging_limit_row").performClick()
+        composeTestRule.onNodeWithTag("charge_limit_increase").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("charge_limit_confirm").performClick()
+        composeTestRule.onNodeWithText("Set Limit to 81%?").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(81), limits)
+
+        // A limit the car reports is changed without a question, as before.
+        state.value = dashboardState(WatchPage.CHARGING, car.copy(chargeLimitPercent = 81, hasChargeLimit = true))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("charging_limit_row").performClick()
+        composeTestRule.onNodeWithTag("charge_limit_increase").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("charge_limit_confirm").performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(listOf(81, 82), limits)
     }
 
     @Test

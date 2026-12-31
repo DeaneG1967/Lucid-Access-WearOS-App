@@ -447,6 +447,7 @@ class GravityWatchViewModel(
         private const val RATE_LIMITED_TEXT = "Rate limited, retrying"
         /** A wake-up in the list of recent commands. */
         const val WAKE_LABEL = "Wake"
+        private const val START_CHARGE_LABEL = "Starting Charge"
         /** Shown when an opening command is refused because the watch has no screen lock. */
         const val SCREEN_LOCK_NEEDED_MESSAGE = "Watch screen lock needed"
         /**
@@ -1034,7 +1035,21 @@ class GravityWatchViewModel(
                 if (!_uiState.value.isCommandPending && !wakeSettle.isSettling) {
                     reconcileExpectedChanges(polledVehicle)
                 }
-                if (fastPollUntil?.invoke(polledVehicle) == true) stopFastPollUntil("reached")
+                if (fastPollUntil?.invoke(polledVehicle) == true) {
+                    val action = fastPollUntilAction
+                    stopFastPollUntil("reached")
+                    val charge = polledVehicle.chargeState
+                    if (action == START_CHARGE_LABEL && _uiState.value.awaitingVehicleStateLabel == null &&
+                        !_uiState.value.isCommandPending && (charge.isFault || !charge.isCablePluggedIn)
+                    ) {
+                        // "Starting Charge" was confirmed when the car reported a starting stage,
+                        // with the "done" vibration. The session then ended in a fault, or the
+                        // cable came out: the wearer, who has stopped looking, is told. (While
+                        // the command is still waiting, "not confirmed" says it instead.)
+                        AppLog.w(TAG) { "Charge did not start: ${charge.displayName}" }
+                        showCommandError("$START_CHARGE_LABEL failed: ${charge.displayName}", failsCommand = false)
+                    }
+                }
             }
             val liveReports = polledVehicle?.let { reports.observe(it.vehicleId, it.lastUpdatedMs) } ?: false
             val reportOld = polledVehicle != null && isReportOld(polledVehicle)
@@ -1107,7 +1122,11 @@ class GravityWatchViewModel(
                     isPolling = false,
                     hasFreshTelemetry = false,
                     isRateLimited = rateLimited,
-                    errorMessage = userFacingError(err)
+                    // A command's error that is still being held (see showCommandError) stays:
+                    // it says what became of a tap, and a failed read a second later took it
+                    // off the screen before it could be read.
+                    errorMessage = it.errorMessage?.takeIf { readableTimeMs() < errorHeldUntilMs }
+                        ?: userFacingError(err)
                 )
             }
             return false
@@ -2369,7 +2388,27 @@ class GravityWatchViewModel(
         val state = _uiState.value
         val vehicle = controllableVehicle("send seat changes")
         if (vehicle == null) {
+            // The controls froze between the last tap and now (a read failed, another command
+            // is under way). The taps are given up, and the wearer is told: the diagram goes
+            // back to the car's levels, which looked like a "seat heat off" that had gone
+            // through.
+            val seatsTapped = state.seatDraft?.let { draft ->
+                val base = seatDraftBase
+                base != null && SEAT_LEVELS.any { (seat, kind) -> draft.level(seat, kind).bars != base.level(seat, kind).bars }
+            } == true
+            val wheelTapped = state.steeringDraft?.let { wheel ->
+                state.activeVehicle?.let { car -> wheel.bars != car.steeringHeaterSetting.bars } ?: true
+            } == true
             discardSeatDraft()
+            if (seatsTapped || wheelTapped) {
+                val label = when {
+                    seatsTapped && wheelTapped -> "Setting Seats & Wheel"
+                    seatsTapped -> "Setting Seats"
+                    else -> if ((state.steeringDraft?.bars ?: 0) > 0) "Steering Heat On" else "Steering Heat Off"
+                }
+                AppLog.w(TAG) { "\"$label\" not sent: controls frozen" }
+                showCommandError("$label failed: $NOT_SENT_IN_TIME_MESSAGE", failsCommand = false)
+            }
             return
         }
         // Only the levels the wearer changed are sent. The draft holds all of them, as the car
@@ -2479,7 +2518,15 @@ class GravityWatchViewModel(
             return
         }
         val label = if (on) "Starting Battery Precon" else "Stopping Battery Precon"
-        executeVehicleCommand(current, label) { vehicle ->
+        // Confirmed by the car, like the other commands that change it. "Accepted" only says
+        // that Lucid Cloud took the request: a car that never starts warming its battery, or
+        // goes on warming it after "stop", was reported as done, with nothing said later.
+        executeConfirmedCommand(
+            current,
+            actionLabel = label,
+            expectation = if (on) "battery preconditioning on" else "battery preconditioning off",
+            isMet = { it.batteryPreconStatus.isEnabled == on }
+        ) { vehicle ->
             repository.setBatteryPreconditioning(vehicle, if (on) BatteryPreconStatus.ON else BatteryPreconStatus.OFF)
         }
     }
@@ -2545,12 +2592,12 @@ class GravityWatchViewModel(
         // which can last a while before Charging: release the controls then, but keep polling fast
         // until it is actually charging.
         // Register before dispatch because Main.immediate can report failure inline.
-        pollFastUntil(CHARGE_START_FAST_POLL_MAX_MS, forAction = "Starting Charge") {
+        pollFastUntil(CHARGE_START_FAST_POLL_MAX_MS, forAction = START_CHARGE_LABEL) {
             it.chargeState.isActivelyCharging || !it.chargeState.isCablePluggedIn || it.chargeState.isFault
         }
         executeConfirmedCommand(
             current,
-            actionLabel = "Starting Charge",
+            actionLabel = START_CHARGE_LABEL,
             expectation = "charging starting",
             isMet = { it.chargeState.isActivelyCharging || it.chargeState.isStartingCharge }
         ) { vehicle ->
