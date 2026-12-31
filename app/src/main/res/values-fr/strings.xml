@@ -70,6 +70,7 @@
     <string name="ui_crack_windows_prompt">Entrouvrir les vitres ?</string>
     <string name="ui_close_windows_prompt">Fermer les vitres ?</string>
     <string name="ui_stop_keep_climate_prompt">Arrêter le maintien clim ?</string>
+    <string name="ui_low_battery_start_prompt">Batterie à %1$d %%. Démarrer quand même ?</string>
     <string name="ui_charge_limit">LIMITE</string>
     <string name="ui_charge_rate">INTENSITÉ</string>
     <string name="ui_stop_charging_prompt">Arrêter la charge ?</string>

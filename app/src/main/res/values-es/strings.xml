@@ -70,6 +70,7 @@
     <string name="ui_crack_windows_prompt">¿Ventilar?</string>
     <string name="ui_close_windows_prompt">¿Cerrar ventanas?</string>
     <string name="ui_stop_keep_climate_prompt">¿Parar Mantener clima?</string>
+    <string name="ui_low_battery_start_prompt">Batería al %1$d%%. ¿Iniciar igualmente?</string>
     <string name="ui_charge_limit">LÍMITE</string>
     <string name="ui_charge_rate">CORRIENTE</string>
     <string name="ui_stop_charging_prompt">¿Parar carga?</string>

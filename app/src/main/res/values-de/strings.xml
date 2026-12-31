@@ -70,6 +70,7 @@
     <string name="ui_crack_windows_prompt">Fenster lüften?</string>
     <string name="ui_close_windows_prompt">Fenster schließen?</string>
     <string name="ui_stop_keep_climate_prompt">Klima halten beenden?</string>
+    <string name="ui_low_battery_start_prompt">Akku bei %1$d%%. Trotzdem starten?</string>
     <string name="ui_charge_limit">LADELIMIT</string>
     <string name="ui_charge_rate">LADESTROM</string>
     <string name="ui_stop_charging_prompt">Laden stoppen?</string>

@@ -438,6 +438,16 @@ class GravityWatchViewModel(
                 ?.coerceIn(MIN_CHARGE_CURRENT_AMPS, MAX_CHARGE_CURRENT_AMPS)
                 ?: MAX_CHARGE_CURRENT_AMPS
 
+        /**
+         * The car's last report shows its drive battery at [AUTO_WAKE_MIN_BATTERY_PERCENT] or
+         * less, and the car is not charging. Such a car is not woken unasked, and what draws on
+         * the battery (climate, Max A/C, defrost, battery preconditioning) is asked about before
+         * it is started from the watch. A level this report does not carry says nothing.
+         */
+        fun isBatteryNearlyEmpty(vehicle: GravityVehicleSnapshot): Boolean =
+            vehicle.hasBatteryReading && vehicle.batteryPercent <= AUTO_WAKE_MIN_BATTERY_PERCENT &&
+                !vehicle.chargeState.isActivelyCharging
+
         /** The charge rate belongs to a charging session: a cable in, or a rate the car reports. */
         fun canSetChargeRate(vehicle: GravityVehicleSnapshot): Boolean =
             vehicle.chargeState.isCablePluggedIn || vehicle.sessionAcCurrentLimitAmps > 0
@@ -1344,9 +1354,7 @@ class GravityWatchViewModel(
      * Only a level this report itself carries counts: one kept from an earlier report, or the
      * zero that stands for "no reading yet", says nothing about now.
      */
-    private fun isTooLowToWakeUnasked(vehicle: GravityVehicleSnapshot): Boolean =
-        vehicle.hasBatteryReading && vehicle.batteryPercent <= AUTO_WAKE_MIN_BATTERY_PERCENT &&
-            !vehicle.chargeState.isActivelyCharging
+    private fun isTooLowToWakeUnasked(vehicle: GravityVehicleSnapshot): Boolean = isBatteryNearlyEmpty(vehicle)
 
     /**
      * Lucid Cloud answered the wake-up, and the answer is no: not permitted, no such car, not

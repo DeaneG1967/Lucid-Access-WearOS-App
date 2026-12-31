@@ -80,6 +80,9 @@ internal fun SettingsPage(
     onLogout: () -> Unit
 ) {
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
+    // Open while "battery nearly empty: start preconditioning anyway?" is asked.
+    var confirmLowBatteryPrecon by remember(uiState.promptEpoch, uiState.activeVehicle?.vehicleId) { mutableStateOf(false) }
+    if (uiState.areControlsLocked) confirmLowBatteryPrecon = false
 
     Box(modifier = Modifier.fillMaxSize()) {
         ScrollablePage(title = stringResource(R.string.ui_details), uiState = uiState, testTag = "settings_page") {
@@ -129,7 +132,15 @@ internal fun SettingsPage(
                         ),
                         isOn = isPreconditioning,
                         enabled = !uiState.areControlsLocked,
-                        onClick = { onSetBatteryPrecon(!isPreconditioning) },
+                        onClick = {
+                            // Warming the battery draws on it: with the car nearly empty and not
+                            // charging, that is asked about first. Stopping never is.
+                            if (!isPreconditioning && GravityWatchViewModel.isBatteryNearlyEmpty(vehicle)) {
+                                confirmLowBatteryPrecon = true
+                            } else {
+                                onSetBatteryPrecon(!isPreconditioning)
+                            }
+                        },
                         testTag = "details_battery_precon",
                         detail = stringResource(
                             if (isPreconditioning) R.string.ui_warming_the_battery_for_fast_charging
@@ -261,6 +272,17 @@ internal fun SettingsPage(
                     .testTag("settings_notice")
                     .padding(bottom = 16.dp)
                     .widthIn(max = 130.dp)
+            )
+        }
+        uiState.activeVehicle?.takeIf { confirmLowBatteryPrecon }?.let { vehicle ->
+            ConfirmationOverlay(
+                vehicleName = vehicle.nickname,
+                prompt = stringResource(R.string.ui_low_battery_start_prompt, vehicle.batteryPercent.roundToInt()),
+                onCancel = { confirmLowBatteryPrecon = false },
+                onConfirm = {
+                    confirmLowBatteryPrecon = false
+                    onSetBatteryPrecon(true)
+                }
             )
         }
         if (confirmSignOut) {

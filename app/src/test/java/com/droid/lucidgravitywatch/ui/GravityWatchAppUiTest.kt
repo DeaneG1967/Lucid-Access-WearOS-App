@@ -570,6 +570,177 @@ class GravityWatchAppUiTest {
     }
 
     @Test
+    fun climatePage_withTheBatteryNearlyEmpty_asksBeforeItStartsWhatDrawsOnIt_notBeforeItStopsIt() {
+        // 4 % and no charger: half an hour of preconditioning can be the difference between a
+        // car that drives to a charger and one that does not.
+        val lowCar = sampleGravity.copy(
+            batteryPercent = 4.0, chargeState = ChargeState.NOT_CONNECTED, hvacPower = HvacPower.OFF
+        )
+        val state = mutableStateOf(dashboardState(WatchPage.CLIMATE, lowCar))
+        val sent = mutableListOf<String>()
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetClimate = { sent += "climate $it" },
+                    onSetTargetTemperature = { sent += "target" },
+                    onSetDefrost = { sent += "defrost $it" },
+                    onSetMaxAc = { sent += "maxac $it" }
+                )
+            }
+        }
+        fun answer(yes: Boolean) {
+            composeTestRule.onNodeWithText("Battery at 4%. Start anyway?").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("confirmation_vehicle", useUnmergedTree = true).assertTextEquals("Gravity GT")
+            composeTestRule.mainClock.advanceTimeBy(600)
+            composeTestRule.onNodeWithTag(if (yes) "confirmation_confirm_button" else "confirmation_cancel_button")
+                .performClick()
+            composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        }
+
+        // Climate: nothing is sent until "yes", and nothing at all on "no".
+        composeTestRule.onNodeWithTag("climate_power_toggle").performClick()
+        assertTrue(sent.isEmpty())
+        answer(yes = false)
+        assertTrue(sent.isEmpty())
+        composeTestRule.onNodeWithTag("climate_power_toggle").performClick()
+        answer(yes = true)
+        assertEquals(listOf("climate true"), sent)
+
+        // Defrost and Max A/C the same.
+        composeTestRule.onNodeWithTag("climate_defrost_toggle").performClick()
+        assertEquals(1, sent.size)
+        answer(yes = true)
+        composeTestRule.onNodeWithTag("climate_max_ac_toggle").performClick()
+        assertEquals(2, sent.size)
+        answer(yes = true)
+        assertEquals(listOf("climate true", "defrost true", "maxac true"), sent)
+
+        // With climate off, a ✓ in the temperature picker starts climate: asked about as well.
+        composeTestRule.onNodeWithTag("climate_target_row").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("target_temp_confirm").performClick()
+        assertEquals(3, sent.size)
+        answer(yes = true)
+        assertEquals("target", sent.last())
+
+        // Turning things off is never asked about: that is the direction that saves the battery.
+        sent.clear()
+        state.value = dashboardState(
+            WatchPage.CLIMATE,
+            lowCar.copy(hvacPower = HvacPower.PRECONDITION, defrostState = DefrostState.ON, maxAcEnabled = true)
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("climate_power_toggle").performClick()
+        composeTestRule.onNodeWithTag("climate_defrost_toggle").performClick()
+        composeTestRule.onNodeWithTag("climate_max_ac_toggle").performClick()
+        // Climate is on: a new target only changes it.
+        composeTestRule.onNodeWithTag("climate_target_row").performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("target_temp_confirm").performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(listOf("climate false", "defrost false", "maxac false", "target"), sent)
+    }
+
+    @Test
+    fun climatePage_startsWithoutAQuestion_whenTheCarIsCharging_orHasMoreThanFivePercent_orNoReading() {
+        val state = mutableStateOf(dashboardState(WatchPage.CLIMATE))
+        val sent = mutableListOf<Boolean>()
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetClimate = { sent += it }
+                )
+            }
+        }
+        val off = sampleGravity.copy(hvacPower = HvacPower.OFF, chargeState = ChargeState.NOT_CONNECTED)
+        listOf(
+            // Charging: the charger carries the load.
+            off.copy(batteryPercent = 3.0, chargeState = ChargeState.CHARGING),
+            off.copy(batteryPercent = 6.0),
+            // A report without a battery level: a zero that stands for "not known".
+            off.copy(batteryPercent = 0.0, hasBatteryReading = false)
+        ).forEachIndexed { index, car ->
+            state.value = dashboardState(WatchPage.CLIMATE, car)
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("climate_power_toggle").performClick()
+            composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+            assertEquals(index + 1, sent.size)
+        }
+        assertTrue(sent.all { it })
+    }
+
+    @Test
+    fun climatePage_lowBatteryQuestion_closesWhenTheControlsFreeze() {
+        val lowCar = sampleGravity.copy(
+            batteryPercent = 5.0, chargeState = ChargeState.NOT_CONNECTED, hvacPower = HvacPower.OFF
+        )
+        val state = mutableStateOf(dashboardState(WatchPage.CLIMATE, lowCar))
+        var started = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetClimate = { started++ }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("climate_power_toggle").performClick()
+        composeTestRule.onNodeWithText("Battery at 5%. Start anyway?").assertIsDisplayed()
+        // The car's state is no longer known: a "yes" would act on a report that is gone.
+        state.value = state.value.copy(hasFreshTelemetry = false)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        state.value = state.value.copy(hasFreshTelemetry = true)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(0, started)
+    }
+
+    @Test
+    fun detailsPage_withTheBatteryNearlyEmpty_asksBeforeBatteryPreconditioningStarts() {
+        val lowCar = sampleGravity.copy(batteryPercent = 4.0, chargeState = ChargeState.NOT_CONNECTED)
+        val state = mutableStateOf(dashboardState(WatchPage.SETTINGS, lowCar))
+        val sent = mutableListOf<Boolean>()
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetBatteryPrecon = { sent += it }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("details_battery_precon").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Battery at 4%. Start anyway?").assertIsDisplayed()
+        assertTrue(sent.isEmpty())
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        assertTrue(sent.isEmpty())
+
+        composeTestRule.onNodeWithTag("details_battery_precon").performScrollTo().performClick()
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(listOf(true), sent)
+
+        // Stopping it is not asked about.
+        state.value = dashboardState(WatchPage.SETTINGS, lowCar.copy(batteryPreconStatus = BatteryPreconStatus.ON))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("details_battery_precon").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(listOf(true, false), sent)
+    }
+
+    @Test
     fun climatePage_movingTheWindowsAsksFirst_bothWays() {
         val vehicle = mutableStateOf(sampleGravity)
         val choices = mutableListOf<Boolean>()

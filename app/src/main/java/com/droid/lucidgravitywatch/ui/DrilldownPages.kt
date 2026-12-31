@@ -152,7 +152,16 @@ internal fun ClimatePage(
     var confirmVent by remember(uiState.promptEpoch) { mutableStateOf(false) }
     var confirmCloseWindows by remember(uiState.promptEpoch) { mutableStateOf(false) }
     var confirmStopKeepClimate by remember(uiState.promptEpoch) { mutableStateOf(false) }
+    // What a "battery nearly empty: start anyway?" question is open for; null when none is.
+    var lowBatteryStart by remember(uiState.promptEpoch, vehicle.vehicleId) { mutableStateOf<(() -> Unit)?>(null) }
     val controlsEnabled = uiState.controlsLockedReason == null
+    if (!controlsEnabled) lowBatteryStart = null
+    // Climate, Max A/C and defrost draw on the drive battery. With the car nearly empty and not
+    // charging, starting one is asked about first; turning one off never is.
+    val batteryNearlyEmpty = GravityWatchViewModel.isBatteryNearlyEmpty(vehicle)
+    fun startOrAsk(start: () -> Unit) {
+        if (batteryNearlyEmpty) lowBatteryStart = start else start()
+    }
     val windowsMayMove = controlsEnabled && uiState.drivingHazardReason == null
     if (!windowsMayMove) {
         confirmVent = false
@@ -177,7 +186,9 @@ internal fun ClimatePage(
             onCancel = { editingTarget = false },
             onConfirm = { value ->
                 editingTarget = false
-                onSetTargetTemperature(scale.toCelsius(value))
+                val celsius = scale.toCelsius(value)
+                // With climate off, a ✓ here starts it ("Start climate at").
+                if (climateOn) onSetTargetTemperature(celsius) else startOrAsk { onSetTargetTemperature(celsius) }
             }
         )
         return
@@ -246,7 +257,8 @@ internal fun ClimatePage(
                                 !climateOn && !vehicle.hasCabinTarget -> editingTarget = true
                                 // Keep Climate holds the cabin for whoever is in the car: ask first.
                                 vehicle.hvacPower == HvacPower.KEEP_TEMP -> confirmStopKeepClimate = true
-                                else -> onSetClimate(!climateOn)
+                                climateOn -> onSetClimate(false)
+                                else -> startOrAsk { onSetClimate(true) }
                             }
                         },
                         onEditTarget = { editingTarget = true },
@@ -261,7 +273,10 @@ internal fun ClimatePage(
                                 contentDesc = stringResource(R.string.ui_max_defrost),
                                 isActive = vehicle.defrostState.isEnabled,
                                 accent = AuroraGreen,
-                                onClick = { onSetDefrost(!vehicle.defrostState.isEnabled) },
+                                onClick = {
+                                    if (vehicle.defrostState.isEnabled) onSetDefrost(false)
+                                    else startOrAsk { onSetDefrost(true) }
+                                },
                                 testTag = "climate_defrost_toggle"
                             ),
                             CapsuleHalf(
@@ -269,7 +284,9 @@ internal fun ClimatePage(
                                 contentDesc = stringResource(R.string.ui_max_ac),
                                 isActive = vehicle.maxAcEnabled,
                                 accent = SeatCoolBlue,
-                                onClick = { onSetMaxAc(!vehicle.maxAcEnabled) },
+                                onClick = {
+                                    if (vehicle.maxAcEnabled) onSetMaxAc(false) else startOrAsk { onSetMaxAc(true) }
+                                },
                                 testTag = "climate_max_ac_toggle"
                             )
                         )
@@ -329,6 +346,17 @@ internal fun ClimatePage(
                 onConfirm = {
                     confirmCloseWindows = false
                     onSetAllWindows(false)
+                }
+            )
+        }
+        lowBatteryStart?.let { start ->
+            ConfirmationOverlay(
+                vehicleName = vehicle.nickname,
+                prompt = stringResource(R.string.ui_low_battery_start_prompt, vehicle.batteryPercent.roundToInt()),
+                onCancel = { lowBatteryStart = null },
+                onConfirm = {
+                    lowBatteryStart = null
+                    start()
                 }
             )
         }
