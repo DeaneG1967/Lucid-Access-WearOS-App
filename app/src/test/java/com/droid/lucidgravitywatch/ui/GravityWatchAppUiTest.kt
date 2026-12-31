@@ -819,6 +819,89 @@ class GravityWatchAppUiTest {
     }
 
     @Test
+    fun seatHeatPage_withTheBatteryNearlyEmpty_asksBeforeTheFirstHeatIsTurnedOn_once() {
+        val taps = mutableListOf<ClimateSeat>()
+        var wheelTaps = 0
+        // 4 % and no charger. The driver's seat is on Low, everything else is off.
+        val lowCar = sampleGravity.copy(
+            batteryPercent = 4.0, chargeState = ChargeState.NOT_CONNECTED, hasHeatedRearSeats = true,
+            steeringHeaterLevel = SteeringWheelHeaterLevel.OFF
+        )
+        val state = mutableStateOf(dashboardState(WatchPage.SEAT_HEAT, lowCar))
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onTapSeat = { seat, _ -> taps += seat },
+                    onTapSteeringWheel = { wheelTaps++ }
+                )
+            }
+        }
+
+        // Low -> Off turns heat off: never asked about.
+        composeTestRule.onNodeWithTag("seat_zone_driver").performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(listOf(ClimateSeat.DRIVER), taps)
+
+        // Off -> High on the passenger's seat: asked first, and "no" sends nothing.
+        composeTestRule.onNodeWithTag("seat_zone_passenger").performClick()
+        composeTestRule.onNodeWithText("Battery at 4%. Start anyway?").assertIsDisplayed()
+        assertEquals(1, taps.size)
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_cancel_button").performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(1, taps.size)
+
+        // The steering wheel the same; "yes" taps it.
+        composeTestRule.onNodeWithTag("seat_zone_steering_wheel").performClick()
+        composeTestRule.onNodeWithText("Battery at 4%. Start anyway?").assertIsDisplayed()
+        assertEquals(0, wheelTaps)
+        composeTestRule.mainClock.advanceTimeBy(600)
+        composeTestRule.onNodeWithTag("confirmation_confirm_button").performClick()
+        assertEquals(1, wheelTaps)
+
+        // Agreed once: the other seats on this visit are not asked about again.
+        composeTestRule.onNodeWithTag("seat_zone_passenger").performClick()
+        composeTestRule.onNodeWithTag("seat_zone_rear").performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(listOf(ClimateSeat.DRIVER, ClimateSeat.PASSENGER, ClimateSeat.REAR), taps)
+    }
+
+    @Test
+    fun seatPages_areNotAskedAbout_whenTheCarIsCharging_orForSeatCooling() {
+        val taps = mutableListOf<SeatClimateKind>()
+        val lowCar = sampleGravity.copy(
+            batteryPercent = 4.0, chargeState = ChargeState.NOT_CONNECTED, hasVentilatedFrontSeats = true
+        )
+        // Charging: the charger carries the load.
+        val state = mutableStateOf(
+            dashboardState(WatchPage.SEAT_HEAT, lowCar.copy(chargeState = ChargeState.CHARGING))
+        )
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onTapSeat = { _, kind -> taps += kind }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("seat_zone_passenger").performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(listOf(SeatClimateKind.HEAT), taps)
+
+        // Seat cooling is a pair of fans.
+        state.value = dashboardState(WatchPage.SEAT_COOLING, lowCar)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("seat_zone_passenger").performClick()
+        composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
+        assertEquals(listOf(SeatClimateKind.HEAT, SeatClimateKind.COOL), taps)
+    }
+
+    @Test
     fun seatCoolingPage_showsFrontSeatsOnly() {
         val taps = mutableListOf<Pair<ClimateSeat, SeatClimateKind>>()
         val vehicle = sampleGravity.copy(hasHeatedRearSeats = true, hasVentilatedFrontSeats = true)

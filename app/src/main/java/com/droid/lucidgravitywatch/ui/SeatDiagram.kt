@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -37,6 +41,8 @@ import com.droid.lucidgravitywatch.theme.LucidSilver
 import com.droid.lucidgravitywatch.theme.StealthBorder
 import com.droid.lucidgravitywatch.theme.StealthCard
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchUiState
+import com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel
+import kotlin.math.roundToInt
 
 internal val SeatHeatRed = Color(0xFFFF5B3A)
 internal val SeatCoolBlue = CryoBlue
@@ -61,6 +67,11 @@ private const val CUSHION_FRACTION = 0.66f
  * Top-down cabin for seat heat or seat cooling. Each tap on a seat steps it Off -> High -> Med ->
  * Low -> Off; the view model sends the result once taps stop. In heat mode the steering wheel and
  * the rear bench (one shared setting) are tappable too; cooling is front seats only.
+ *
+ * With the battery nearly empty and the car not charging, the first tap that turns a seat's or
+ * the wheel's heat on is asked about, like climate on the page before; "yes" holds for the
+ * rest of the visit, so three seats are not three questions. Turning heat down or off, and seat
+ * cooling (its fans draw next to nothing), are never asked about.
  */
 @Composable
 internal fun SeatClimatePage(
@@ -76,72 +87,96 @@ internal fun SeatClimatePage(
     val accent = kind.accent()
     val isHeat = kind == SeatClimateKind.HEAT
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag(if (isHeat) "seat_heat_page" else "seat_cooling_page"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        PageTitle(if (isHeat) stringResource(R.string.ui_seat_heat_page) else stringResource(R.string.ui_seat_cooling_page))
-        // No caption while taps are queued; once sent, the status line shows the command.
-        PageStatusLine(uiState)
-        Spacer(modifier = Modifier.height(6.dp))
+    // What a "battery nearly empty: start anyway?" question is open for; null when none is.
+    var lowBatteryStart by remember(uiState.promptEpoch, vehicle.vehicleId) { mutableStateOf<(() -> Unit)?>(null) }
+    var lowBatteryAgreed by remember(uiState.promptEpoch, vehicle.vehicleId) { mutableStateOf(false) }
+    if (!enabled) lowBatteryStart = null
+    val asksFirst = isHeat && GravityWatchViewModel.isBatteryNearlyEmpty(vehicle) && !lowBatteryAgreed
+    /** [tap] for a seat or the wheel that shows [bars]: from off, the tap turns its heat on. */
+    fun tapOrAsk(bars: Int, tap: () -> Unit) {
+        if (asksFirst && bars == 0) lowBatteryStart = tap else tap()
+    }
 
-        val height = if (isHeat) HEAT_DIAGRAM_HEIGHT else COOL_DIAGRAM_HEIGHT
-        Box(modifier = Modifier.size(DIAGRAM_WIDTH.dp, height.dp)) {
-            if (isHeat) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawRoundRect(
-                        color = StealthBorder,
-                        cornerRadius = CornerRadius(28.dp.toPx()),
-                        style = Stroke(width = 1.5.dp.toPx())
-                    )
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag(if (isHeat) "seat_heat_page" else "seat_cooling_page"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            PageTitle(if (isHeat) stringResource(R.string.ui_seat_heat_page) else stringResource(R.string.ui_seat_cooling_page))
+            // No caption while taps are queued; once sent, the status line shows the command.
+            PageStatusLine(uiState)
+            Spacer(modifier = Modifier.height(6.dp))
+
+            val height = if (isHeat) HEAT_DIAGRAM_HEIGHT else COOL_DIAGRAM_HEIGHT
+            Box(modifier = Modifier.size(DIAGRAM_WIDTH.dp, height.dp)) {
+                if (isHeat) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawRoundRect(
+                            color = StealthBorder,
+                            cornerRadius = CornerRadius(28.dp.toPx()),
+                            style = Stroke(width = 1.5.dp.toPx())
+                        )
+                    }
                 }
-            }
-            val frontY = if (isHeat) 42 else 4
-            SeatZone(
-                seat = ClimateSeat.DRIVER,
-                kind = kind,
-                bars = seats.level(ClimateSeat.DRIVER, kind).bars,
-                accent = accent,
-                enabled = enabled,
-                x = DRIVER_SEAT_X.dp, y = frontY.dp,
-                width = FRONT_SEAT_WIDTH.dp, height = FRONT_SEAT_HEIGHT.dp,
-                onTap = { onTapSeat(ClimateSeat.DRIVER, kind) }
-            )
-            SeatZone(
-                seat = ClimateSeat.PASSENGER,
-                kind = kind,
-                bars = seats.level(ClimateSeat.PASSENGER, kind).bars,
-                accent = accent,
-                enabled = enabled,
-                x = PASSENGER_SEAT_X.dp, y = frontY.dp,
-                width = FRONT_SEAT_WIDTH.dp, height = FRONT_SEAT_HEIGHT.dp,
-                onTap = { onTapSeat(ClimateSeat.PASSENGER, kind) }
-            )
-            if (isHeat) {
-                SteeringWheelZone(
-                    bars = wheel.bars,
-                    showLevel = !vehicle.hasOnOffSteeringHeater,
+                val frontY = if (isHeat) 42 else 4
+                SeatZone(
+                    seat = ClimateSeat.DRIVER,
+                    kind = kind,
+                    bars = seats.level(ClimateSeat.DRIVER, kind).bars,
+                    accent = accent,
                     enabled = enabled,
-                    // Centred over the driver's seat.
-                    x = (DRIVER_SEAT_X + FRONT_SEAT_WIDTH / 2 - 18).dp, y = 6.dp,
-                    onTap = onTapSteeringWheel
+                    x = DRIVER_SEAT_X.dp, y = frontY.dp,
+                    width = FRONT_SEAT_WIDTH.dp, height = FRONT_SEAT_HEIGHT.dp,
+                    onTap = { tapOrAsk(seats.level(ClimateSeat.DRIVER, kind).bars) { onTapSeat(ClimateSeat.DRIVER, kind) } }
                 )
-                if (vehicle.showsRearSeatHeat) {
-                    SeatZone(
-                        seat = ClimateSeat.REAR,
-                        kind = kind,
-                        bars = seats.level(ClimateSeat.REAR, kind).bars,
-                        accent = accent,
+                SeatZone(
+                    seat = ClimateSeat.PASSENGER,
+                    kind = kind,
+                    bars = seats.level(ClimateSeat.PASSENGER, kind).bars,
+                    accent = accent,
+                    enabled = enabled,
+                    x = PASSENGER_SEAT_X.dp, y = frontY.dp,
+                    width = FRONT_SEAT_WIDTH.dp, height = FRONT_SEAT_HEIGHT.dp,
+                    onTap = { tapOrAsk(seats.level(ClimateSeat.PASSENGER, kind).bars) { onTapSeat(ClimateSeat.PASSENGER, kind) } }
+                )
+                if (isHeat) {
+                    SteeringWheelZone(
+                        bars = wheel.bars,
+                        showLevel = !vehicle.hasOnOffSteeringHeater,
                         enabled = enabled,
-                        x = 10.dp, y = 104.dp,
-                        width = 100.dp, height = 44.dp,
-                        onTap = { onTapSeat(ClimateSeat.REAR, kind) }
+                        // Centred over the driver's seat.
+                        x = (DRIVER_SEAT_X + FRONT_SEAT_WIDTH / 2 - 18).dp, y = 6.dp,
+                        onTap = { tapOrAsk(wheel.bars, onTapSteeringWheel) }
                     )
+                    if (vehicle.showsRearSeatHeat) {
+                        SeatZone(
+                            seat = ClimateSeat.REAR,
+                            kind = kind,
+                            bars = seats.level(ClimateSeat.REAR, kind).bars,
+                            accent = accent,
+                            enabled = enabled,
+                            x = 10.dp, y = 104.dp,
+                            width = 100.dp, height = 44.dp,
+                            onTap = { tapOrAsk(seats.level(ClimateSeat.REAR, kind).bars) { onTapSeat(ClimateSeat.REAR, kind) } }
+                        )
+                    }
                 }
             }
+        }
+        lowBatteryStart?.let { start ->
+            ConfirmationOverlay(
+                vehicleName = vehicle.nickname,
+                prompt = stringResource(R.string.ui_low_battery_start_prompt, vehicle.batteryPercent.roundToInt()),
+                onCancel = { lowBatteryStart = null },
+                onConfirm = {
+                    lowBatteryStart = null
+                    lowBatteryAgreed = true
+                    start()
+                }
+            )
         }
     }
 }
