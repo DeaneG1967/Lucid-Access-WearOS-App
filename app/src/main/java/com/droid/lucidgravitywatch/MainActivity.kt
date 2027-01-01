@@ -66,7 +66,10 @@ class MainActivity : ComponentActivity() {
                             .background(MaterialTheme.colorScheme.background),
                         propagateMinConstraints = true
                     ) {
-                        GravityWatchApp(viewModel = viewModel)
+                        GravityWatchApp(
+                            viewModel = viewModel,
+                            logShare = LucidServices.get(applicationContext).logShare
+                        )
                     }
                 }
             }

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -61,6 +62,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.toggleableState
@@ -1762,6 +1764,89 @@ internal fun ConfirmationOverlay(
                         modifier = Modifier.size(22.dp)
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Shown while the diagnostic log's page is open: where a browser on the same Wi-Fi finds it.
+ * The screen is kept on meanwhile, so that the address can be read while it is typed and the
+ * watch does not put the app to sleep with the page open. Closing is one tap, or Back; the page
+ * also closes by itself (see LogPageServer), and this goes with it.
+ */
+@Composable
+internal fun LogPageOverlay(address: String, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBlack.copy(alpha = 0.94f))
+            .clickable(enabled = true, onClick = {})
+            .testTag("log_page_overlay"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(0.86f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = stringResource(R.string.ui_log_page_prompt),
+                color = LucidSilver,
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                textAlign = TextAlign.Center
+            )
+            // "192.168.1.23:8080" and "/k7q2" on a line each: neither is broken in the middle.
+            Text(
+                text = address.substringBefore('/'),
+                color = LucidPlatinum,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .testTag("log_page_host")
+            )
+            Text(
+                text = "/" + address.substringAfter('/', ""),
+                color = EurekaGold,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier.testTag("log_page_code")
+            )
+            Text(
+                text = stringResource(R.string.ui_log_page_closes),
+                color = LucidSilver,
+                fontSize = 9.sp,
+                lineHeight = 11.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(StealthSurface)
+                    .border(1.dp, StealthBorder, CircleShape)
+                    .clickable(onClick = onClose)
+                    .testTag("log_page_close"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = stringResource(R.string.ui_close),
+                    tint = LucidPlatinum,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }

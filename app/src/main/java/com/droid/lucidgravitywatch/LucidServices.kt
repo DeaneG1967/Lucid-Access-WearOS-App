@@ -20,8 +20,11 @@ import com.droid.lucidgravitywatch.storage.SharedPreferencesSessionStore
 import com.droid.lucidgravitywatch.summary.SharedPreferencesVehicleSummaryStore
 import com.droid.lucidgravitywatch.summary.VehicleSummaryTracker
 import com.droid.lucidgravitywatch.tile.VehicleTileService
+import com.droid.lucidgravitywatch.util.AndroidWifiAddressSource
 import com.droid.lucidgravitywatch.util.AppLog
 import com.droid.lucidgravitywatch.util.DiagnosticLog
+import com.droid.lucidgravitywatch.util.LogShare
+import com.droid.lucidgravitywatch.util.WearPhoneLinkOpener
 
 /**
  * The objects the activity, the tile and the complication share: one session store (and with it
@@ -41,7 +44,9 @@ class LucidServices(
      * Notes a missing screen lock whenever the tile or the complication is drawn, so that it is
      * not missed while the app's screen is closed (see [ScreenLockCheck]).
      */
-    val screenLockCheck: ScreenLockCheck = ScreenLockCheck(sessionStore, isDeviceSecure = { true }, lockCanary)
+    val screenLockCheck: ScreenLockCheck = ScreenLockCheck(sessionStore, isDeviceSecure = { true }, lockCanary),
+    /** Hands the diagnostic log over from the Details page; null where there is nothing to hand over. */
+    val logShare: LogShare? = null
 ) {
     companion object {
         @Volatile
@@ -73,6 +78,11 @@ class LucidServices(
             val logHeader = "Lucid Access ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), " +
                 "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}"
             if (sessionStore.isDiagnosticLogEnabled()) diagnosticLog.start(logHeader)
+            val logShare = LogShare(
+                readLog = diagnosticLog::read,
+                wifi = AndroidWifiAddressSource(appContext),
+                phone = WearPhoneLinkOpener(appContext)
+            )
             val repository = LucidCloudVehicleRepository(
                 transport = OkHttpLucidGrpcTransport(),
                 sessionStore = sessionStore,
@@ -80,16 +90,26 @@ class LucidServices(
                 vehicleStateObserver = summaryTracker,
                 diagnosticLog = object : DiagnosticLogSwitch {
                     override fun set(on: Boolean) {
-                        if (on) diagnosticLog.start(logHeader) else diagnosticLog.stop()
+                        if (on) {
+                            diagnosticLog.start(logHeader)
+                        } else {
+                            // The two rows that hand the log over go with the switch.
+                            logShare.close()
+                            diagnosticLog.stop()
+                        }
                     }
 
-                    override fun erase() = diagnosticLog.clear()
+                    override fun erase() {
+                        // Signed out: nothing of the log is left to read, on the watch or off it.
+                        logShare.close()
+                        diagnosticLog.clear()
+                    }
                 }
             )
             val lockCanary = KeystoreLockCanary(appContext)
             val screenLockCheck =
                 ScreenLockCheck(sessionStore, isDeviceSecure = { isDeviceSecure(appContext) }, lockCanary)
-            return LucidServices(sessionStore, repository, summaryTracker, lockCanary, screenLockCheck)
+            return LucidServices(sessionStore, repository, summaryTracker, lockCanary, screenLockCheck, logShare)
         }
 
         /** Whether the watch has a screen lock (PIN or pattern) now. */

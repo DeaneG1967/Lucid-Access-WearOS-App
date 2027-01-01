@@ -50,6 +50,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import com.droid.lucidgravitywatch.util.LogShare
+import com.droid.lucidgravitywatch.util.LogShareState
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -125,8 +128,11 @@ internal fun hapticConstantFor(feedback: CommandFeedback, sdkInt: Int = Build.VE
 }
 
 @Composable
-fun GravityWatchApp(viewModel: GravityWatchViewModel) {
+fun GravityWatchApp(viewModel: GravityWatchViewModel, logShare: LogShare? = null) {
     val uiState by viewModel.uiState.collectAsState()
+    // The hand-over of the diagnostic log is the watch's business, not the car's: it does not
+    // pass through the view model.
+    val logShareState by (logShare?.state ?: remember { MutableStateFlow(LogShareState.Idle) }).collectAsState()
     // A command's outcome can be felt: the wrist is usually down again before the car answers.
     val view = LocalView.current
     LaunchedEffect(viewModel, view) {
@@ -147,6 +153,10 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         onTogglePrivacy = viewModel::togglePrivacy,
         onToggleWakeOnOpen = viewModel::toggleWakeOnOpen,
         onToggleDiagnosticLog = viewModel::toggleDiagnosticLog,
+        logShare = logShareState,
+        onOpenLogPage = { logShare?.openPage() },
+        onCloseLogPage = { logShare?.close() },
+        onSendLogToPhone = { logShare?.sendToPhone() },
         onToggleWatchBezelFrame = viewModel::toggleWatchBezelFrame,
         onRefresh = viewModel::refreshVehicles,
         onWakeVehicle = { viewModel.wakeVehicle() },
@@ -189,6 +199,10 @@ fun GravityWatchScreen(
     onTogglePrivacy: () -> Unit = {},
     onToggleWakeOnOpen: () -> Unit = {},
     onToggleDiagnosticLog: () -> Unit = {},
+    logShare: LogShareState = LogShareState.Idle,
+    onOpenLogPage: () -> Unit = {},
+    onCloseLogPage: () -> Unit = {},
+    onSendLogToPhone: () -> Unit = {},
     onToggleWatchBezelFrame: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onWakeVehicle: () -> Unit = {},
@@ -359,6 +373,10 @@ fun GravityWatchScreen(
                                     onTogglePrivacy = onTogglePrivacy,
                                     onToggleWakeOnOpen = onToggleWakeOnOpen,
                                     onToggleDiagnosticLog = onToggleDiagnosticLog,
+                                    logShare = logShare,
+                                    onOpenLogPage = onOpenLogPage,
+                                    onCloseLogPage = onCloseLogPage,
+                                    onSendLogToPhone = onSendLogToPhone,
                                     onWakeVehicle = onWakeVehicleFromDetails,
                                     onLogout = onLogout
                                 )

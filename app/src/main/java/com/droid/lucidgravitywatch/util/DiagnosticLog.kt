@@ -9,6 +9,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 /**
  * The diagnostic log: off as the app ships, switched on under Details when a problem is being
@@ -81,6 +83,25 @@ class DiagnosticLog(
         }
     }
 
+    /**
+     * What was recorded, oldest line first: the file before the current one, then the current
+     * one. It takes its turn behind the lines still waiting to be written, so the last thing
+     * the app logged is in it. Empty when there is nothing, or when it cannot be read.
+     */
+    fun read(): String {
+        val reading = FutureTask {
+            val folder = directory() ?: return@FutureTask ""
+            listOf(OLD_FILE_NAME, FILE_NAME).joinToString("") { name ->
+                runCatching { File(folder, name).takeIf { it.isFile }?.readText(Charsets.UTF_8) }
+                    .getOrNull().orEmpty()
+            }
+        }
+        return runCatching {
+            executor.execute(reading)
+            reading.get(READ_WAIT_MS, TimeUnit.MILLISECONDS)
+        }.getOrDefault("")
+    }
+
     private fun append(level: Char, tag: String, message: String) {
         val at = wallClockMs()
         executor.execute {
@@ -133,6 +154,7 @@ class DiagnosticLog(
 
         /** About an hour of an app that is in use all the while; days of ordinary use. */
         const val MAX_FILE_BYTES = 512L * 1024
+        private const val READ_WAIT_MS = 5_000L
         private const val TAG = "LucidLog"
     }
 }

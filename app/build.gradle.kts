@@ -169,6 +169,9 @@ dependencies {
     implementation(libs.androidx.wear.complications.data.source)
     implementation(libs.androidx.concurrent.futures)
 
+    // "Open on phone", for handing the diagnostic log to the phone's mail app
+    implementation(libs.androidx.wear.remote.interactions)
+
     // HTTP/2 gRPC Transport for Lucid Cloud API
     implementation(libs.okhttp)
 

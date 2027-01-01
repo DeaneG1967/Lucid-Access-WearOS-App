@@ -200,4 +200,39 @@ class DiagnosticLogTest {
         assertFalse(log.isOn)
         assertFalse(file().exists())
     }
+
+    @Test
+    fun read_givesWhatWasRecorded_theOlderFileFirst_andTheLastLineWritten() {
+        val log = log(maxBytes = 200)
+        log.start("header")
+        repeat(6) { AppLog.i("LucidVM") { "line number $it of a log that is cut into two files" } }
+        assertTrue(oldFile().exists())
+
+        val text = log.read()
+
+        assertEquals(oldFile().readText() + file().readText(), text)
+        assertTrue(text, text.trimEnd().endsWith("line number 5 of a log that is cut into two files"))
+        // In the order it happened.
+        val numbers = Regex("line number (\\d)").findAll(text).map { it.groupValues[1].toInt() }.toList()
+        assertEquals(numbers.sorted(), numbers)
+    }
+
+    @Test
+    fun read_ofALogThatWasNeverOn_orHasNoFolder_isEmpty() {
+        assertEquals("", log().read())
+        assertEquals("", log(directory = { null }).read())
+    }
+
+    @Test
+    fun read_afterTheWearersSignOut_isEmpty() {
+        val log = log()
+        log.start("header")
+        AppLog.i("LucidVM") { "something" }
+        log.stop()
+        assertTrue(log.read().isNotEmpty())
+
+        log.clear()
+
+        assertEquals("", log.read())
+    }
 }

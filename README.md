@@ -100,7 +100,7 @@ Tap the battery percentage at the top of the home screen to open the Details pag
 - **Temperature** (°F or °C) and **Distance** (miles or kilometres). Until you choose, they follow the watch's region.
 - **Watch lock needed**. When on (the default), unlocking the doors, opening the frunk, trunk or charge port and venting the windows only work if the watch has a screen lock (PIN or pattern). A watch with a screen lock locks itself when it leaves your wrist. Locking and closing always work. The switch can always be turned on. It can be turned off on a watch that has had its screen lock ever since you signed in, or within ten minutes after you signed in with your password; otherwise the app says "Sign in again to turn this off". If the app has seen the watch without a screen lock since you signed in, a lock set later does not count, because it may be somebody else's: the app says "Watch lock is new. Sign in again." until you sign out and sign in again. The app looks for a missing lock while it is open, and each time the system redraws its tile or its complication (about every 30 minutes each, where you use them). To catch a lock that is taken off and replaced between two such looks, the app also keeps a key in the watch's Android Keystore, of a kind that Android destroys when the screen lock is switched off. The key is made when you sign in with your password on a watch that has a screen lock; a sign-in from an earlier version of the app has none until you sign out and in again. If the key is gone later, the lock counts as new. Changing the PIN, or going from a PIN to a pattern, should leave the key alone as long as the lock is never switched off in between. This key has not been tested on a real watch. Where it cannot be made or read, the app goes by what it has seen, as described above. If a watch destroys it for another reason, the app asks you to sign in again although the lock is yours. The app never asks for the PIN itself, so a person who holds your unlocked watch can use the app as you can. Keep a screen lock on the watch.
 - **Wake car on open**. When on (the default), opening the app wakes a sleeping car, up to three attempts, and only during the first ten minutes after the app came to the screen. When off, or when the car did not wake, or after those ten minutes, the status line reads "Car asleep · tap to wake". A car at 5 % of battery or less that is not charging is not woken by opening the app, whatever this setting says: the line is there to tap.
-- **Diagnostic log**. Off unless you switch it on. While it is on, the app records what it does and what the car reports in a file on the watch, for tracking a problem down (see "Diagnostic log" below). It asks nothing more of Lucid's cloud or of the car.
+- **Diagnostic log**. Off unless you switch it on. While it is on, the app records what it does and what the car reports in a file on the watch, for tracking a problem down (see "Diagnostic log" below). It asks nothing more of Lucid's cloud or of the car. While it is on, two more rows hand the log over without a cable: **Show log on Wi-Fi** and **Send log to phone**.
 - **Sign Out**. Removes the sign-in from the watch and tells Lucid to end the session. It also switches the diagnostic log off and removes its file.
 
 ## Tile and watch face complication
@@ -270,7 +270,16 @@ While it is on, the app writes one line for each thing it does and each change i
 
 It does not write the sign-in (no token, no password, no e-mail address), the VIN, the car's id or name, or where the car is. The log only records: the app sends the same requests with it on as with it off.
 
-The lines go to two places. The first is the watch's system log, under the tags `LucidVM`, `LucidRepo`, `LucidGrpc` and `LucidLog`:
+#### Getting the log off the watch
+
+Two rows under the switch do it without a cable or ADB. They are there while the log is on.
+
+- **Show log on Wi-Fi** opens the whole log as a page of plain text on the watch's own Wi-Fi address. The watch shows the address in two parts, for example `192.168.1.23:8080` and `/k7q2`: type them one after the other (`192.168.1.23:8080/k7q2`) into a browser on a phone or a computer on the same Wi-Fi. From there the page can be read, copied or saved. The watch's screen stays on while the page is open. The page closes when you tap the cross, and by itself after two minutes.
+- **Send log to phone** asks the paired phone to open an e-mail draft with the most recent lines of the log in it (about 16,000 characters; the first line says how many lines were left out). Nothing is sent until you send the draft. It needs an Android phone with a mail app; the row says so when the phone does not take it.
+
+What the page is, and is not: it answers one address only, the one on the watch, whose last part is made up anew each time; every other address gets "not found", and after 20 of those the page closes. It can only be read, it serves nothing but the log, and the log holds none of what is listed above as left out. Anyone on the same Wi-Fi who has the address can read it for those two minutes, so open it on a network you trust. For this the app asks Android for two more permissions, `ACCESS_NETWORK_STATE` and `CHANGE_NETWORK_STATE`: to bring the watch's Wi-Fi up while the page is open, and to learn the watch's address on it. Neither row asks anything of Lucid's cloud or of the car.
+
+With ADB the lines can be had in two more places. The first is the watch's system log, under the tags `LucidVM`, `LucidRepo`, `LucidGrpc` and `LucidLog`:
 
 ```
 adb logcat -d -s LucidVM LucidRepo LucidGrpc LucidLog
@@ -301,7 +310,7 @@ All code is under `app/src/main/java/com/droid/lucidgravitywatch/`.
 | `tile/`, `complication/` | The tile and the watch face complication |
 | `model/` | The car's state and its enums |
 | `theme/` | Colors and type |
-| `util/` | Logging that leaves car data out of release builds, the diagnostic log that the wearer can switch on, and unit defaults by region |
+| `util/` | Logging that leaves car data out of release builds, the diagnostic log that the wearer can switch on and the two ways to hand it over (a page on Wi-Fi, a mail draft on the phone), and unit defaults by region |
 
 `MainActivity.kt` starts and stops polling with the screen, and `LucidServices.kt` builds the objects that the app, the tile and the complication share.
 
