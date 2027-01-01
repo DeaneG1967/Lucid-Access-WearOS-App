@@ -55,6 +55,13 @@ interface SessionStore {
 
     fun isWakeOnOpenEnabled(): Boolean
     fun setWakeOnOpenEnabled(enabled: Boolean)
+
+    /**
+     * Whether the diagnostic log is switched on (see DiagnosticLog). Off until the wearer turns
+     * it on, and off again after a sign-out.
+     */
+    fun isDiagnosticLogEnabled(): Boolean = false
+    fun setDiagnosticLogEnabled(enabled: Boolean) {}
 }
 
 /**
@@ -247,6 +254,12 @@ class SharedPreferencesSessionStore(
         prefs.edit { putBoolean(KEY_WAKE_ON_OPEN, enabled) }
     }
 
+    override fun isDiagnosticLogEnabled(): Boolean = prefs.getBoolean(KEY_DIAGNOSTIC_LOG, false)
+
+    override fun setDiagnosticLogEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_DIAGNOSTIC_LOG, enabled) }
+    }
+
     companion object {
         const val PREFS_NAME = "lucid_gravity_watch_session"
         internal const val KEY_SESSION_BLOB = "session_v2"
@@ -278,6 +291,7 @@ class SharedPreferencesSessionStore(
         private const val KEY_REQUIRE_SCREEN_LOCK = "require_screen_lock"
         private const val KEY_SEEN_WITHOUT_SCREEN_LOCK = "seen_without_screen_lock"
         private const val KEY_WAKE_ON_OPEN = "wake_on_open"
+        private const val KEY_DIAGNOSTIC_LOG = "diagnostic_log"
 
         internal fun LucidSession.toJson(): String = JSONObject()
             .put("uid", uid)
@@ -378,5 +392,13 @@ class InMemorySessionStore : SessionStore {
 
     override fun setWakeOnOpenEnabled(enabled: Boolean) {
         wakeOnOpen = enabled
+    }
+
+    private var diagnosticLog: Boolean = false
+
+    override fun isDiagnosticLogEnabled(): Boolean = diagnosticLog
+
+    override fun setDiagnosticLogEnabled(enabled: Boolean) {
+        diagnosticLog = enabled
     }
 }

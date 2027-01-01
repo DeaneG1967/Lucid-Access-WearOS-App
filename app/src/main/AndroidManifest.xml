@@ -3,6 +3,10 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- For the diagnostic log's Wi-Fi page only (util/WatchLogShare.kt): to bring the watch's
+         Wi-Fi up while the page is open, and to learn the watch's address on it. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
 
     <!-- Standalone Wear OS declaration -->
     <uses-feature

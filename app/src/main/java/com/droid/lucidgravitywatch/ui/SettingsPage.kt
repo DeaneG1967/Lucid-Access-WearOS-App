@@ -52,6 +52,7 @@ import com.droid.lucidgravitywatch.model.DoorState
 import com.droid.lucidgravitywatch.model.GravityVehicleSnapshot
 import com.droid.lucidgravitywatch.theme.CrimsonAlert
 import com.droid.lucidgravitywatch.theme.LucidSilver
+import com.droid.lucidgravitywatch.util.LogShareState
 import com.droid.lucidgravitywatch.util.UnitDefaults
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchUiState
 import com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel
@@ -76,6 +77,11 @@ internal fun SettingsPage(
     onToggleScreenLockRequired: () -> Unit,
     onTogglePrivacy: () -> Unit = {},
     onToggleWakeOnOpen: () -> Unit,
+    onToggleDiagnosticLog: () -> Unit = {},
+    logShare: LogShareState = LogShareState.Idle,
+    onOpenLogPage: () -> Unit = {},
+    onCloseLogPage: () -> Unit = {},
+    onSendLogToPhone: () -> Unit = {},
     onWakeVehicle: () -> Unit = {},
     onLogout: () -> Unit
 ) {
@@ -233,6 +239,52 @@ internal fun SettingsPage(
                 testTag = "settings_privacy",
                 detail = stringResource(R.string.privacy_detail)
             )
+            // For tracking a problem down: off as the app ships. It records what the app does
+            // and what the car reports to a file on the watch, and asks nothing more of either.
+            ToggleRow(
+                label = stringResource(R.string.ui_diagnostic_log),
+                isOn = uiState.diagnosticLog,
+                enabled = true,
+                onClick = onToggleDiagnosticLog,
+                testTag = "settings_diagnostic_log",
+                detail = stringResource(R.string.ui_diagnostic_log_detail)
+            )
+            if (uiState.diagnosticLog) {
+                // Two ways to get the log off the watch without a cable. What became of a tap is
+                // said in the row, where the tap was.
+                ToggleRow(
+                    label = stringResource(R.string.ui_log_page),
+                    isOn = false,
+                    showsState = false,
+                    enabled = logShare != LogShareState.FindingWifi,
+                    onClick = onOpenLogPage,
+                    testTag = "settings_log_page",
+                    detail = stringResource(
+                        when (logShare) {
+                            LogShareState.FindingWifi -> R.string.ui_log_finding_wifi
+                            LogShareState.NoWifi -> R.string.ui_log_no_wifi
+                            else -> R.string.ui_log_page_detail
+                        }
+                    )
+                )
+                ToggleRow(
+                    label = stringResource(R.string.ui_log_to_phone),
+                    isOn = false,
+                    showsState = false,
+                    enabled = logShare != LogShareState.AskingPhone,
+                    onClick = onSendLogToPhone,
+                    testTag = "settings_log_to_phone",
+                    detail = stringResource(
+                        when (logShare) {
+                            LogShareState.AskingPhone -> R.string.ui_log_asking_phone
+                            LogShareState.OnPhone -> R.string.ui_log_on_phone
+                            LogShareState.NoPhone -> R.string.ui_log_no_phone
+                            LogShareState.NothingRecorded -> R.string.ui_log_nothing
+                            else -> R.string.ui_log_to_phone_detail
+                        }
+                    )
+                )
+            }
             if (uiState.userEmail.isNotBlank()) {
                 Text(
                     text = uiState.userEmail,
@@ -284,6 +336,9 @@ internal fun SettingsPage(
                     onSetBatteryPrecon(true)
                 }
             )
+        }
+        (logShare as? LogShareState.PageOpen)?.let { open ->
+            LogPageOverlay(address = open.address, onClose = onCloseLogPage)
         }
         if (confirmSignOut) {
             ConfirmationOverlay(

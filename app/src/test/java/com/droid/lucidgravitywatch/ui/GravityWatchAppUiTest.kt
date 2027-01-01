@@ -6,9 +6,12 @@ import android.app.RemoteInput
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -1137,6 +1140,7 @@ class GravityWatchAppUiTest {
         var unitToggles = 0
         var screenLockToggles = 0
         var wakeOnOpenToggles = 0
+        var diagnosticLogToggles = 0
         var signOuts = 0
         composeTestRule.setContent {
             LucidGravityWatchTheme {
@@ -1147,6 +1151,7 @@ class GravityWatchAppUiTest {
                     onToggleTemperatureUnit = { unitToggles++ },
                     onToggleScreenLockRequired = { screenLockToggles++ },
                     onToggleWakeOnOpen = { wakeOnOpenToggles++ },
+                    onToggleDiagnosticLog = { diagnosticLogToggles++ },
                     onLogout = { signOuts++ }
                 )
             }
@@ -1161,6 +1166,10 @@ class GravityWatchAppUiTest {
         assertEquals(1, screenLockToggles)
         composeTestRule.onNodeWithTag("settings_wake_on_open").performScrollTo().performClick()
         assertEquals(1, wakeOnOpenToggles)
+        // The diagnostic log is off as the app ships, and one tap asks for it.
+        composeTestRule.onNodeWithTag("settings_diagnostic_log").performScrollTo()
+            .assertIsDisplayed().assertIsOff().performClick()
+        assertEquals(1, diagnosticLogToggles)
         composeTestRule.onNodeWithTag("settings_account").performScrollTo().assertIsDisplayed()
 
         // Sign out asks first; cancelling keeps the user signed in.
@@ -2634,5 +2643,145 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("charge_rate_confirm").performClick()
         composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
         assertEquals(listOf(48, 15), rates)
+    }
+
+    @Test
+    fun awakeCarWithNoFrunkOrTrunkReading_saysWhyTheButtonsAreHeld_andCanStillBeLocked() {
+        // A Gravity a moment after waking: the buttons that open the car and the other pages wait
+        // for the frunk and the trunk to be reported. Held with nothing on the screen to say so,
+        // the watch passed for one that ignores its taps.
+        val car = mutableStateOf(sampleGravity.copy(
+            frunkState = DoorState.UNKNOWN, rearTrunkState = DoorState.UNKNOWN, lockState = LockState.UNLOCKED
+        ))
+        val lockTargets = mutableListOf<LockState>()
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.HOME, car.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetLock = { lockTargets += it }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Reading car status…")
+        listOf("overview_frunk_button", "overview_trunk_button", "nav_charging_button", "nav_climate_button", "nav_flonk_button")
+            .forEach { tag -> composeTestRule.onNodeWithTag(tag).assertIsNotEnabled() }
+
+        // Locking needs neither hatch and can only make the car safer: one tap, as always.
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled().performClick()
+        assertEquals(listOf(LockState.LOCKED), lockTargets)
+
+        // Unlocking opens the car, and waits like the rest.
+        car.value = car.value.copy(lockState = LockState.LOCKED)
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Reading car status…")
+
+        // Both reported: the line goes, and everything is offered again.
+        car.value = car.value.copy(frunkState = DoorState.CLOSED, rearTrunkState = DoorState.CLOSED)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled()
+        composeTestRule.onNodeWithTag("nav_climate_button").assertIsEnabled()
+    }
+
+    @Test
+    fun handingTheLogOver_isOfferedOnlyWhileTheLogIsOn_andEachRowSaysWhatBecameOfItsTap() {
+        var shown by mutableStateOf(dashboardState(WatchPage.SETTINGS))
+        var share by mutableStateOf<com.droid.lucidgravitywatch.util.LogShareState>(
+            com.droid.lucidgravitywatch.util.LogShareState.Idle
+        )
+        var pagesAsked = 0
+        var phoneAsked = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = shown,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    logShare = share,
+                    onOpenLogPage = { pagesAsked++ },
+                    onSendLogToPhone = { phoneAsked++ }
+                )
+            }
+        }
+        // Off, as the app ships: nothing to hand over, and no rows for it.
+        composeTestRule.onNodeWithTag("settings_diagnostic_log").performScrollTo().assertIsOff()
+        composeTestRule.onNodeWithTag("settings_log_page").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_log_to_phone").assertDoesNotExist()
+
+        shown = shown.copy(diagnosticLog = true)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_log_page").performScrollTo()
+            .assertTextContains("Show log on Wi-Fi").assertTextContains("read it in a browser on the same Wi-Fi")
+            .performClick()
+        assertEquals(1, pagesAsked)
+        composeTestRule.onNodeWithTag("settings_log_to_phone").performScrollTo()
+            .assertTextContains("Send log to phone").assertTextContains("recent lines, as an e-mail draft")
+            .performClick()
+        assertEquals(1, phoneAsked)
+
+        // What became of the tap is said in the row that was tapped, and only there.
+        val said = listOf(
+            com.droid.lucidgravitywatch.util.LogShareState.FindingWifi to ("settings_log_page" to "Connecting to Wi-Fi…"),
+            com.droid.lucidgravitywatch.util.LogShareState.NoWifi to ("settings_log_page" to "No Wi-Fi connection"),
+            com.droid.lucidgravitywatch.util.LogShareState.AskingPhone to ("settings_log_to_phone" to "Asking the phone…"),
+            com.droid.lucidgravitywatch.util.LogShareState.OnPhone to ("settings_log_to_phone" to "Draft opened on the phone"),
+            com.droid.lucidgravitywatch.util.LogShareState.NoPhone to ("settings_log_to_phone" to "The phone did not take it"),
+            com.droid.lucidgravitywatch.util.LogShareState.NothingRecorded to ("settings_log_to_phone" to "Nothing recorded yet")
+        )
+        for ((state, where) in said) {
+            share = state
+            composeTestRule.waitForIdle()
+            val (row, text) = where
+            composeTestRule.onNodeWithTag(row).performScrollTo().assertTextContains(text)
+            val other = if (row == "settings_log_page") "settings_log_to_phone" else "settings_log_page"
+            val otherText = if (row == "settings_log_page") "recent lines, as an e-mail draft" else "read it in a browser on the same Wi-Fi"
+            composeTestRule.onNodeWithTag(other).performScrollTo().assertTextContains(otherText)
+        }
+
+        // While one is being asked for, a second tap on it asks for nothing more.
+        share = com.droid.lucidgravitywatch.util.LogShareState.FindingWifi
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_log_page").performScrollTo().assertIsNotEnabled()
+        share = com.droid.lucidgravitywatch.util.LogShareState.AskingPhone
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_log_to_phone").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun openLogPage_showsItsAddressInTwoWholeParts_andOneTapClosesIt() {
+        var share by mutableStateOf<com.droid.lucidgravitywatch.util.LogShareState>(
+            com.droid.lucidgravitywatch.util.LogShareState.PageOpen("192.168.50.37:8080/k7q2")
+        )
+        var closes = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.SETTINGS).copy(diagnosticLog = true),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    logShare = share,
+                    onCloseLogPage = {
+                        closes++
+                        share = com.droid.lucidgravitywatch.util.LogShareState.Idle
+                    }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("log_page_overlay").assertIsDisplayed()
+        composeTestRule.onNodeWithText("On the same Wi-Fi, open").assertIsDisplayed()
+        // The overlay reads as one thing to a screen reader; its parts are looked at one by one here.
+        composeTestRule.onNodeWithTag("log_page_host", useUnmergedTree = true)
+            .assertIsDisplayed().assertTextEquals("192.168.50.37:8080")
+        composeTestRule.onNodeWithTag("log_page_code", useUnmergedTree = true)
+            .assertIsDisplayed().assertTextEquals("/k7q2")
+        composeTestRule.onNodeWithText("closes by itself after 2 min").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("log_page_close").assertIsDisplayed().performClick()
+
+        assertEquals(1, closes)
+        composeTestRule.onNodeWithTag("log_page_overlay").assertDoesNotExist()
     }
 }

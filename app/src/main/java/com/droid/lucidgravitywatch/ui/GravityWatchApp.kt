@@ -50,6 +50,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import com.droid.lucidgravitywatch.util.LogShare
+import com.droid.lucidgravitywatch.util.LogShareState
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -125,8 +128,11 @@ internal fun hapticConstantFor(feedback: CommandFeedback, sdkInt: Int = Build.VE
 }
 
 @Composable
-fun GravityWatchApp(viewModel: GravityWatchViewModel) {
+fun GravityWatchApp(viewModel: GravityWatchViewModel, logShare: LogShare? = null) {
     val uiState by viewModel.uiState.collectAsState()
+    // The hand-over of the diagnostic log is the watch's business, not the car's: it does not
+    // pass through the view model.
+    val logShareState by (logShare?.state ?: remember { MutableStateFlow(LogShareState.Idle) }).collectAsState()
     // A command's outcome can be felt: the wrist is usually down again before the car answers.
     val view = LocalView.current
     LaunchedEffect(viewModel, view) {
@@ -146,6 +152,11 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         onToggleScreenLockRequired = viewModel::toggleScreenLockRequired,
         onTogglePrivacy = viewModel::togglePrivacy,
         onToggleWakeOnOpen = viewModel::toggleWakeOnOpen,
+        onToggleDiagnosticLog = viewModel::toggleDiagnosticLog,
+        logShare = logShareState,
+        onOpenLogPage = { logShare?.openPage() },
+        onCloseLogPage = { logShare?.close() },
+        onSendLogToPhone = { logShare?.sendToPhone() },
         onToggleWatchBezelFrame = viewModel::toggleWatchBezelFrame,
         onRefresh = viewModel::refreshVehicles,
         onWakeVehicle = { viewModel.wakeVehicle() },
@@ -187,6 +198,11 @@ fun GravityWatchScreen(
     onToggleScreenLockRequired: () -> Unit = {},
     onTogglePrivacy: () -> Unit = {},
     onToggleWakeOnOpen: () -> Unit = {},
+    onToggleDiagnosticLog: () -> Unit = {},
+    logShare: LogShareState = LogShareState.Idle,
+    onOpenLogPage: () -> Unit = {},
+    onCloseLogPage: () -> Unit = {},
+    onSendLogToPhone: () -> Unit = {},
     onToggleWatchBezelFrame: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onWakeVehicle: () -> Unit = {},
@@ -356,6 +372,11 @@ fun GravityWatchScreen(
                                     onToggleScreenLockRequired = onToggleScreenLockRequired,
                                     onTogglePrivacy = onTogglePrivacy,
                                     onToggleWakeOnOpen = onToggleWakeOnOpen,
+                                    onToggleDiagnosticLog = onToggleDiagnosticLog,
+                                    logShare = logShare,
+                                    onOpenLogPage = onOpenLogPage,
+                                    onCloseLogPage = onCloseLogPage,
+                                    onSendLogToPhone = onSendLogToPhone,
                                     onWakeVehicle = onWakeVehicleFromDetails,
                                     onLogout = onLogout
                                 )
@@ -813,8 +834,10 @@ private fun SimplifiedWatchDashboard(
     // Controls stay frozen until the car is awake, its state is confirmed by Lucid Cloud,
     // and both frunk and trunk have reported known states.
     val controlsLockedReason = uiState.controlsLockedReason
-    val hatchesUnknown = vehicle.frunkState == DoorState.UNKNOWN || vehicle.rearTrunkState == DoorState.UNKNOWN
+    val hatchesUnknown = uiState.hatchesUnknown
     val controlsEnabled = controlsLockedReason == null && !hatchesUnknown
+    // Held for the hatches alone: the status line says so (see GravityWatchUiState.hatchesUnknown).
+    val hatchesReason = GravityWatchViewModel.READING_CAR_MESSAGE.takeIf { hatchesUnknown && controlsLockedReason == null }
     // The car is being driven, or has gone silent and may be: nothing that opens it is offered.
     val drivingHazard = uiState.drivingHazardReason
     val mayOpen = controlsEnabled && drivingHazard == null
@@ -924,7 +947,7 @@ private fun SimplifiedWatchDashboard(
             // this line when there is nothing more pressing to say, in place of the charging
             // power or the car's name.
             val openDoors = openDoorsText(vehicle)
-            val statusLine = uiState.errorMessage ?: controlsLockedReason ?: drivingHazard ?: openDoors
+            val statusLine = uiState.errorMessage ?: controlsLockedReason ?: drivingHazard ?: hatchesReason ?: openDoors
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = if (statusLine == null && showChargingPower) {
@@ -1094,7 +1117,10 @@ private fun SimplifiedWatchDashboard(
                     // With no reading of the lock ("?") a tap locks: that can only make the car safer.
                     if (isLocked) pendingConfirmation = PendingConfirmationAction.UNLOCK else onSetLock(LockState.LOCKED)
                 },
-                enabled = (if (isLocked) mayOpen else controlsEnabled) && !vehicle.isInMotion,
+                // Unlocking waits for the frunk and the trunk to be known, like all that opens
+                // the car. Locking does not: it needs neither, it can only make the car safer,
+                // and a car that has just woken is most often one somebody wants to lock.
+                enabled = (if (isLocked) mayOpen else controlsLockedReason == null) && !vehicle.isInMotion,
                 testTag = "primary_lock_toggle_button"
             )
 
