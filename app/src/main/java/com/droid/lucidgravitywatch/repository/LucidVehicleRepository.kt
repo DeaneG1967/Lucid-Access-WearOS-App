@@ -670,7 +670,7 @@ class LucidCloudVehicleRepository(
     private suspend fun readList(): List<GravityVehicleSnapshot> =
         readVehicles(list = true, snapshots = { it }) {
             withSession { session ->
-                if (isDemoSession(session)) listOf(demoVehicleSnapshot) else fetchVehiclesInternal(session)
+                if (isDemoSession(session)) listOf(demoReport()) else fetchVehiclesInternal(session)
             }
         }
 
@@ -678,7 +678,7 @@ class LucidCloudVehicleRepository(
         readVehicles(list = false, snapshots = { listOf(it) }) {
             withSession { session ->
                 if (isDemoSession(session)) {
-                    demoVehicleSnapshot
+                    demoReport()
                 } else {
                     val responseBytes = transport.unaryCall(
                         region = session.region,
@@ -690,6 +690,14 @@ class LucidCloudVehicleRepository(
                 }
             }
         }
+
+    /**
+     * The demo car as it reports now. It is made up and always there: each read is a report of
+     * its own, as an awake car sends them. With the time of its last command for a report time it
+     * read as a car that had stopped reporting, and the app held its controls.
+     */
+    private fun demoReport(): GravityVehicleSnapshot =
+        demoVehicleSnapshot.copy(lastUpdatedMs = System.currentTimeMillis()).also { demoVehicleSnapshot = it }
 
     private suspend fun fetchVehiclesInternal(session: LucidSession): List<GravityVehicleSnapshot> {
         val responseBytes = transport.unaryCall(
