@@ -18,6 +18,7 @@ internal class LiveReportTracker(private val now: () -> Long) {
     private var previousAdvance: Long? = null
     private var previousAdvanceAt = 0L
     private var lastAdvanceAt = 0L
+    private var latestSeenAt = 0L
 
     fun reset() {
         vehicle = null
@@ -26,6 +27,7 @@ internal class LiveReportTracker(private val now: () -> Long) {
         previousAdvance = null
         previousAdvanceAt = 0L
         lastAdvanceAt = 0L
+        latestSeenAt = 0L
     }
 
     fun observe(id: String, reportMs: Long): Boolean {
@@ -34,6 +36,7 @@ internal class LiveReportTracker(private val now: () -> Long) {
             reset()
             vehicle = id
             latest = reportMs
+            latestSeenAt = now()
             return false
         }
         if (reportMs > prior) {
@@ -42,6 +45,7 @@ internal class LiveReportTracker(private val now: () -> Long) {
             advanced = true
             latest = reportMs
             lastAdvanceAt = now()
+            latestSeenAt = lastAdvanceAt
         }
         val earlier = previousAdvance ?: return false
         val reportGap = reportMs - earlier
@@ -51,6 +55,12 @@ internal class LiveReportTracker(private val now: () -> Long) {
         return (reportGap <= GravityWatchViewModel.LIVE_REPORT_MAX_SPACING_MS || inStepWithReads) &&
             now() - lastAdvanceAt <= GravityWatchViewModel.LIVE_REPORT_STALE_AFTER_MS
     }
+
+    /**
+     * For how long (watch time) the newest report has been the newest one read: from the read
+     * that first showed it. Zero before any report was read.
+     */
+    fun unchangedForMs(): Long = if (latest == null) 0L else now() - latestSeenAt
 
     /** A new report was seen to arrive within the last [ms] of watch time. */
     fun advancedWithin(ms: Long): Boolean = advanced && now() - lastAdvanceAt <= ms

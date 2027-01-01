@@ -1,5 +1,6 @@
 package com.droid.lucidgravitywatch.viewmodel
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,5 +41,27 @@ class LiveReportTrackerTest {
 
         tracker.observe("other", 900_000L)
         assertFalse(tracker.advancedWithin(15_000L))
+    }
+
+    @Test
+    fun unchangedFor_countsFromTheReadThatFirstShowedTheNewestReport() {
+        assertEquals(0L, tracker.unchangedForMs())
+        tracker.observe("car", 500_000L)
+        assertEquals(0L, tracker.unchangedForMs())
+
+        // Read again and again without a new one: the time adds up, also across a long pause.
+        now += 3_000L
+        tracker.observe("car", 500_000L)
+        assertEquals(3_000L, tracker.unchangedForMs())
+        now += 60_000L
+        tracker.observe("car", 500_000L)
+        assertEquals(63_000L, tracker.unchangedForMs())
+
+        // A new report starts it over, however old that report is by its own time.
+        now += 3_000L
+        tracker.observe("car", 500_001L)
+        assertEquals(0L, tracker.unchangedForMs())
+        now += 4_000L
+        assertEquals(4_000L, tracker.unchangedForMs())
     }
 }

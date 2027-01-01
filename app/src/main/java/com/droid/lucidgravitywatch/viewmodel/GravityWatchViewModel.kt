@@ -357,6 +357,13 @@ class GravityWatchViewModel(
          * car that a command is sent on is no older than this, whichever end it grew old at.
          */
         const val REPORT_QUIET_AFTER_MS = 15_000L
+        /**
+         * A car whose last report says "awake" and that has sent none for this long is woken
+         * unasked, like one that reports "asleep" (see [wakeIfAsleep]): it is on its way to
+         * sleep, or there already. Before that its silence may be a link that comes back by
+         * itself, and the line can be tapped.
+         */
+        const val REPORT_QUIET_WAKE_AFTER_MS = 60_000L
         const val CAR_MOVING_MESSAGE = "Car is in gear"
         const val KEEP_CLIMATE_ON_MESSAGE = "Keep Climate is on"
 
@@ -1442,15 +1449,17 @@ class GravityWatchViewModel(
     private fun wakeIfAsleep(vehicle: GravityVehicleSnapshot) {
         val silentReport = _uiState.value.isReportOld && !_uiState.value.hasLiveReports
         if (vehicle.powerState.isAwake && _uiState.value.isCarQuiet && !silentReport) {
-            // Its reports stopped less than REPORT_SILENT_AFTER_MS ago. The controls are held and
-            // the line can be tapped to wake it; no wake-up is sent unasked this early.
-            noteNoAutoWake("its last report is less than ${REPORT_SILENT_AFTER_MS / 60_000} minutes old")
-            if (_uiState.value.isWakingVehicle && wakeJob?.isActive != true) {
-                _uiState.update { it.copy(isWakingVehicle = false) }
+            val tooEarly = quietWakeHeldBack(vehicle)
+            if (tooEarly != null) {
+                // The controls are held and the line can be tapped to wake it meanwhile.
+                noteNoAutoWake(tooEarly)
+                if (_uiState.value.isWakingVehicle && wakeJob?.isActive != true) {
+                    _uiState.update { it.copy(isWakingVehicle = false) }
+                }
+                return
             }
-            return
-        }
-        if ((vehicle.powerState.isAwake && !silentReport) || _uiState.value.hasLiveReports) {
+            // Woken like a car that reports "asleep": what follows holds for this one too.
+        } else if ((vehicle.powerState.isAwake && !silentReport) || _uiState.value.hasLiveReports) {
             noteNoAutoWake(null)
             return
         }
@@ -1495,6 +1504,30 @@ class GravityWatchViewModel(
         noteNoAutoWake(null)
         AppLog.i(TAG) { "Wake-up $autoWakeAttempts of $MAX_AUTO_WAKE_ATTEMPTS sent unasked" }
         requestWake(vehicle, automatic = true)
+    }
+
+    /**
+     * Why a car whose last report says "awake", and that has stopped reporting for less than
+     * [REPORT_SILENT_AFTER_MS], is not sent a wake-up unasked yet; null when it may be.
+     *
+     * - Its reports stopped less than [REPORT_QUIET_WAKE_AFTER_MS] ago by the watch's clock.
+     * - The watch has not itself watched the newest report stay the newest for
+     *   [LIVE_REPORT_MAX_SPACING_MS], the longest an online car leaves between two. A watch
+     *   whose clock runs ahead sees every report as old; without this it would wake a car that
+     *   is reporting, each time the app is opened.
+     * - The last report says the car is being driven. A car on the road that has lost its
+     *   signal is not reached by a wake-up either; after [REPORT_SILENT_AFTER_MS] it is taken
+     *   for parked and asleep, as before.
+     */
+    private fun quietWakeHeldBack(vehicle: GravityVehicleSnapshot): String? {
+        val ageMs = wallClockMs?.invoke()?.let { it - vehicle.lastUpdatedMs }
+        return when {
+            vehicle.isInMotion -> "its last report says it is being driven"
+            ageMs == null || ageMs <= REPORT_QUIET_WAKE_AFTER_MS ->
+                "its reports stopped less than ${REPORT_QUIET_WAKE_AFTER_MS / 1000}s ago"
+            reports.unchangedForMs() < LIVE_REPORT_MAX_SPACING_MS -> "its newest report was first read a moment ago"
+            else -> null
+        }
     }
 
     private fun mayAutoWake(): Boolean =
