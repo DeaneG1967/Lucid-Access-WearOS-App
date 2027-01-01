@@ -1138,7 +1138,7 @@ private fun SimplifiedWatchDashboard(
             verticalAlignment = Alignment.Bottom
         ) {
             val isChargePortOpen = vehicle.chargePortState.isOpen
-            val isWakingCar = uiState.isWakingVehicle && !uiState.isVehicleReachable
+            val isWakingCar = isMainScreenWakingCar(uiState)
             val previousChargingRingVisible = remember(vehicle.vehicleId) { booleanArrayOf(false) }
             val chargingRingVisible = resolveChargingButtonRingVisible(
                 previouslyVisible = previousChargingRingVisible[0],
@@ -1251,6 +1251,19 @@ private fun DrilldownNavButton(
 }
 
 internal const val UNKNOWN_SESSION_MINUTES_REMAINING = 65535
+
+/**
+ * True whenever the main screen is in a "Waking car…" state:
+ * - actively waking a sleeping/unreachable car,
+ * - waking a silent car ("No recent report"), or
+ * - waiting for a newly woken car's initial placeholder reports to settle.
+ */
+internal fun isMainScreenWakingCar(uiState: GravityWatchUiState): Boolean =
+    uiState.isWakeSettling ||
+        (uiState.isWakingVehicle && (
+            !uiState.isVehicleReachable ||
+                uiState.drivingHazardReason == GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE
+            ))
 
 /**
  * Determines whether the main-screen Charging button active ring should be visible.

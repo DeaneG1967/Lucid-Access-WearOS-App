@@ -1664,6 +1664,61 @@ class GravityWatchAppUiTest {
         )
     }
 
+    @Test
+    fun isMainScreenWakingCar_coversWakeSettlingAndSilentCarWake() {
+        val awakeCar = sampleGravity.copy(powerState = PowerState.CLOUD_1, chargePortState = DoorState.OPEN)
+        val sleepingCar = sampleGravity.copy(powerState = PowerState.SLEEP, chargePortState = DoorState.OPEN)
+
+        // Sleeping car being woken
+        assertTrue(
+            isMainScreenWakingCar(
+                GravityWatchUiState(
+                    vehicles = listOf(sleepingCar),
+                    selectedVehicleId = sleepingCar.vehicleId,
+                    hasFreshTelemetry = true,
+                    isWakingVehicle = true
+                )
+            )
+        )
+        // Newly woken Gravity still settling placeholder reports ("Waking car…" still shown)
+        assertTrue(
+            isMainScreenWakingCar(
+                GravityWatchUiState(
+                    vehicles = listOf(awakeCar),
+                    selectedVehicleId = awakeCar.vehicleId,
+                    hasFreshTelemetry = true,
+                    isWakingVehicle = false,
+                    isWakeSettling = true
+                )
+            )
+        )
+        // Silent car ("No recent report") being woken even though old report says awake
+        assertTrue(
+            isMainScreenWakingCar(
+                GravityWatchUiState(
+                    vehicles = listOf(awakeCar),
+                    selectedVehicleId = awakeCar.vehicleId,
+                    hasFreshTelemetry = true,
+                    isReportOld = true,
+                    hasLiveReports = false,
+                    isWakingVehicle = true
+                )
+            )
+        )
+        // Settled awake car: no longer waking
+        org.junit.Assert.assertFalse(
+            isMainScreenWakingCar(
+                GravityWatchUiState(
+                    vehicles = listOf(awakeCar),
+                    selectedVehicleId = awakeCar.vehicleId,
+                    hasFreshTelemetry = true,
+                    isWakingVehicle = false,
+                    isWakeSettling = false
+                )
+            )
+        )
+    }
+
 
     @Test
     fun firstLoad_saysWhyThereIsNoCar_andOffersTheWayOutAtOnce() {
