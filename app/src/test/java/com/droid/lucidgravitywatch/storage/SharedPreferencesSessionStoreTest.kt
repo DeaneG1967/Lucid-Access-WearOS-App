@@ -210,6 +210,17 @@ class SharedPreferencesSessionStoreTest {
     }
 
     @Test
+    fun diagnosticLog_isOffByDefault_andIsStored() {
+        assertFalse(sessionStore.isDiagnosticLogEnabled())
+
+        sessionStore.setDiagnosticLogEnabled(true)
+
+        assertTrue(SharedPreferencesSessionStore(context, cipher).isDiagnosticLogEnabled())
+        sessionStore.setDiagnosticLogEnabled(false)
+        assertFalse(SharedPreferencesSessionStore(context, cipher).isDiagnosticLogEnabled())
+    }
+
+    @Test
     fun wakeOnOpen_isOnByDefault_andSurvivesSignOut() {
         assertTrue(sessionStore.isWakeOnOpenEnabled())
 

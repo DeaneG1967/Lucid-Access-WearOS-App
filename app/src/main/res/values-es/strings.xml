@@ -185,6 +185,8 @@
     <string name="part_open">Entreabierta</string>
     <string name="privacy">Modo privado</string>
     <string name="privacy_detail">ocultar datos en tarjeta y esfera</string>
+    <string name="ui_diagnostic_log">Registro de diagnóstico</string>
+    <string name="ui_diagnostic_log_detail">para buscar fallos; queda en el reloj</string>
     <string name="hidden">Privado</string>
     <string name="open_app">Toca para abrir</string>
     <string name="ready_poll">Consultando Lucid</string>

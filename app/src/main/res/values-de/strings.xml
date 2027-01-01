@@ -185,6 +185,8 @@
     <string name="part_open">Teiloffen</string>
     <string name="privacy">Privatmodus</string>
     <string name="privacy_detail">Daten auf Kachel und Zifferblatt ausblenden</string>
+    <string name="ui_diagnostic_log">Diagnoseprotokoll</string>
+    <string name="ui_diagnostic_log_detail">zur Fehlersuche; bleibt auf der Uhr</string>
     <string name="hidden">Privat</string>
     <string name="open_app">Zum Öffnen tippen</string>
     <string name="ready_poll">Lucid wird abgefragt</string>

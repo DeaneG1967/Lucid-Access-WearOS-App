@@ -185,6 +185,8 @@
     <string name="part_open">Partly open</string>
     <string name="privacy">Privacy mode</string>
     <string name="privacy_detail">hide Tile and watch face data</string>
+    <string name="ui_diagnostic_log">Diagnostic log</string>
+    <string name="ui_diagnostic_log_detail">for finding a fault; kept on the watch</string>
     <string name="hidden">Private</string>
     <string name="open_app">Tap to open</string>
     <string name="ready_poll">Polling Lucid API</string>

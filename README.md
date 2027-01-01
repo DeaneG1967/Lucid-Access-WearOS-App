@@ -100,7 +100,8 @@ Tap the battery percentage at the top of the home screen to open the Details pag
 - **Temperature** (°F or °C) and **Distance** (miles or kilometres). Until you choose, they follow the watch's region.
 - **Watch lock needed**. When on (the default), unlocking the doors, opening the frunk, trunk or charge port and venting the windows only work if the watch has a screen lock (PIN or pattern). A watch with a screen lock locks itself when it leaves your wrist. Locking and closing always work. The switch can always be turned on. It can be turned off on a watch that has had its screen lock ever since you signed in, or within ten minutes after you signed in with your password; otherwise the app says "Sign in again to turn this off". If the app has seen the watch without a screen lock since you signed in, a lock set later does not count, because it may be somebody else's: the app says "Watch lock is new. Sign in again." until you sign out and sign in again. The app looks for a missing lock while it is open, and each time the system redraws its tile or its complication (about every 30 minutes each, where you use them). To catch a lock that is taken off and replaced between two such looks, the app also keeps a key in the watch's Android Keystore, of a kind that Android destroys when the screen lock is switched off. The key is made when you sign in with your password on a watch that has a screen lock; a sign-in from an earlier version of the app has none until you sign out and in again. If the key is gone later, the lock counts as new. Changing the PIN, or going from a PIN to a pattern, should leave the key alone as long as the lock is never switched off in between. This key has not been tested on a real watch. Where it cannot be made or read, the app goes by what it has seen, as described above. If a watch destroys it for another reason, the app asks you to sign in again although the lock is yours. The app never asks for the PIN itself, so a person who holds your unlocked watch can use the app as you can. Keep a screen lock on the watch.
 - **Wake car on open**. When on (the default), opening the app wakes a sleeping car, up to three attempts, and only during the first ten minutes after the app came to the screen. When off, or when the car did not wake, or after those ten minutes, the status line reads "Car asleep · tap to wake". A car at 5 % of battery or less that is not charging is not woken by opening the app, whatever this setting says: the line is there to tap.
-- **Sign Out**. Removes the sign-in from the watch and tells Lucid to end the session.
+- **Diagnostic log**. Off unless you switch it on. While it is on, the app records what it does and what the car reports in a file on the watch, for tracking a problem down (see "Diagnostic log" below). It asks nothing more of Lucid's cloud or of the car.
+- **Sign Out**. Removes the sign-in from the watch and tells Lucid to end the session. It also switches the diagnostic log off and removes its file.
 
 ## Tile and watch face complication
 
@@ -224,7 +225,7 @@ A debug build is quicker to make and is meant for development only:
 adb install app/build/outputs/apk/debug/LucidAccess-debug.apk
 ```
 
-The debug build writes the commands you send, changes in the car's state and the name, size and timing of each request to the system log of the watch, where anyone with ADB access to the watch can read them, and it can be inspected with a debugger. The release build writes none of that: it logs warnings only, which name the kind of request that failed and its status code, never the car's state, your account or its tokens. The two are signed with different keys, so uninstall one before you install the other.
+The debug build writes the commands you send, changes in the car's state and the name, size and timing of each request to the system log of the watch, where anyone with ADB access to the watch can read them, and it can be inspected with a debugger. The release build writes none of that: it logs warnings only, which name the kind of request that failed and its status code, never the car's state, your account or its tokens. It writes more only while you have switched the **Diagnostic log** on (see "Diagnostic log"), and never your account or its tokens. The two are signed with different keys, so uninstall one before you install the other.
 
 Turn ADB debugging off again when you are done.
 
@@ -255,6 +256,35 @@ Every pull request and every push to `main` runs the tests, debug and release li
 
 The tests need no car and no account. Three tests under `tools/` are probes of Lucid's live API. They are skipped unless `LUCID_PROBE_EMAIL` and `LUCID_PROBE_PASSWORD` are set, they only read, and they never send a command or wake a car.
 
+### Diagnostic log
+
+When something goes wrong that the screen does not explain (the car woke and a button did nothing, a command was "not confirmed"), switch on **Diagnostic log** on the Details page, and do again what went wrong. The log is off as the app is installed, and stays as you set it until you sign out.
+
+While it is on, the app writes one line for each thing it does and each change it sees:
+
+- each request to Lucid's cloud by name, with how long it took and the status that came back,
+- what the car reports when that changes: power state, lock, frunk, trunk, charge port, doors, gear, charging state, and which parts the report carried,
+- what the screen shows and holds: the page, the message on the status line, why the controls are frozen,
+- each command from the tap to the car's confirmation, and each tap that was ignored, with the reason,
+- each wake request that was sent, held back or refused, and why none was sent when none was.
+
+It does not write the sign-in (no token, no password, no e-mail address), the VIN, the car's id or name, or where the car is. The log only records: the app sends the same requests with it on as with it off.
+
+The lines go to two places. The first is the watch's system log, under the tags `LucidVM`, `LucidRepo`, `LucidGrpc` and `LucidLog`:
+
+```
+adb logcat -d -s LucidVM LucidRepo LucidGrpc LucidLog
+```
+
+The second is a file in the app's own folder on the watch's shared storage, which is still there after the watch has restarted:
+
+```
+adb pull /sdcard/Android/data/com.droid.wearoslucidwatch/files/diagnostic-log.txt
+adb pull /sdcard/Android/data/com.droid.wearoslucidwatch/files/diagnostic-log.1.txt
+```
+
+The file is kept to about half a megabyte. When it is full it becomes `diagnostic-log.1.txt`, in place of the one before, and a new one is started, so the two hold the most recent activity. Switching the log off keeps both files; signing out removes them. Both need ADB debugging on the watch: turn it off again when you have the file.
+
 ## Project layout
 
 All code is under `app/src/main/java/com/droid/lucidgravitywatch/`.
@@ -271,7 +301,7 @@ All code is under `app/src/main/java/com/droid/lucidgravitywatch/`.
 | `tile/`, `complication/` | The tile and the watch face complication |
 | `model/` | The car's state and its enums |
 | `theme/` | Colors and type |
-| `util/` | Logging that leaves car data out of release builds, and unit defaults by region |
+| `util/` | Logging that leaves car data out of release builds, the diagnostic log that the wearer can switch on, and unit defaults by region |
 
 `MainActivity.kt` starts and stops polling with the screen, and `LucidServices.kt` builds the objects that the app, the tile and the complication share.
 

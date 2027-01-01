@@ -28,6 +28,7 @@ import com.droid.lucidgravitywatch.network.LucidSessionExpiredException
 import com.droid.lucidgravitywatch.network.pauseMs
 import com.droid.lucidgravitywatch.protocol.LucidProtobufCodec
 import com.droid.lucidgravitywatch.storage.SessionStore
+import com.droid.lucidgravitywatch.util.AppLog
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -91,6 +92,13 @@ interface LucidVehicleRepository {
 
     fun isWakeOnOpenEnabled(): Boolean = true
     fun setWakeOnOpenEnabled(enabled: Boolean) {}
+
+    /** See [SessionStore.isDiagnosticLogEnabled]. Switching it starts or stops the recording. */
+    fun isDiagnosticLogEnabled(): Boolean = false
+    fun setDiagnosticLogEnabled(enabled: Boolean) {}
+
+    /** Switches the diagnostic log off and removes what it recorded (the wearer signed out). */
+    fun eraseDiagnosticLog() {}
 
     suspend fun login(
         email: String,
@@ -165,6 +173,12 @@ interface LucidVehicleRepository {
     suspend fun revokeSession(session: LucidSession) {}
 }
 
+/** Starts, stops and removes the diagnostic log (see DiagnosticLog) as its setting changes. */
+interface DiagnosticLogSwitch {
+    fun set(on: Boolean)
+    fun erase()
+}
+
 /** Told about the selected car's state whenever it is fetched, and about sign-out. */
 interface VehicleStateObserver {
     fun onVehicleState(vehicle: GravityVehicleSnapshot)
@@ -183,7 +197,8 @@ class LucidCloudVehicleRepository(
     private val vehicleStateObserver: VehicleStateObserver? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** Time that keeps counting while the watch sleeps. */
-    private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() }
+    private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val diagnosticLog: DiagnosticLogSwitch? = null
 ) : LucidVehicleRepository {
 
     override suspend fun restoreSession(): LucidSession? =
@@ -300,6 +315,9 @@ class LucidCloudVehicleRepository(
             if (selected != null && selected.vehicleId == saved &&
                 selected.lastUpdatedMs in 1L until lastReport
             ) {
+                AppLog.i(TAG) {
+                    "Report ${(lastReport - selected.lastUpdatedMs) / 1000}s older than the newest one seen"
+                }
                 // Normally a late answer from a server that lags behind, and dropped. A car or
                 // server clock that was set back looks the same and would be dropped for ever,
                 // so an older time is taken as the truth once it has kept coming for a while.
@@ -406,6 +424,18 @@ class LucidCloudVehicleRepository(
 
     override fun setWakeOnOpenEnabled(enabled: Boolean) {
         sessionStore.setWakeOnOpenEnabled(enabled)
+    }
+
+    override fun isDiagnosticLogEnabled(): Boolean = sessionStore.isDiagnosticLogEnabled()
+
+    override fun setDiagnosticLogEnabled(enabled: Boolean) {
+        sessionStore.setDiagnosticLogEnabled(enabled)
+        diagnosticLog?.set(enabled)
+    }
+
+    override fun eraseDiagnosticLog() {
+        setDiagnosticLogEnabled(false)
+        diagnosticLog?.erase()
     }
 
     override suspend fun login(
@@ -694,10 +724,15 @@ class LucidCloudVehicleRepository(
             vehicle.powerState != PowerState.SLEEP_UPDATE
         ) {
             try {
+                AppLog.i(TAG) { "Command for a car that reads ${vehicle.powerState.name}: wake-up first" }
                 sendWakeUp(session, vehicle)
-            } catch (_: WakeHeldBackException) {
+            } catch (held: WakeHeldBackException) {
                 // A wake-up is on its way to this car already, or Lucid asked for fewer of them.
                 // The command is the wearer's and goes out all the same, without another one.
+                AppLog.i(TAG) {
+                    "No wake-up with the command: " +
+                        if (held.refusedByLucid) "rate-limit pause" else "one was sent a moment ago"
+                }
             }
         }
     }
@@ -724,6 +759,7 @@ class LucidCloudVehicleRepository(
                 throw WakeHeldBackException(wakeRefusedUntil - sentAt, refusedByLucid = true)
             }
             val sinceLast = wakeSentAt[vehicle.vehicleId]?.let { sentAt - it }
+            if (sinceLast != null) AppLog.i(TAG) { "Last wake-up to this car: ${sinceLast / 1000}s ago" }
             if (sinceLast != null && sinceLast in 0L until WAKE_MIN_SPACING_MS) {
                 throw WakeHeldBackException(WAKE_MIN_SPACING_MS - sinceLast, refusedByLucid = false)
             }
@@ -1132,6 +1168,8 @@ class LucidCloudVehicleRepository(
     }
 
     companion object {
+        private const val TAG = "LucidRepo"
+
         /**
          * How long a report time older than the newest one seen is refused. Long enough to cover
          * a server that lags behind, short enough that a clock set back does not freeze the app.

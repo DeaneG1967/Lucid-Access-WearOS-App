@@ -76,6 +76,7 @@ internal fun SettingsPage(
     onToggleScreenLockRequired: () -> Unit,
     onTogglePrivacy: () -> Unit = {},
     onToggleWakeOnOpen: () -> Unit,
+    onToggleDiagnosticLog: () -> Unit = {},
     onWakeVehicle: () -> Unit = {},
     onLogout: () -> Unit
 ) {
@@ -232,6 +233,16 @@ internal fun SettingsPage(
                 onClick = onTogglePrivacy,
                 testTag = "settings_privacy",
                 detail = stringResource(R.string.privacy_detail)
+            )
+            // For tracking a problem down: off as the app ships. It records what the app does
+            // and what the car reports to a file on the watch, and asks nothing more of either.
+            ToggleRow(
+                label = stringResource(R.string.ui_diagnostic_log),
+                isOn = uiState.diagnosticLog,
+                enabled = true,
+                onClick = onToggleDiagnosticLog,
+                testTag = "settings_diagnostic_log",
+                detail = stringResource(R.string.ui_diagnostic_log_detail)
             )
             if (uiState.userEmail.isNotBlank()) {
                 Text(

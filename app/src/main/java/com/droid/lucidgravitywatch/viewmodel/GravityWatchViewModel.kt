@@ -43,6 +43,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -102,6 +104,8 @@ data class GravityWatchUiState(
     val privateSurfaces: Boolean = false,
     /** Opening the app wakes a sleeping car by itself; when off the user taps "Car asleep". */
     val wakeOnOpen: Boolean = true,
+    /** The diagnostic log is switched on (see DiagnosticLog). Off unless the wearer turns it on. */
+    val diagnosticLog: Boolean = false,
     val watchBezelFrameEnabled: Boolean = true,
     val currentPage: WatchPage = WatchPage.HOME,
     val userEmail: String = "",
@@ -659,6 +663,81 @@ class GravityWatchViewModel(
 
     init {
         beginRestore()
+        // For the diagnostic log: what the screen says and holds, each time that changes.
+        viewModelScope.launch {
+            uiState.map { logScreenState(it) }.distinctUntilChanged().collect { line ->
+                if (line != null) AppLog.i(TAG) { line }
+            }
+        }
+    }
+
+    /**
+     * One line for the log on what the wearer is shown and may do: the page, whether the watch
+     * is looked at, why the controls are held, the message on the status line. Null while no
+     * log is kept, so that nothing is put together for nobody.
+     */
+    private fun logScreenState(state: GravityWatchUiState): String? {
+        if (!AppLog.isVerbose || !state.isAuthenticated) return null
+        fun flag(on: Boolean) = if (on) "Y" else "N"
+        return "screen: page=${state.currentPage.name}" +
+            " watched=${if (state.isInteractive) "yes" else if (state.isAmbient) "dimmed" else "no"}" +
+            " controls=${state.controlsLockedReason?.let { "held \"$it\"" } ?: "free"}" +
+            " hazard=${state.drivingHazardReason?.let { "\"$it\"" } ?: "none"}" +
+            " hatchesUnknown=${flag(state.hatchesUnknown)}" +
+            " waking=${flag(state.isWakingVehicle)} wakeUnderWay=${flag(state.isWakeRequestUnderWay)}" +
+            " reachable=${flag(state.isVehicleReachable)} canTapToWake=${flag(state.canWakeManually)}" +
+            " rateLimited=${flag(state.isRateLimited)}" +
+            " message=${state.errorMessage?.let { "\"$it\"" } ?: "none"}"
+    }
+
+    /** The last car line written, so that polls which bring nothing new write nothing. */
+    private var lastCarLine: String? = null
+
+    /**
+     * One line for the log on what the car reports, each time it changes: power state (with
+     * the raw number, for the ones this app has no name for), lock, frunk, trunk, charge port,
+     * doors, gear, and which sections this report carried. No VIN, no car id, no location.
+     */
+    private fun logCarState(vehicle: GravityVehicleSnapshot, raw: GravityVehicleSnapshot = vehicle) {
+        if (!AppLog.isVerbose) return
+        fun flag(on: Boolean) = if (on) "Y" else "N"
+        val doors = listOf(vehicle.frontLeftDoor, vehicle.frontRightDoor, vehicle.rearLeftDoor, vehicle.rearRightDoor)
+            .joinToString("/") { it.name }
+        val state = _uiState.value
+        val line = "car: model=${vehicle.model.name} power=${vehicle.powerState.name}(${vehicle.powerStateCode})" +
+            " lock=${vehicle.lockState.name} frunk=${vehicle.frunkState.name} trunk=${vehicle.rearTrunkState.name}" +
+            " port=${vehicle.chargePortState.name}" + (if (raw.chargePortState != vehicle.chargePortState) "(car says ${raw.chargePortState.name})" else "") +
+            " doors=$doors gear=${vehicle.gearPosition.name} moving=${flag(vehicle.isInMotion)}" +
+            " charge=${vehicle.chargeState.name} soc=${if (vehicle.hasBatteryReading) vehicle.batteryPercent.toInt().toString() else "none"}" +
+            " bodySection=${flag(vehicle.hasBodyReading)} batterySection=${flag(vehicle.hasBatteryReading)}" +
+            " liveReports=${flag(state.hasLiveReports)} reportOld=${flag(state.isReportOld)} settling=${flag(wakeSettle.isSettling)}"
+        if (line == lastCarLine) return
+        lastCarLine = line
+        val age = wallClockMs?.invoke()?.takeIf { vehicle.lastUpdatedMs > 0L }?.let { (it - vehicle.lastUpdatedMs) / 1000 }
+        AppLog.i(TAG) { "$line reportAge=${age?.let { "${it}s" } ?: "unknown"}" }
+    }
+
+    /**
+     * The car in a few words, for the log lines of a command: what it said of itself when the
+     * command was asked for, and when the wait for it ran out. A command that Lucid Cloud
+     * accepts and the car does not carry out is told from these.
+     */
+    private fun carAtAGlance(vehicle: GravityVehicleSnapshot): String {
+        val age = wallClockMs?.invoke()?.takeIf { vehicle.lastUpdatedMs > 0L }?.let { (it - vehicle.lastUpdatedMs) / 1000 }
+        return "car power=${vehicle.powerState.name}(${vehicle.powerStateCode}) lock=${vehicle.lockState.name}" +
+            " bodySection=${if (vehicle.hasBodyReading) "Y" else "N"}" +
+            " liveReports=${if (_uiState.value.hasLiveReports) "Y" else "N"}" +
+            " settling=${if (wakeSettle.isSettling) "Y" else "N"}" +
+            " reportAge=${age?.let { "${it}s" } ?: "unknown"}"
+    }
+
+    /** Why the last poll sent no wake-up to a car that is not reachable, so that it is logged once. */
+    private var lastNoWakeReason: String? = null
+
+    private fun noteNoAutoWake(reason: String?) {
+        if (reason == lastNoWakeReason) return
+        lastNoWakeReason = reason
+        if (reason != null) AppLog.i(TAG) { "No wake-up sent unasked: $reason" }
     }
 
     fun retryRestore() {
@@ -700,7 +779,9 @@ class GravityWatchViewModel(
         val requireLock = repository.isScreenLockRequired()
         seenWithoutScreenLock = seenWithoutScreenLock || repository.wasSeenWithoutScreenLock()
         val wakeOnOpen = repository.isWakeOnOpenEnabled()
-        _uiState.update { it.copy(privateSurfaces = repository.privateSurfaces()) }
+        _uiState.update {
+            it.copy(privateSurfaces = repository.privateSurfaces(), diagnosticLog = repository.isDiagnosticLogEnabled())
+        }
         val useMiles = repository.isMilesPreferred()
         val usePsi = repository.isPsiPreferred()
         if (session == null) {
@@ -1115,6 +1196,7 @@ class GravityWatchViewModel(
                 )
             }
             scheduleExpiry()
+            if (polledVehicle != null) logCarState(polledVehicle, rawPolledVehicle ?: polledVehicle)
             releaseControlsIfSettled()
             if (polledVehicle != null) {
                 wakeIfAsleep(polledVehicle)
@@ -1124,6 +1206,7 @@ class GravityWatchViewModel(
             if (ticket == readNumber) _uiState.update { it.copy(isPolling = false) }
             throw err
         } catch (_: com.droid.lucidgravitywatch.repository.SupersededRead) {
+            AppLog.i(TAG) { "$source dropped: overtaken by a newer read, or an older report than the last" }
             markTelemetryStaleIfOld()
             if (ticket == readNumber) _uiState.update { it.copy(isPolling = false, isLoading = false) }
             return false
@@ -1134,7 +1217,10 @@ class GravityWatchViewModel(
         } catch (err: Throwable) {
             if (ticket < appliedRead) return false
             appliedRead = ticket
-            AppLog.w(TAG) { "$source failed: ${err.javaClass.simpleName}" }
+            AppLog.w(TAG) {
+                "$source failed: ${err.javaClass.simpleName}" +
+                    ((err as? LucidApiException)?.let { " grpc=${it.grpcStatus} http=${it.httpStatus ?: "-"}" } ?: "")
+            }
             consecutivePollFailures++
             val rateLimited = err.isRateLimit()
             if (rateLimited) {
@@ -1327,8 +1413,12 @@ class GravityWatchViewModel(
 
     private fun wakeIfAsleep(vehicle: GravityVehicleSnapshot) {
         val silentReport = _uiState.value.isReportOld && !_uiState.value.hasLiveReports
-        if ((vehicle.powerState.isAwake && !silentReport) || _uiState.value.hasLiveReports) return
+        if ((vehicle.powerState.isAwake && !silentReport) || _uiState.value.hasLiveReports) {
+            noteNoAutoWake(null)
+            return
+        }
         if (vehicle.powerState.isUpdating || isTooLowToWakeUnasked(vehicle)) {
+            noteNoAutoWake(if (vehicle.powerState.isUpdating) "the car is installing software" else "battery nearly empty")
             // The car is installing software (also when that is what an old report says: a car
             // being flashed sends nothing for a while), or its battery is nearly empty: leave it
             // alone. The user can still tap to wake it, and a wake-up they asked for keeps its
@@ -1339,21 +1429,34 @@ class GravityWatchViewModel(
             return
         }
         if (!_uiState.value.isInteractive) {
-            AppLog.d(TAG) { "Car is ${vehicle.powerState.displayName}; not waking while watch is not interactive" }
+            noteNoAutoWake("the watch is not being looked at")
             return
         }
-        if (wakeJob?.isActive == true) return
+        if (wakeJob?.isActive == true) {
+            noteNoAutoWake("one was sent, or failed, a moment ago")
+            return
+        }
         if (rateLimitBackoffJob?.isActive == true) {
             // Lucid Cloud asked for fewer requests. The allowance belongs to the account, and the
             // phone app draws on it too: no wake-up is sent unasked until the pause is over.
+            noteNoAutoWake("pause after a rate limit")
             return
         }
         if (!mayAutoWake()) {
+            noteNoAutoWake(
+                when {
+                    !_uiState.value.wakeOnOpen -> "\"Wake car on open\" is off"
+                    autoWakeAttempts >= MAX_AUTO_WAKE_ATTEMPTS -> "$MAX_AUTO_WAKE_ATTEMPTS sent already, the car did not answer"
+                    else -> "the app has been open for more than ${AUTO_WAKE_WINDOW_MS / 60_000} minutes"
+                }
+            )
             // Not waking (any more): show "Car asleep", which the user can tap to wake.
             if (_uiState.value.isWakingVehicle) _uiState.update { it.copy(isWakingVehicle = false) }
             return
         }
         autoWakeAttempts++
+        noteNoAutoWake(null)
+        AppLog.i(TAG) { "Wake-up $autoWakeAttempts of $MAX_AUTO_WAKE_ATTEMPTS sent unasked" }
         requestWake(vehicle, automatic = true)
     }
 
@@ -1558,6 +1661,23 @@ class GravityWatchViewModel(
         val next = !_uiState.value.wakeOnOpen
         repository.setWakeOnOpenEnabled(next)
         _uiState.update { it.copy(wakeOnOpen = next) }
+    }
+
+    /**
+     * Switches the diagnostic log on or off (see DiagnosticLog). It only records what the app
+     * does and what the car reports; nothing more is asked of Lucid Cloud or the car for it.
+     */
+    fun toggleDiagnosticLog() {
+        val next = !_uiState.value.diagnosticLog
+        repository.setDiagnosticLogEnabled(next)
+        _uiState.update { it.copy(diagnosticLog = next) }
+        if (next) {
+            // What the log would have shown so far: the car as it is now. (The screen's line
+            // follows by itself: see init.)
+            lastCarLine = null
+            lastNoWakeReason = null
+            _uiState.value.activeVehicle?.let { logCarState(it) }
+        }
     }
 
     /**
@@ -1893,7 +2013,7 @@ class GravityWatchViewModel(
         refreshAfter: Boolean = true,
         block: suspend (GravityVehicleSnapshot) -> Unit
     ) {
-        AppLog.i(TAG) { "Command \"$actionLabel\" requested" }
+        AppLog.i(TAG) { "Command \"$actionLabel\" requested; ${carAtAGlance(vehicle)}" }
         val generation = selectionGeneration
         invalidateReads()
         settlingCommandFailed = false
@@ -2030,7 +2150,10 @@ class GravityWatchViewModel(
                 // Warnings are written in release builds too: they do not name the command, which
                 // can carry a value (a temperature, a charge limit).
                 AppLog.w(TAG) { "Command not confirmed by car in time" }
-                AppLog.i(TAG) { "not confirmed: \"$actionLabel\"" }
+                AppLog.i(TAG) {
+                    "not confirmed: \"$actionLabel\"; " +
+                        (_uiState.value.activeVehicle?.let { carAtAGlance(it) } ?: "no car")
+                }
                 // Of two requests the car may show one: then only the other is unconfirmed, and
                 // that is the one the message and the recent commands list name.
                 val unconfirmedPart = expectedCondition?.unconfirmedPart?.let { part ->
@@ -2098,7 +2221,10 @@ class GravityWatchViewModel(
         if (target != LockState.LOCKED && target != LockState.UNLOCKED) return
         val label = if (target == LockState.LOCKED) "Locking doors" else "Unlocking doors"
         val current = controllableVehicle(label) ?: return
-        if (current.lockState == LockState.UNKNOWN && target != LockState.LOCKED) return
+        if (current.lockState == LockState.UNKNOWN && target != LockState.LOCKED) {
+            AppLog.i(TAG) { "Ignoring \"$label\": the car reports no lock state" }
+            return
+        }
         if (current.lockState == target) {
             AppLog.i(TAG) { "Ignoring \"$label\": doors already ${target.displayName}" }
             return
@@ -2120,7 +2246,10 @@ class GravityWatchViewModel(
     fun setFrunkOpen(open: Boolean) {
         val label = if (open) "Opening Frunk" else "Closing Frunk"
         val current = controllableVehicle(label) ?: return
-        if (current.frunkState == DoorState.UNKNOWN) return
+        if (current.frunkState == DoorState.UNKNOWN) {
+            AppLog.i(TAG) { "Ignoring \"$label\": the car reports no frunk state" }
+            return
+        }
         if (current.frunkState.confirms(open)) {
             AppLog.i(TAG) { "Ignoring \"$label\": frunk already ${current.frunkState.displayName}" }
             return
@@ -2143,7 +2272,10 @@ class GravityWatchViewModel(
     fun setRearTrunkOpen(open: Boolean) {
         val label = if (open) "Opening Rear Trunk" else "Closing Rear Trunk"
         val current = controllableVehicle(label) ?: return
-        if (current.rearTrunkState == DoorState.UNKNOWN) return
+        if (current.rearTrunkState == DoorState.UNKNOWN) {
+            AppLog.i(TAG) { "Ignoring \"$label\": the car reports no trunk state" }
+            return
+        }
         if (current.rearTrunkState.confirms(open)) {
             AppLog.i(TAG) { "Ignoring \"$label\": trunk already ${current.rearTrunkState.displayName}" }
             return
@@ -2711,6 +2843,10 @@ class GravityWatchViewModel(
         AppLog.i(TAG) { "Signing out" }
         val session = repository.getActiveSession()
         clearSignedInState()
+        // The wearer's own sign-out takes the log with it (a watch that is handed on). A sign-in
+        // that expired by itself does not: what led up to it is what the log is for.
+        repository.eraseDiagnosticLog()
+        _uiState.update { it.copy(diagnosticLog = false) }
         if (session != null) {
             viewModelScope.launch {
                 try {
@@ -2780,7 +2916,8 @@ class GravityWatchViewModel(
             usePsi = repository.isPsiPreferred(),
             requireScreenLock = repository.isScreenLockRequired(),
             privateSurfaces = repository.privateSurfaces(),
-            wakeOnOpen = repository.isWakeOnOpenEnabled()
+            wakeOnOpen = repository.isWakeOnOpenEnabled(),
+            diagnosticLog = repository.isDiagnosticLogEnabled()
         )
     }
 

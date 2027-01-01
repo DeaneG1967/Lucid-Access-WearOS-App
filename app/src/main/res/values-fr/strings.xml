@@ -185,6 +185,8 @@
     <string name="part_open">Partielle</string>
     <string name="privacy">Mode privé</string>
     <string name="privacy_detail">masquer les données sur la tuile et le cadran</string>
+    <string name="ui_diagnostic_log">Journal de diagnostic</string>
+    <string name="ui_diagnostic_log_detail">pour chercher une panne\u00A0; reste sur la montre</string>
     <string name="hidden">Privé</string>
     <string name="open_app">Toucher pour ouvrir</string>
     <string name="ready_poll">Interrogation de Lucid</string>

@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -1137,6 +1138,7 @@ class GravityWatchAppUiTest {
         var unitToggles = 0
         var screenLockToggles = 0
         var wakeOnOpenToggles = 0
+        var diagnosticLogToggles = 0
         var signOuts = 0
         composeTestRule.setContent {
             LucidGravityWatchTheme {
@@ -1147,6 +1149,7 @@ class GravityWatchAppUiTest {
                     onToggleTemperatureUnit = { unitToggles++ },
                     onToggleScreenLockRequired = { screenLockToggles++ },
                     onToggleWakeOnOpen = { wakeOnOpenToggles++ },
+                    onToggleDiagnosticLog = { diagnosticLogToggles++ },
                     onLogout = { signOuts++ }
                 )
             }
@@ -1161,6 +1164,10 @@ class GravityWatchAppUiTest {
         assertEquals(1, screenLockToggles)
         composeTestRule.onNodeWithTag("settings_wake_on_open").performScrollTo().performClick()
         assertEquals(1, wakeOnOpenToggles)
+        // The diagnostic log is off as the app ships, and one tap asks for it.
+        composeTestRule.onNodeWithTag("settings_diagnostic_log").performScrollTo()
+            .assertIsDisplayed().assertIsOff().performClick()
+        assertEquals(1, diagnosticLogToggles)
         composeTestRule.onNodeWithTag("settings_account").performScrollTo().assertIsDisplayed()
 
         // Sign out asks first; cancelling keeps the user signed in.

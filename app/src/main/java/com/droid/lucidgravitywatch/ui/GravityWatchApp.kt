@@ -146,6 +146,7 @@ fun GravityWatchApp(viewModel: GravityWatchViewModel) {
         onToggleScreenLockRequired = viewModel::toggleScreenLockRequired,
         onTogglePrivacy = viewModel::togglePrivacy,
         onToggleWakeOnOpen = viewModel::toggleWakeOnOpen,
+        onToggleDiagnosticLog = viewModel::toggleDiagnosticLog,
         onToggleWatchBezelFrame = viewModel::toggleWatchBezelFrame,
         onRefresh = viewModel::refreshVehicles,
         onWakeVehicle = { viewModel.wakeVehicle() },
@@ -187,6 +188,7 @@ fun GravityWatchScreen(
     onToggleScreenLockRequired: () -> Unit = {},
     onTogglePrivacy: () -> Unit = {},
     onToggleWakeOnOpen: () -> Unit = {},
+    onToggleDiagnosticLog: () -> Unit = {},
     onToggleWatchBezelFrame: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onWakeVehicle: () -> Unit = {},
@@ -356,6 +358,7 @@ fun GravityWatchScreen(
                                     onToggleScreenLockRequired = onToggleScreenLockRequired,
                                     onTogglePrivacy = onTogglePrivacy,
                                     onToggleWakeOnOpen = onToggleWakeOnOpen,
+                                    onToggleDiagnosticLog = onToggleDiagnosticLog,
                                     onWakeVehicle = onWakeVehicleFromDetails,
                                     onLogout = onLogout
                                 )

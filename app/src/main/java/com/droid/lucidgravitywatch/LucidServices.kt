@@ -3,10 +3,12 @@ package com.droid.lucidgravitywatch
 import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import androidx.wear.tiles.TileService
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import com.droid.lucidgravitywatch.complication.BatteryComplicationService
 import com.droid.lucidgravitywatch.network.OkHttpLucidGrpcTransport
+import com.droid.lucidgravitywatch.repository.DiagnosticLogSwitch
 import com.droid.lucidgravitywatch.repository.LucidCloudVehicleRepository
 import com.droid.lucidgravitywatch.repository.LucidVehicleRepository
 import com.droid.lucidgravitywatch.storage.KeystoreLockCanary
@@ -19,6 +21,7 @@ import com.droid.lucidgravitywatch.summary.SharedPreferencesVehicleSummaryStore
 import com.droid.lucidgravitywatch.summary.VehicleSummaryTracker
 import com.droid.lucidgravitywatch.tile.VehicleTileService
 import com.droid.lucidgravitywatch.util.AppLog
+import com.droid.lucidgravitywatch.util.DiagnosticLog
 
 /**
  * The objects the activity, the tile and the complication share: one session store (and with it
@@ -61,11 +64,27 @@ class LucidServices(
                 initiallyPrivate = sessionStore.privateSurfaces(),
                 requestSurfaceUpdate = { requestSurfaceUpdate(appContext) }
             )
+            // The app's own folder on the watch's shared storage, which a computer reaches over
+            // adb; the private folder when the watch has none.
+            val diagnosticLog = DiagnosticLog(
+                directory = { appContext.getExternalFilesDir(null) ?: appContext.filesDir }
+            )
+            // The app and the watch, so that a log says what wrote it. Nothing of the account.
+            val logHeader = "Lucid Access ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), " +
+                "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}"
+            if (sessionStore.isDiagnosticLogEnabled()) diagnosticLog.start(logHeader)
             val repository = LucidCloudVehicleRepository(
                 transport = OkHttpLucidGrpcTransport(),
                 sessionStore = sessionStore,
                 autoWakeSleepingVehicle = true,
-                vehicleStateObserver = summaryTracker
+                vehicleStateObserver = summaryTracker,
+                diagnosticLog = object : DiagnosticLogSwitch {
+                    override fun set(on: Boolean) {
+                        if (on) diagnosticLog.start(logHeader) else diagnosticLog.stop()
+                    }
+
+                    override fun erase() = diagnosticLog.clear()
+                }
             )
             val lockCanary = KeystoreLockCanary(appContext)
             val screenLockCheck =
