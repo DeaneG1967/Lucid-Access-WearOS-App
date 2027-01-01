@@ -2635,4 +2635,43 @@ class GravityWatchAppUiTest {
         composeTestRule.onNodeWithTag("confirmation_popup_overlay").assertDoesNotExist()
         assertEquals(listOf(48, 15), rates)
     }
+
+    @Test
+    fun awakeCarWithNoFrunkOrTrunkReading_saysWhyTheButtonsAreHeld_andCanStillBeLocked() {
+        // A Gravity a moment after waking: the buttons that open the car and the other pages wait
+        // for the frunk and the trunk to be reported. Held with nothing on the screen to say so,
+        // the watch passed for one that ignores its taps.
+        val car = mutableStateOf(sampleGravity.copy(
+            frunkState = DoorState.UNKNOWN, rearTrunkState = DoorState.UNKNOWN, lockState = LockState.UNLOCKED
+        ))
+        val lockTargets = mutableListOf<LockState>()
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = dashboardState(WatchPage.HOME, car.value),
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onSetLock = { lockTargets += it }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Reading car status…")
+        listOf("overview_frunk_button", "overview_trunk_button", "nav_charging_button", "nav_climate_button", "nav_flonk_button")
+            .forEach { tag -> composeTestRule.onNodeWithTag(tag).assertIsNotEnabled() }
+
+        // Locking needs neither hatch and can only make the car safer: one tap, as always.
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled().performClick()
+        assertEquals(listOf(LockState.LOCKED), lockTargets)
+
+        // Unlocking opens the car, and waits like the rest.
+        car.value = car.value.copy(lockState = LockState.LOCKED)
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Reading car status…")
+
+        // Both reported: the line goes, and everything is offered again.
+        car.value = car.value.copy(frunkState = DoorState.CLOSED, rearTrunkState = DoorState.CLOSED)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled()
+        composeTestRule.onNodeWithTag("nav_climate_button").assertIsEnabled()
+    }
 }

@@ -206,7 +206,7 @@ data class GravityWatchUiState(
                 awaitingVehicleStateLabel != null -> "$awaitingVehicleStateLabel…"
                 isCommandPending -> "Sending command…"
                 unwatched -> GravityWatchViewModel.AMBIENT_MESSAGE
-                !hasFreshTelemetry -> "Reading car status…"
+                !hasFreshTelemetry -> GravityWatchViewModel.READING_CAR_MESSAGE
                 isWakeSettling -> "Waking car…"
                 !isVehicleReachable -> when {
                     isWakingVehicle -> "Waking car…"
@@ -222,6 +222,18 @@ data class GravityWatchUiState(
 
     val areControlsLocked: Boolean
         get() = controlsLockedReason != null
+
+    /**
+     * The car answers, but its report has no reading of the frunk or the trunk: a Gravity's
+     * first reports after a wake are like that, and the home screen holds what opens the car and
+     * its other pages until both are known. Said on the home screen's status line
+     * ([GravityWatchViewModel.READING_CAR_MESSAGE]): buttons that are held with nothing on the
+     * screen to say why pass for a watch that ignores its taps. Locking is not held by it.
+     */
+    val hatchesUnknown: Boolean
+        get() = activeVehicle?.let {
+            it.frunkState == DoorState.UNKNOWN || it.rearTrunkState == DoorState.UNKNOWN
+        } == true
 
     /**
      * Why the commands that are dangerous on a moving car (unlock, open the frunk, the trunk or
@@ -343,6 +355,8 @@ class GravityWatchViewModel(
         private const val GRPC_ABORTED = 10
         private const val GRPC_DATA_LOSS = 15
         const val NO_RECENT_REPORT_MESSAGE = "No recent report"
+        /** The car's state is not known well enough to act on yet: no read, or a partial report. */
+        const val READING_CAR_MESSAGE = "Reading car status…"
         const val FAST_POLL_INTERVAL_MS = 1_000L
         const val AMBIENT_POLL_INTERVAL_MS = 30_000L
         const val RATE_LIMITED_POLL_INTERVAL_MS = 15_000L

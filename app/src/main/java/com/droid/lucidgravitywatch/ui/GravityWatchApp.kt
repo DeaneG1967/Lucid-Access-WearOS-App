@@ -813,8 +813,10 @@ private fun SimplifiedWatchDashboard(
     // Controls stay frozen until the car is awake, its state is confirmed by Lucid Cloud,
     // and both frunk and trunk have reported known states.
     val controlsLockedReason = uiState.controlsLockedReason
-    val hatchesUnknown = vehicle.frunkState == DoorState.UNKNOWN || vehicle.rearTrunkState == DoorState.UNKNOWN
+    val hatchesUnknown = uiState.hatchesUnknown
     val controlsEnabled = controlsLockedReason == null && !hatchesUnknown
+    // Held for the hatches alone: the status line says so (see GravityWatchUiState.hatchesUnknown).
+    val hatchesReason = GravityWatchViewModel.READING_CAR_MESSAGE.takeIf { hatchesUnknown && controlsLockedReason == null }
     // The car is being driven, or has gone silent and may be: nothing that opens it is offered.
     val drivingHazard = uiState.drivingHazardReason
     val mayOpen = controlsEnabled && drivingHazard == null
@@ -924,7 +926,7 @@ private fun SimplifiedWatchDashboard(
             // this line when there is nothing more pressing to say, in place of the charging
             // power or the car's name.
             val openDoors = openDoorsText(vehicle)
-            val statusLine = uiState.errorMessage ?: controlsLockedReason ?: drivingHazard ?: openDoors
+            val statusLine = uiState.errorMessage ?: controlsLockedReason ?: drivingHazard ?: hatchesReason ?: openDoors
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = if (statusLine == null && showChargingPower) {
@@ -1094,7 +1096,10 @@ private fun SimplifiedWatchDashboard(
                     // With no reading of the lock ("?") a tap locks: that can only make the car safer.
                     if (isLocked) pendingConfirmation = PendingConfirmationAction.UNLOCK else onSetLock(LockState.LOCKED)
                 },
-                enabled = (if (isLocked) mayOpen else controlsEnabled) && !vehicle.isInMotion,
+                // Unlocking waits for the frunk and the trunk to be known, like all that opens
+                // the car. Locking does not: it needs neither, it can only make the car safer,
+                // and a car that has just woken is most often one somebody wants to lock.
+                enabled = (if (isLocked) mayOpen else controlsLockedReason == null) && !vehicle.isInMotion,
                 testTag = "primary_lock_toggle_button"
             )
 

@@ -6507,4 +6507,45 @@ class GravityWatchViewModelTest {
             }
         }
     }
+
+    @Test
+    fun carThatReportsNoFrunkOrTrunkState_canStillBeLocked_andTheScreenSaysWhyTheRestIsHeld() = runTest {
+        // A Gravity a moment after it woke: awake, its doors unlocked, the frunk and the trunk
+        // not reported yet. The home screen holds what opens the car until they are.
+        val repo = awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(
+                lockState = LockState.UNLOCKED,
+                frunkState = DoorState.UNKNOWN,
+                rearTrunkState = DoorState.UNKNOWN
+            )
+        }
+        val viewModel = signedIn(repo)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            val state = viewModel.uiState.value
+            assertTrue(state.hatchesUnknown)
+            // Not one of the reasons that hold every command: locking goes through.
+            assertNull(state.controlsLockedReason)
+
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+
+            // Nothing is sent for a frunk or a trunk whose state is not known.
+            viewModel.setFrunkOpen(true)
+            viewModel.setRearTrunkOpen(true)
+            runCurrent()
+            assertEquals(0, repo.frunkCommandCount)
+            assertEquals(0, repo.trunkCommandCount)
+
+            repo.snapshot = repo.snapshot.copy(frunkState = DoorState.CLOSED, rearTrunkState = DoorState.CLOSED)
+            advanceTimeBy(GravityWatchViewModel.IDLE_POLL_INTERVAL_MS + 1)
+            runCurrent()
+            assertFalse(viewModel.uiState.value.hatchesUnknown)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
 }

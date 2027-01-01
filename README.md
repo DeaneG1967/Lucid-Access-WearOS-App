@@ -156,6 +156,8 @@ It stops asking when the app is no longer on screen. The app has no ambient mode
 
 When a request fails, the app shows the error and freezes the controls until a new state arrives. When you come back to the app and the state it has is more than 15 seconds old, it shows "Reading car status…" and freezes the controls in the same way.
 
+A car that has just woken can answer before it has read all of itself: its first reports may leave the frunk and the trunk as unknown. Until both are reported, the home screen holds the buttons that open the car (unlock, frunk, trunk) and the buttons to the other pages, and its status line reads "Reading car status…" to say so. The lock button still locks: locking needs neither of the two and can only make the car safer.
+
 ### Commands
 
 After a command the app waits for the car itself to report the new state (for example, doors unlocked). Flash and Honk change no state that the car reports, so they count as done once Lucid's cloud accepts them. Until then the status line names the command and the other controls are frozen. If the car has not reported the new state after 45 seconds, the app shows "not confirmed by car". When the car confirms a Lock while a door, the frunk or the trunk is open, the status line names what is open ("Open: FL, Frunk") and the watch vibrates as for a failure: the car is locked, but not shut.
