@@ -2784,4 +2784,37 @@ class GravityWatchAppUiTest {
         assertEquals(1, closes)
         composeTestRule.onNodeWithTag("log_page_overlay").assertDoesNotExist()
     }
+
+    @Test
+    fun carThatStoppedReporting_holdsEveryButton_andItsLineWakesIt() {
+        // The last report says "awake" and is seconds old, but no new one arrives: what is sent
+        // to this car now is accepted by Lucid Cloud and lost. By the slower test
+        // (hasLiveReports) it still counts as there.
+        val state = mutableStateOf(
+            dashboardState(WatchPage.HOME).copy(isCarQuiet = true, hasLiveReports = true, wakeOnOpen = false)
+        )
+        var wakeRequests = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(
+                    uiState = state.value,
+                    onSelectRegion = {},
+                    onLogin = { _, _, _ -> },
+                    onWakeVehicle = { wakeRequests++ }
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("vehicle_status_text")
+            .assertTextEquals("No recent report · tap to wake").performClick()
+        assertEquals(1, wakeRequests)
+
+        state.value = state.value.copy(isWakingVehicle = true)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertTextEquals("Waking car…").assertHasNoClickAction()
+
+        // It reports again: nothing is held.
+        state.value = state.value.copy(isWakingVehicle = false, isCarQuiet = false)
+        composeTestRule.onNodeWithTag("vehicle_status_text").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled()
+    }
 }

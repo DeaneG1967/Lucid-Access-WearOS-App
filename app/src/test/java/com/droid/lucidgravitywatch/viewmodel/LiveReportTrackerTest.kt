@@ -1,0 +1,44 @@
+package com.droid.lucidgravitywatch.viewmodel
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LiveReportTrackerTest {
+    private var now = 1_000_000L
+    private val tracker = LiveReportTracker { now }
+
+    @Test
+    fun advancedWithin_isTrueOnlyAfterANewReportWasSeen_andLapsesWithWatchTime() {
+        // The first report read is not a new one: nothing is known of when the car sent it.
+        assertFalse(tracker.observe("car", 500_000L))
+        assertFalse(tracker.advancedWithin(15_000L))
+
+        now += 3_000L
+        tracker.observe("car", 503_000L)
+        assertTrue(tracker.advancedWithin(15_000L))
+
+        // The same report again, read after read: the car has stopped sending.
+        now += 15_000L
+        tracker.observe("car", 503_000L)
+        assertTrue(tracker.advancedWithin(15_000L))
+        now += 1L
+        tracker.observe("car", 503_000L)
+        assertFalse(tracker.advancedWithin(15_000L))
+
+        now += 3_000L
+        tracker.observe("car", 521_000L)
+        assertTrue(tracker.advancedWithin(15_000L))
+    }
+
+    @Test
+    fun advancedWithin_startsOverWithAnotherCar() {
+        tracker.observe("car", 500_000L)
+        now += 3_000L
+        tracker.observe("car", 503_000L)
+        assertTrue(tracker.advancedWithin(15_000L))
+
+        tracker.observe("other", 900_000L)
+        assertFalse(tracker.advancedWithin(15_000L))
+    }
+}

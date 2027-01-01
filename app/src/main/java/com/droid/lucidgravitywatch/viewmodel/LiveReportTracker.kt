@@ -52,6 +52,9 @@ internal class LiveReportTracker(private val now: () -> Long) {
             now() - lastAdvanceAt <= GravityWatchViewModel.LIVE_REPORT_STALE_AFTER_MS
     }
 
+    /** A new report was seen to arrive within the last [ms] of watch time. */
+    fun advancedWithin(ms: Long): Boolean = advanced && now() - lastAdvanceAt <= ms
+
     private companion object {
         /** A car reports every 1-3 s, so two reads see reports this much further apart at most. */
         const val READ_SLACK_MS = 5_000L

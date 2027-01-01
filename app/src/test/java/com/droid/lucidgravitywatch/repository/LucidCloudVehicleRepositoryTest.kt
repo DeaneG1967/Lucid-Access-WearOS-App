@@ -360,4 +360,25 @@ class LucidCloudVehicleRepositoryTest {
             transport.recordedCalls.map { it.second }
         )
     }
+
+    @Test
+    fun demoCar_reportsAnewAtEveryRead_soItNeverReadsAsACarThatStoppedReporting() = runTest {
+        // The app holds the controls of a car whose newest report is more than a few seconds
+        // old. The demo car kept the time of its last command for a report time.
+        val repo = LucidCloudVehicleRepository(FakeGrpcTransport(), InMemorySessionStore())
+        val car = repo.login(
+            LucidCloudVehicleRepository.DEMO_REVIEWER_EMAIL,
+            LucidCloudVehicleRepository.DEMO_REVIEWER_PASSWORD,
+            LucidRegion.US
+        ).single()
+
+        val before = System.currentTimeMillis()
+        val read = repo.fetchVehicleState(car)
+        assertTrue(read.lastUpdatedMs >= before)
+        val listed = repo.fetchVehicles().single()
+        assertTrue(listed.lastUpdatedMs >= read.lastUpdatedMs)
+        // What the demo car was told to do is kept.
+        repo.setDoorLocks(listed, LockState.UNLOCKED)
+        assertEquals(LockState.UNLOCKED, repo.fetchVehicleState(listed).lockState)
+    }
 }
