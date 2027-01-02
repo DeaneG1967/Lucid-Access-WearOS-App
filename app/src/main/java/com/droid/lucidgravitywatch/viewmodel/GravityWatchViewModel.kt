@@ -153,6 +153,18 @@ data class GravityWatchUiState(
      */
     val isCarQuiet: Boolean = false,
     /**
+     * The reports of a car that does not report an awake state are taken for those of a car
+     * that is online: at once when it is plugged in (a Gravity that charges reports SLEEP_CHARGE
+     * throughout, with a new report every 1-3 s), and otherwise only when they have kept
+     * arriving for [GravityWatchViewModel.STEADY_REPORTS_AFTER_MS].
+     *
+     * In a log of 2027-01-01 a car that was not plugged in answered a wake-up with ten seconds
+     * of reports that said SLEEP, and went silent again. Those passed for a car that is online:
+     * "Waking car…" went away, the controls were free, the count of wake-ups began anew, and
+     * the next wake-up waited 52 s, until the reports were 30 s old.
+     */
+    val hasSteadyReports: Boolean = false,
+    /**
      * Goes up each time the watch stops being looked at (screen off, app left). The screens tie
      * their open questions and editors to it, so "Unlock Doors?" never waits for the next person
      * who raises the wrist.
@@ -192,10 +204,12 @@ data class GravityWatchUiState(
 
     /**
      * The active car reports an awake state and is still sending reports (see [isCarQuiet]), or
-     * it reports another state and is evidently online because its reports keep arriving.
+     * it reports another state and is evidently online because its reports keep arriving
+     * ([hasSteadyReports]: a few seconds of them are not that).
      */
     val isVehicleReachable: Boolean
-        get() = if (activeVehicle?.powerState?.isAwake == true) !isCarQuiet else hasLiveReports
+        get() = if (activeVehicle?.powerState?.isAwake == true) !isCarQuiet
+        else hasLiveReports && hasSteadyReports
 
     /**
      * Why vehicle controls are frozen, or null when the car is awake and its status is known.
@@ -506,6 +520,14 @@ class GravityWatchViewModel(
         const val LIVE_REPORT_MAX_SPACING_MS = 10_000L
         /** Live status lapses when no new report has arrived for this long (watch time). */
         const val LIVE_REPORT_STALE_AFTER_MS = 30_000L
+        /**
+         * For how long the reports of a car that says "asleep" and is not plugged in must keep
+         * arriving before it is taken for online (see [GravityWatchUiState.hasSteadyReports]).
+         * About twice the ten seconds of reports that a car which stayed asleep was seen to
+         * send after a wake-up, and less than [WAKE_RETRY_INTERVAL_MS]: a car that is online is
+         * found to be before another wake-up is due.
+         */
+        const val STEADY_REPORTS_AFTER_MS = 20_000L
         /** Cabin setpoint range accepted by SetCabinTemperature (about 60-85 °F). */
         const val MIN_CABIN_TEMP_C = 15.5
         const val MAX_CABIN_TEMP_C = 29.5
@@ -711,6 +733,12 @@ class GravityWatchViewModel(
     private var consecutivePollFailures: Int = 0
     /** Automatic wake-ups sent since the car was last reachable (see [MAX_AUTO_WAKE_ATTEMPTS]). */
     private var autoWakeAttempts: Int = 0
+    /** Watch time of the first of the reports that have kept arriving; see [reportsAreSteady]. */
+    private var reportsArrivingSinceMs: Long? = null
+    /** Watch time of the read that showed the newest of them. */
+    private var newestReportReadAtMs = 0L
+    /** The car has been taken for online by its reports, and they are still live. */
+    private var reportsProvenSteady = false
     /**
      * When the app came to the screen ([elapsedRealtimeMs]), for [AUTO_WAKE_WINDOW_MS]; null
      * while it is off the screen. A tap on "tap to wake", another car and a sign-in start it
@@ -1298,8 +1326,9 @@ class GravityWatchViewModel(
             // old report says (awake, in gear), the car is woken like one that reported "asleep".
             val silentReport = polledVehicle != null && reportOld && !liveReports
             val quiet = polledVehicle != null && isQuiet(polledVehicle, liveReports)
+            val steady = polledVehicle != null && reportsAreSteady(polledVehicle, liveReports)
             // The same test as GravityWatchUiState.isVehicleReachable.
-            val reachable = if (polledVehicle?.powerState?.isAwake == true) !quiet else liveReports
+            val reachable = if (polledVehicle?.powerState?.isAwake == true) !quiet else liveReports && steady
             val now = elapsedRealtimeMs()
             lastFetchSuccessAtMs = now
             if (readsList) lastListSuccessAtMs = now
@@ -1322,6 +1351,7 @@ class GravityWatchViewModel(
                     hasLiveReports = liveReports,
                     isReportOld = reportOld,
                     isCarQuiet = quiet,
+                    hasSteadyReports = steady,
                     isWakingVehicle = it.isWakingVehicle && (!reachable || silentReport),
                     isWakeSettling = wakeSettle.isSettling,
                     isRateLimited = false,
@@ -1560,7 +1590,9 @@ class GravityWatchViewModel(
                 return
             }
             // Woken like a car that reports "asleep": what follows holds for this one too.
-        } else if ((vehicle.powerState.isAwake && !silentReport) || _uiState.value.hasLiveReports) {
+        } else if ((vehicle.powerState.isAwake && !silentReport) ||
+            (_uiState.value.hasLiveReports && _uiState.value.hasSteadyReports)
+        ) {
             noteNoAutoWake(null)
             return
         }
@@ -1636,6 +1668,63 @@ class GravityWatchViewModel(
             reports.unchangedForMs() < LIVE_REPORT_MAX_SPACING_MS -> "its newest report was first read a moment ago"
             else -> null
         }
+    }
+
+    /**
+     * Whether the reports of [vehicle] are those of a car that is online, although it may
+     * report a sleep state (see [GravityWatchUiState.hasSteadyReports]). Asked right after a
+     * read, which is when the watch sees a new report.
+     *
+     * - A car that reports an awake state, or that is plugged in, is believed as soon as its
+     *   reports are live, as before.
+     * - Any other is believed when its reports have kept arriving for
+     *   [STEADY_REPORTS_AFTER_MS], counted on the watch's clock from the read that showed the
+     *   first of them to the read that showed the newest. A read that finds none arrived for
+     *   [REPORT_QUIET_AFTER_MS] ends the count, and the next report begins a new one.
+     * - A car that is believed stays so until its reports are no longer live, as before.
+     *
+     * So a car that says "asleep", is not plugged in and sends reports for a few seconds is
+     * treated as the sleeping car it says it is: "Waking car…" stays, the controls stay held,
+     * the wake-ups sent so far count, and the next one goes out when it is due. It is sent
+     * nothing that a sleeping car is not sent. A car of that kind which really is online has
+     * its controls after twenty seconds, which is before a second wake-up would go out.
+     */
+    private fun reportsAreSteady(vehicle: GravityVehicleSnapshot, liveReports: Boolean): Boolean {
+        val now = elapsedRealtimeMs()
+        if (reports.advancedAtLastRead) {
+            // Reads that were far apart (the app was left meanwhile) say nothing of the time
+            // between them.
+            if (reportsArrivingSinceMs == null || now - newestReportReadAtMs > LIVE_REPORT_STALE_AFTER_MS) {
+                reportsArrivingSinceMs = now
+            }
+            newestReportReadAtMs = now
+        } else if (!reports.advancedWithin(REPORT_QUIET_AFTER_MS)) {
+            reportsArrivingSinceMs = null
+        }
+        if (!liveReports) {
+            reportsProvenSteady = false
+            return false
+        }
+        if (reportsProvenSteady) return true
+        val saysOnline = vehicle.powerState.isAwake ||
+            vehicle.powerState == PowerState.SLEEP_CHARGE || vehicle.chargeState.isCablePluggedIn
+        val keptArrivingMs = reportsArrivingSinceMs?.let { newestReportReadAtMs - it } ?: 0L
+        if (saysOnline) {
+            reportsProvenSteady = true
+        } else if (keptArrivingMs >= STEADY_REPORTS_AFTER_MS) {
+            AppLog.i(TAG) {
+                "Car says ${vehicle.powerState.displayName} and has kept reporting for " +
+                    "${keptArrivingMs / 1000}s: taken for online"
+            }
+            reportsProvenSteady = true
+        } else if (!_uiState.value.hasLiveReports) {
+            // Said once, when the reports begin.
+            AppLog.i(TAG) {
+                "Car says ${vehicle.powerState.displayName} and is not plugged in: its reports count " +
+                    "when they have kept arriving for ${STEADY_REPORTS_AFTER_MS / 1000}s"
+            }
+        }
+        return reportsProvenSteady
     }
 
     private fun mayAutoWake(): Boolean =
@@ -2120,10 +2209,13 @@ class GravityWatchViewModel(
         wakeHoldReason = null
         errorHeldUntilMs = Long.MIN_VALUE
         reports.reset()
+        reportsArrivingSinceMs = null
+        reportsProvenSteady = false
         resetWakeSettle()
         _uiState.update {
             it.copy(recentCommands = emptyList(), isWakeSettling = false, isWakingVehicle = false, isCommandPending = false, awaitingVehicleStateLabel = null,
-                hasLiveReports = false, isReportOld = false, isCarQuiet = false, errorMessage = null, statusBanner = null)
+                hasLiveReports = false, isReportOld = false, isCarQuiet = false, hasSteadyReports = false,
+                errorMessage = null, statusBanner = null)
         }
     }
 

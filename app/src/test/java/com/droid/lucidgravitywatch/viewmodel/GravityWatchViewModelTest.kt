@@ -7967,4 +7967,213 @@ class GravityWatchViewModelTest {
             viewModel.suspendPolling()
         }
     }
+
+    /** What the log says of the wake-ups sent unasked, while [block] runs. */
+    private inline fun wakeUpsLogged(block: (List<String>) -> Unit) {
+        val logged = mutableListOf<String>()
+        val sinkBefore = com.droid.lucidgravitywatch.util.AppLog.sink
+        com.droid.lucidgravitywatch.util.AppLog.sink = { _, _, message ->
+            if (message.startsWith("Wake-up ")) logged += message
+        }
+        try {
+            block(logged)
+        } finally {
+            com.droid.lucidgravitywatch.util.AppLog.sink = sinkBefore
+        }
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.signedInOnTheTestClock(repo: FakeLucidVehicleRepository) =
+        GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+            .also { it.login("owner@lucidmotors.com", "password123", LucidRegion.US) }
+
+    @Test
+    fun fewSecondsOfReportsAfterAWakeUp_fromACarThatStillSaysAsleep_areNotItsAnswer() = runTest {
+        // Log of 2027-01-01, 19:32: Lucid accepted the wake-up, the car (not plugged in) stayed
+        // in SLEEP, sent new reports for ten seconds and went silent. They passed for a car that
+        // is online: the controls were free, the count of wake-ups began anew, and the next one
+        // waited 52 s, until the reports were 30 s old.
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(chargeState = ChargeState.NOT_CONNECTED)
+            wakeHasNoEffect = true
+        }
+        val viewModel = signedInOnTheTestClock(repo)
+        runCurrent()
+        wakeUpsLogged { logged ->
+            try {
+                viewModel.setInteractivePowerState(true)
+                runCurrent()
+                assertEquals(1, repo.wakeCount)
+
+                advanceTimeBy(8_000)
+                runCurrent()
+                repo.advanceReportOnStateFetchMs = 1_500L
+                advanceTimeBy(10_000)
+                runCurrent()
+                // The reports arrive, and the car is still the sleeping car it says it is.
+                assertTrue(viewModel.uiState.value.hasLiveReports)
+                assertFalse(viewModel.uiState.value.isVehicleReachable)
+                assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
+
+                repo.advanceReportOnStateFetchMs = 0L
+                advanceTimeBy(10_000)
+                runCurrent()
+                // 28 s after the wake-up: the next is not due yet.
+                assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
+                assertEquals(1, repo.wakeCount)
+
+                advanceTimeBy(5_000)
+                runCurrent()
+                assertEquals(2, repo.wakeCount)
+                assertEquals(listOf("Wake-up 1 of 3 sent unasked", "Wake-up 2 of 3 sent unasked"), logged)
+            } finally {
+                viewModel.suspendPolling()
+            }
+        }
+    }
+
+    @Test
+    fun carThatAnswersEveryWakeUpWithAFewReports_isSentThree_thenTheLineIsThereToTap() = runTest {
+        // Each burst of reports used to begin the count anew: such a car was sent a wake-up
+        // every 50 s for as long as the app stayed in front.
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(chargeState = ChargeState.NOT_CONNECTED)
+            wakeHasNoEffect = true
+        }
+        val viewModel = signedInOnTheTestClock(repo)
+        runCurrent()
+        fun reportsForTenSeconds() {
+            advanceTimeBy(5_000)
+            runCurrent()
+            repo.advanceReportOnStateFetchMs = 1_500L
+            advanceTimeBy(10_000)
+            runCurrent()
+            repo.advanceReportOnStateFetchMs = 0L
+        }
+        wakeUpsLogged { logged ->
+            try {
+                viewModel.setInteractivePowerState(true)
+                runCurrent()
+                assertEquals(1, repo.wakeCount)
+                reportsForTenSeconds()
+                advanceTimeBy(18_000)
+                runCurrent()
+                assertEquals(2, repo.wakeCount)
+                reportsForTenSeconds()
+                advanceTimeBy(18_000)
+                runCurrent()
+                assertEquals(3, repo.wakeCount)
+                reportsForTenSeconds()
+                advanceTimeBy(120_000)
+                runCurrent()
+
+                assertEquals(3, repo.wakeCount)
+                assertEquals(
+                    listOf("Wake-up 1 of 3 sent unasked", "Wake-up 2 of 3 sent unasked", "Wake-up 3 of 3 sent unasked"),
+                    logged
+                )
+                assertEquals("Car asleep", viewModel.uiState.value.controlsLockedReason)
+                assertTrue(viewModel.uiState.value.canWakeManually)
+                viewModel.wakeVehicle()
+                runCurrent()
+                assertEquals(4, repo.wakeCount)
+            } finally {
+                viewModel.suspendPolling()
+            }
+        }
+    }
+
+    @Test
+    fun carThatSaysAsleepUnplugged_andKeepsReporting_hasItsControlsAfterTwentySeconds() = runTest {
+        // Not seen so far: a car that is online, says SLEEP and is not plugged in. It is not
+        // locked out, and it is sent the one wake-up of the opening and no other.
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(chargeState = ChargeState.NOT_CONNECTED)
+            advanceReportOnStateFetchMs = 1_500L
+            wakeHasNoEffect = true
+        }
+        val viewModel = signedInOnTheTestClock(repo)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.hasLiveReports)
+            assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
+
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isVehicleReachable)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+
+            // From here on it is judged as before: a pause in its reports does not take it back.
+            repo.advanceReportOnStateFetchMs = 0L
+            advanceTimeBy(12_000)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isVehicleReachable)
+            repo.advanceReportOnStateFetchMs = 1_500L
+            advanceTimeBy(90_000)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun chargingCarWhoseReportsPauseWhenAWakeUpWouldBeDue_isSentNone() = runTest {
+        // A Gravity that charges reports SLEEP_CHARGE throughout and is online. It is believed
+        // as soon as its reports are live, and a pause in them, also one that runs across the
+        // 30 s after the wake-up of the opening, changes nothing for it.
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.SLEEP_CHARGE, chargeState = ChargeState.CHARGING)
+            advanceReportOnStateFetchMs = 1_500L
+            wakeHasNoEffect = true
+        }
+        val viewModel = signedInOnTheTestClock(repo)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+
+            advanceTimeBy(17_000)
+            runCurrent()
+            repo.advanceReportOnStateFetchMs = 0L
+            advanceTimeBy(20_000)
+            runCurrent()
+            // 42 s after the wake-up, 20 s into the pause.
+            assertTrue(viewModel.uiState.value.isVehicleReachable)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+            repo.advanceReportOnStateFetchMs = 1_500L
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun carWithACableIn_thatSaysPlainAsleep_isBelievedByItsReportsAtOnce() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.SLEEP, chargeState = ChargeState.EVSE_NOT_READY)
+            advanceReportOnStateFetchMs = 1_500L
+            wakeHasNoEffect = true
+        }
+        val viewModel = signedInOnTheTestClock(repo)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isVehicleReachable)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
 }
