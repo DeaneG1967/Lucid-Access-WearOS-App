@@ -7809,4 +7809,94 @@ class GravityWatchViewModelTest {
             viewModel.suspendPolling()
         }
     }
+
+    /** A view model on a clock that can be put forward: the watch's processor slept meanwhile. */
+    private fun kotlinx.coroutines.test.TestScope.signedInOnAWatchThatSleeps(
+        repo: FakeLucidVehicleRepository,
+        sleptMs: () -> Long
+    ): GravityWatchViewModel {
+        val wallStart = 1_800_000_000_000L
+        return GravityWatchViewModel.Factory(
+            repo,
+            elapsedRealtimeMs = { testScheduler.currentTime + sleptMs() },
+            wallClockMs = { wallStart + testScheduler.currentTime + sleptMs() }
+        ).create(GravityWatchViewModel::class.java).also {
+            it.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        }
+    }
+
+    @Test
+    fun wakeUpOnAWatchThatDimmed_isFollowedByTheNextAfterThirtySecondsOfRealTime() = runTest {
+        // Log of 2027-01-01: the watch dimmed during a wake, its processor slept, and the 30 s
+        // after the wake-up took 86 s. Three looks at the watch in that time sent nothing.
+        var slept = 0L
+        val repo = FakeLucidVehicleRepository().apply { wakeHasNoEffect = true }
+        val viewModel = signedInOnAWatchThatSleeps(repo) { slept }
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+
+            advanceTimeBy(5_000)
+            runCurrent()
+            viewModel.setInteractivePowerState(false)
+            runCurrent()
+            // 40 s in which no timer of the app moves.
+            slept += 40_000L
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(2, repo.wakeCount)
+            assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
+
+            // Never sooner than that: with the processor awake throughout it is 30 s, as before.
+            advanceTimeBy(GravityWatchViewModel.WAKE_RETRY_INTERVAL_MS - 4_000L)
+            runCurrent()
+            assertEquals(2, repo.wakeCount)
+            advanceTimeBy(6_000)
+            runCurrent()
+            assertEquals(3, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun wakeUpOnAWatchThatDimmed_givesTheLineBackToTapAfterThirtySecondsOfRealTime() = runTest {
+        // In the same log the line read "Waking car…" and took no tap for those 86 s.
+        var slept = 0L
+        val repo = FakeLucidVehicleRepository().apply {
+            wakeHasNoEffect = true
+            wakeOnOpenPref = false
+        }
+        val viewModel = signedInOnAWatchThatSleeps(repo) { slept }
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(0, repo.wakeCount)
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertFalse(viewModel.uiState.value.canWakeManually)
+
+            advanceTimeBy(5_000)
+            runCurrent()
+            viewModel.setInteractivePowerState(false)
+            runCurrent()
+            slept += 40_000L
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertEquals("Car asleep", viewModel.uiState.value.controlsLockedReason)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(2, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
 }

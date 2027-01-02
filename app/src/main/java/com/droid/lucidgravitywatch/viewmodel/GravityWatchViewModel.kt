@@ -712,6 +712,11 @@ class GravityWatchViewModel(
 
     /** Tells the wake-up that is under way from one it replaced (see [requestWake]). */
     private var wakeToken: Any? = null
+    /**
+     * When the wait after the last wake-up is over ([elapsedRealtimeMs]); null while the request
+     * itself is being sent, and when there is no wait (see [isWakeHeld]).
+     */
+    private var wakeHoldUntilMs: Long? = null
 
     /** Wake-up requests that failed in a row, and when the last one did (see [WAKE_FAILED_RETRY_MS]). */
     private var wakeFailuresInARow: Int = 0
@@ -1536,7 +1541,7 @@ class GravityWatchViewModel(
             if (tooEarly != null) {
                 // The controls are held and the line can be tapped to wake it meanwhile.
                 noteNoAutoWake(tooEarly)
-                if (_uiState.value.isWakingVehicle && wakeJob?.isActive != true) {
+                if (_uiState.value.isWakingVehicle && !isWakeHeld()) {
                     _uiState.update { it.copy(isWakingVehicle = false) }
                 }
                 return
@@ -1552,7 +1557,7 @@ class GravityWatchViewModel(
             // being flashed sends nothing for a while), or its battery is nearly empty: leave it
             // alone. The user can still tap to wake it, and a wake-up they asked for keeps its
             // "Waking car…" until that attempt is over.
-            if (_uiState.value.isWakingVehicle && wakeJob?.isActive != true) {
+            if (_uiState.value.isWakingVehicle && !isWakeHeld()) {
                 _uiState.update { it.copy(isWakingVehicle = false) }
             }
             return
@@ -1568,7 +1573,7 @@ class GravityWatchViewModel(
             noteNoAutoWake("the watch is not being looked at")
             return
         }
-        if (wakeJob?.isActive == true) {
+        if (isWakeHeld()) {
             noteNoAutoWake("one was sent, or failed, a moment ago")
             return
         }
@@ -1663,12 +1668,17 @@ class GravityWatchViewModel(
      * stays asleep. The line is a button again, and a tap during the wait is told why it has to
      * wait (see [wakeVehicle]).
      *
+     * The hold is counted on the watch's real time (see [isWakeHeld]): a watch that dims
+     * during a wake must not keep the line on "Waking car…", and refuse a tap on it, for minutes
+     * after the wake-up was given up.
+     *
      * [automatic] marks a wake-up nobody asked for (see [wakeIfAsleep]). With [record] set, what
      * became of the request is listed under "Recent" on the Details page, where it was asked for.
      */
     private fun requestWake(vehicle: GravityVehicleSnapshot, automatic: Boolean = false, record: Boolean = false) {
         val reachableWhenSent = _uiState.value.isVehicleReachable
         wakeHoldReason = null
+        wakeHoldUntilMs = null
         val token = Any()
         wakeToken = token
         _uiState.update { it.copy(isWakingVehicle = true, isWakeRequestUnderWay = true) }
@@ -1755,16 +1765,9 @@ class GravityWatchViewModel(
                     }
                 }
             }
+            wakeHoldUntilMs = elapsedRealtimeMs() + holdMs
             delay(holdMs)
-            wakeHoldReason = null
-            // Still asleep (or silent with an old report) and no further automatic attempt will
-            // follow: stop saying "Waking car…" (and polling every second for it).
-            val stillNeedsWake = !_uiState.value.isVehicleReachable ||
-                _uiState.value.drivingHazardReason == NO_RECENT_REPORT_MESSAGE
-            if (stillNeedsWake && !mayAutoWake()) {
-                AppLog.i(TAG) { "Car did not wake; waiting for the user to ask again" }
-                _uiState.update { it.copy(isWakingVehicle = false) }
-            }
+            endWakeHold()
         }.also { job ->
             // Over, however it ended (also cancelled with the car or the sign-in), unless a
             // newer wake-up has taken its place.
@@ -1772,6 +1775,44 @@ class GravityWatchViewModel(
                 if (wakeToken === token) _uiState.update { it.copy(isWakeRequestUnderWay = false) }
             }
         }
+    }
+
+    /** The wait after a wake-up is over: what [requestWake] held back may go on. */
+    private fun endWakeHold() {
+        wakeHoldUntilMs = null
+        wakeHoldReason = null
+        // Still asleep (or silent with an old report) and no further automatic attempt will
+        // follow: stop saying "Waking car…" (and polling every second for it).
+        val stillNeedsWake = !_uiState.value.isVehicleReachable ||
+            _uiState.value.drivingHazardReason == NO_RECENT_REPORT_MESSAGE
+        if (stillNeedsWake && !mayAutoWake()) {
+            AppLog.i(TAG) { "Car did not wake; waiting for the user to ask again" }
+            _uiState.update { it.copy(isWakingVehicle = false) }
+        }
+    }
+
+    /**
+     * A wake-up is being sent, or the wait after the last one is still running: no other is
+     * sent meanwhile.
+     *
+     * The wait is [wakeJob]'s `delay`, and that counts only while the watch's processor runs.
+     * A watch with a dimmed screen lets it sleep: in a log of 2027-01-01 the 30 s after a
+     * wake-up took 86 s, in which three looks at the watch sent nothing and the line could not
+     * be tapped. So whoever asks is also told by the watch's real-time clock
+     * ([wakeHoldUntilMs]), and a wait that is over by that clock is ended here. It never ends
+     * early, and the repository keeps its own 30 s between two wake-ups to a car, on the same
+     * clock, whatever is asked of it.
+     */
+    private fun isWakeHeld(): Boolean {
+        val job = wakeJob
+        if (job?.isActive != true) return false
+        val until = wakeHoldUntilMs
+        if (until == null || elapsedRealtimeMs() < until) return true
+        AppLog.i(TAG) { "The wait after the last wake-up is over by the clock" }
+        job.cancel()
+        endWakeHold()
+        _uiState.update { it.copy(isWakeRequestUnderWay = false) }
+        return false
     }
 
     fun selectRegion(region: LucidRegion) {
@@ -2533,7 +2574,7 @@ class GravityWatchViewModel(
      */
     fun wakeVehicle(fromDetails: Boolean = false) {
         val current = _uiState.value.activeVehicle ?: return
-        if (wakeJob?.isActive == true) {
+        if (isWakeHeld()) {
             AppLog.i(TAG) { "Ignoring wake request: wake already in progress" }
             // The last wake-up failed or was refused and the next one has to wait: say so. A tap
             // that changes nothing on the screen is taken for a tap that missed, and repeated.
