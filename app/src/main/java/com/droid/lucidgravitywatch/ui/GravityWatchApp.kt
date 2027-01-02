@@ -127,12 +127,33 @@ internal fun hapticConstantFor(feedback: CommandFeedback, sdkInt: Int = Build.VE
     else -> HapticFeedbackConstants.REJECT
 }
 
+/**
+ * A command that waits for the car keeps the screen on until the car has answered or the wait is
+ * over. Left to itself the watch dims after some seconds and stops the app soon after: the wait
+ * then stood still, "not confirmed" was said minutes later or not at all, and a lock that the
+ * car never got could not be sent a second time (see the view model's sendLockAgainIfLost).
+ * The time limit is for a wait that should fail to end.
+ */
+@Composable
+internal fun CommandScreenHold(awaitingCar: Boolean) {
+    var held by remember { mutableStateOf(false) }
+    LaunchedEffect(awaitingCar) {
+        held = awaitingCar
+        if (awaitingCar) {
+            delay(GravityWatchViewModel.COMMAND_SCREEN_ON_MAX_MS)
+            held = false
+        }
+    }
+    if (held) KeepScreenOn()
+}
+
 @Composable
 fun GravityWatchApp(viewModel: GravityWatchViewModel, logShare: LogShare? = null) {
     val uiState by viewModel.uiState.collectAsState()
     // The hand-over of the diagnostic log is the watch's business, not the car's: it does not
     // pass through the view model.
     val logShareState by (logShare?.state ?: remember { MutableStateFlow(LogShareState.Idle) }).collectAsState()
+    CommandScreenHold(awaitingCar = uiState.awaitingVehicleStateLabel != null)
     // A command's outcome can be felt: the wrist is usually down again before the car answers.
     val view = LocalView.current
     LaunchedEffect(viewModel, view) {

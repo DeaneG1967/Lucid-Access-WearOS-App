@@ -64,4 +64,21 @@ class LiveReportTrackerTest {
         now += 4_000L
         assertEquals(4_000L, tracker.unchangedForMs())
     }
+
+    @Test
+    fun advancedAtLastRead_saysWhetherTheLastReadBroughtANewReport() {
+        assertFalse(tracker.advancedAtLastRead)
+        tracker.observe("car", 500_000L)
+        // The first report seen is not a new one: there was none before it to be newer than.
+        assertFalse(tracker.advancedAtLastRead)
+        now += 3_000L
+        tracker.observe("car", 503_000L)
+        assertTrue(tracker.advancedAtLastRead)
+        now += 3_000L
+        tracker.observe("car", 503_000L)
+        assertFalse(tracker.advancedAtLastRead)
+        now += 3_000L
+        tracker.observe("other", 900_000L)
+        assertFalse(tracker.advancedAtLastRead)
+    }
 }
