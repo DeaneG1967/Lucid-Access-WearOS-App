@@ -2719,7 +2719,9 @@ class GravityWatchViewModelTest {
     @Test
     fun carThatDoesNotWake_isNotSentWakeUpsForever() = runTest {
         val repo = FakeLucidVehicleRepository().apply { wakeHasNoEffect = true }
-        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        var now = 0L
+        val viewModel = GravityWatchViewModel.Factory(repo, elapsedRealtimeMs = { now })
+            .create(GravityWatchViewModel::class.java)
         viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
         runCurrent()
         try {
@@ -2746,12 +2748,22 @@ class GravityWatchViewModelTest {
             assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
             assertFalse(viewModel.uiState.value.canWakeManually)
 
-            // Looking at the watch again allows a new round.
+            // Looking at the watch again a moment later does not start a new round...
             advanceTimeBy(600_000L)
             runCurrent()
             val afterManual = repo.wakeCount
             viewModel.setInteractivePowerState(false)
             runCurrent()
+            now += 10_000L
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(afterManual, repo.wakeCount)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+
+            // ...coming back to it after more than a minute does.
+            viewModel.setInteractivePowerState(false)
+            runCurrent()
+            now += GravityWatchViewModel.AUTO_WAKE_NEW_ROUND_AFTER_MS + 1_000L
             viewModel.setInteractivePowerState(true)
             runCurrent()
             assertEquals(afterManual + 1, repo.wakeCount)
@@ -4330,6 +4342,7 @@ class GravityWatchViewModelTest {
         val round = GravityWatchViewModel.MAX_AUTO_WAKE_ATTEMPTS
         fun lookAwayAndBack() {
             viewModel.setInteractivePowerState(false)
+            advanceTimeBy(GravityWatchViewModel.AUTO_WAKE_NEW_ROUND_AFTER_MS + 1_000L)
             runCurrent()
             viewModel.setInteractivePowerState(true)
             runCurrent()
@@ -4340,7 +4353,7 @@ class GravityWatchViewModelTest {
             runCurrent()
             assertEquals(round, repo.wakeCount)
 
-            // Five minutes in, a look starts another round, as before.
+            // Five minutes in, a look after a minute away starts another round.
             lookAwayAndBack()
             advanceTimeBy(120_000)
             runCurrent()
@@ -6677,7 +6690,8 @@ class GravityWatchViewModelTest {
     @Test
     fun carThatStopsReporting_holdsItsControlsWithinSeconds_andTakesTheCommandWhenItReportsAgain() = runTest {
         // Seen on a watch: the car was unlocked, then sent nothing for a minute. A lock tapped
-        // 22 s into that minute was accepted by Lucid Cloud and never reached the car.
+        // 22 s into that minute was accepted by Lucid Cloud and never reached the car. So was,
+        // on another day, an unlock tapped 15 s into such a minute.
         val wallStart = 1_800_000_000_000L
         val repo = awakeUnlockableRepo().apply {
             snapshot = snapshot.copy(lockState = LockState.UNLOCKED)
@@ -6694,12 +6708,13 @@ class GravityWatchViewModelTest {
             // Its reports stop.
             val last = wallStart + testScheduler.currentTime
             repo.reportClock = { last }
-            advanceTimeBy(10_000)
+            advanceTimeBy(4_000)
             runCurrent()
+            // One report late is no silence yet.
             assertNull(viewModel.uiState.value.controlsLockedReason)
-            advanceTimeBy(12_000)
+            advanceTimeBy(6_000)
             runCurrent()
-            // 22 s on. By the older test it still counts as reporting; it is held all the same.
+            // 10 s on. By the older test it still counts as reporting; it is held all the same.
             assertTrue(viewModel.uiState.value.hasLiveReports)
             assertTrue(viewModel.uiState.value.isCarQuiet)
             assertEquals(GravityWatchViewModel.NO_RECENT_REPORT_MESSAGE, viewModel.uiState.value.controlsLockedReason)
@@ -6809,6 +6824,29 @@ class GravityWatchViewModelTest {
     }
 
     @Test
+    fun carThatReportsEveryFourAndAHalfSeconds_isNeverTakenForOneThatStopped() = runTest {
+        // Slower than any car seen so far (one to three seconds): its buttons stay its own.
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            reportClock = { wallStart + (testScheduler.currentTime / 4_500L) * 4_500L }
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            repeat(60) {
+                advanceTimeBy(1_000)
+                runCurrent()
+                assertFalse("after ${it + 1} s", viewModel.uiState.value.isCarQuiet)
+                assertNull("after ${it + 1} s", viewModel.uiState.value.controlsLockedReason)
+            }
+            assertEquals(0, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
     fun watchClockTwoMinutesAhead_holdsTheControlsForAReadOrTwo_andWakesNothing() = runTest {
         // Every report looks two minutes old from this watch. The car sends a new one every few
         // seconds: once the watch has seen that, the clocks no longer count. And a report that
@@ -6842,7 +6880,7 @@ class GravityWatchViewModelTest {
 
     @Test
     fun chargingCarThatReadsAsleep_staysReachableByItsReports_whateverTheirAge() = runTest {
-        // SLEEP_CHARGE is not an awake state: the fifteen-second rule is for cars whose report
+        // SLEEP_CHARGE is not an awake state: the rule on silence is for cars whose report
         // says "awake", and this one is judged by its reports arriving, as before.
         val carStart = 1_800_000_000_000L
         val repo = awakeUnlockableRepo().apply {
@@ -6986,6 +7024,1154 @@ class GravityWatchViewModelTest {
             advanceTimeBy(120_000)
             runCurrent()
             assertTrue(repo.wakeCount >= 1)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun diagnosticLog_countsTheRegularReads_withTheAgeOfTheCarsNewestReportAtEach() = runTest {
+        // What tells a car that listens from one that has stopped: the first keeps its newest
+        // report a few seconds old, the second's grows older with every read.
+        val lines = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val ages = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            reportClock = { wallStart + (testScheduler.currentTime / 1_500L) * 1_500L }
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            com.droid.lucidgravitywatch.util.AppLog.sink = { _, tag, message -> lines += "$tag: $message" }
+            val named = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+            com.droid.lucidgravitywatch.util.AppLog.routineSink = { what, value, unit ->
+                named += "$what [$unit]"
+                ages += value
+            }
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            assertTrue(ages.toString(), ages.size >= 3)
+            assertTrue(ages.toString(), ages.all { it in 0L..1L })
+            assertEquals(setOf("poll completed, report age [s]"), named.toSet())
+            // None of them is a line of its own.
+            assertTrue(lines.toString(), lines.none { "poll completed" in it })
+
+            // Its reports stop: the age goes up read by read.
+            val last = wallStart + testScheduler.currentTime
+            repo.reportClock = { last }
+            ages.clear()
+            advanceTimeBy(9_500)
+            runCurrent()
+            assertEquals(ages.toString(), ages.sorted(), ages.toList())
+            assertTrue(ages.toString(), ages.last() >= 9L)
+        } finally {
+            com.droid.lucidgravitywatch.util.AppLog.sink = null
+            viewModel.suspendPolling()
+        }
+    }
+
+    // ---- A lock or unlock that the car never got is sent a second time, once ----
+
+    /** A car that reports every 1.5 s, on a watch whose clock agrees with it. */
+    private fun kotlinx.coroutines.test.TestScope.reportingCar(wallStart: Long, lock: LockState) =
+        awakeUnlockableRepo().apply {
+            snapshot = snapshot.copy(lockState = lock)
+            reportClock = { wallStart + (testScheduler.currentTime / 1_500L) * 1_500L }
+        }
+
+    @Test
+    fun lockTappedInTheFirstSecondsOfASilence_isSentASecondTime_whenTheCarReportsAgain() = runTest {
+        // Seen on a watch, three times: the car stops reporting for about a minute, a lock or
+        // unlock tapped before the watch can know is accepted by Lucid Cloud and never reaches
+        // the car, and the car then goes on as if nothing had been asked of it.
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            // Its reports stop. Two seconds on nothing shows yet, and the tap goes out.
+            val last = wallStart + testScheduler.currentTime
+            repo.reportClock = { last }
+            advanceTimeBy(2_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+
+            // Half a minute of silence: nothing more is sent into it, and no wake-up either.
+            advanceTimeBy(30_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+            assertTrue(viewModel.uiState.value.isCarQuiet)
+            assertEquals("Locking doors…", viewModel.uiState.value.controlsLockedReason)
+            assertEquals(0, repo.wakeCount)
+
+            // The car reports again, still unlocked: now it gets the lock.
+            repo.reportClock = { wallStart + (testScheduler.currentTime / 1_500L) * 1_500L }
+            repo.deferCloudStateUpdateOnCommand = false
+            advanceTimeBy(8_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED, LockState.LOCKED), repo.lockStatesSent)
+            assertEquals(LockState.LOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+            assertNull(viewModel.uiState.value.errorMessage)
+            assertEquals(CommandResult.CONFIRMED, viewModel.uiState.value.recentCommands.first().result)
+            assertEquals(0, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun silenceLongerThanTheWait_extendsIt_andTheLockIsSentWhenTheCarIsBack() = runTest {
+        // The car is silent for 55 s after the tap: longer than the 45 s a command is waited
+        // for. "Not confirmed" at 45 s would come ten seconds before the car could be asked.
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED).apply { wakeOnOpenPref = false }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            val last = wallStart + testScheduler.currentTime
+            repo.reportClock = { last }
+            advanceTimeBy(2_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+
+            advanceTimeBy(50_000)
+            runCurrent()
+            // Past the 45 s: still waiting, nothing said yet, nothing more sent.
+            assertEquals("Locking doors…", viewModel.uiState.value.controlsLockedReason)
+            assertNull(viewModel.uiState.value.errorMessage)
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+
+            advanceTimeBy(5_000)
+            repo.reportClock = { wallStart + (testScheduler.currentTime / 1_500L) * 1_500L }
+            repo.deferCloudStateUpdateOnCommand = false
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED, LockState.LOCKED), repo.lockStatesSent)
+            assertEquals(LockState.LOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+            assertNull(viewModel.uiState.value.errorMessage)
+            assertEquals(0, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun carThatNeverComesBack_endsInNotConfirmed_afterOneExtension_withNothingSentAgain() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED).apply { wakeOnOpenPref = false }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            val last = wallStart + testScheduler.currentTime
+            repo.reportClock = { last }
+            advanceTimeBy(2_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+
+            advanceTimeBy(88_000)
+            runCurrent()
+            assertEquals("Locking doors…", viewModel.uiState.value.controlsLockedReason)
+            advanceTimeBy(4_000)
+            runCurrent()
+            // Twice 45 s, and that is all.
+            assertEquals("Locking doors not confirmed by car", viewModel.uiState.value.errorMessage)
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+            assertEquals(0, repo.wakeCount)
+
+            // A car that comes back after that is sent nothing: the wearer was told, and asks.
+            repo.reportClock = { wallStart + (testScheduler.currentTime / 1_500L) * 1_500L }
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun carThatReportsAllAlong_andShowsNothingAfterSixSeconds_getsTheLockOnceMore_andNeverAThird() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+
+            // A car that got it shows it within four seconds: nothing is sent again that soon.
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+
+            advanceTimeBy(4_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED, LockState.LOCKED), repo.lockStatesSent)
+            assertEquals("Locking doors…", viewModel.uiState.value.controlsLockedReason)
+
+            // The second is not carried out either: it is watched for 20 s, and that is the end.
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertEquals("Locking doors…", viewModel.uiState.value.controlsLockedReason)
+            advanceTimeBy(8_000)
+            runCurrent()
+            assertEquals("Locking doors not confirmed by car", viewModel.uiState.value.errorMessage)
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED, LockState.LOCKED), repo.lockStatesSent)
+            assertEquals(0, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun lockThatTheCarCarriesOut_isSentOnce() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            viewModel.setLock(LockState.LOCKED)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+            assertEquals(LockState.LOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun lockThatLucidCloudRefuses_isNotSentASecondTime() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            repo.nextLockError = LucidApiException(grpcStatus = 7, message = "refused")
+            viewModel.setLock(LockState.LOCKED)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun unlockThatTheCarNeverGot_isSentASecondTime_whileTheWatchStayedLookedAt() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.LOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
+            repo.deferCloudStateUpdateOnCommand = false
+            advanceTimeBy(4_000)
+            runCurrent()
+            assertEquals(listOf(LockState.UNLOCKED, LockState.UNLOCKED), repo.lockStatesSent)
+            assertEquals(LockState.UNLOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+            assertNull(viewModel.uiState.value.errorMessage)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun unlock_isNotSentASecondTime_onceTheWatchWasLowered_evenWhenItIsRaisedAgain() = runTest {
+        // The car is not opened behind its owner's back: whoever looks at the watch next did
+        // not ask for it.
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.LOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            advanceTimeBy(2_000)
+            viewModel.setInteractivePowerState(false)
+            advanceTimeBy(1_000)
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
+            // It ended as it did before there was a second request: after the usual 45 s.
+            val outcome = viewModel.uiState.value.recentCommands.first()
+            assertEquals("Unlocking doors", outcome.label)
+            assertEquals(CommandResult.UNCONFIRMED, outcome.result)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun unlock_isNotSentASecondTime_toACarThatIsBeingDrivenByThen() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.LOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            // Somebody got in with the key and drove off.
+            repo.snapshot = repo.snapshot.copy(powerState = PowerState.DRIVE, gearPosition = GearPosition.DRIVE, speedMps = 5.0)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun unlock_isNotSentASecondTime_laterThanTwentySecondsAfterTheTap_aLockStillIs() = runTest {
+        val wallStart = 1_800_000_000_000L
+        for (target in listOf(LockState.UNLOCKED, LockState.LOCKED)) {
+            val repo = reportingCar(wallStart, if (target == LockState.LOCKED) LockState.UNLOCKED else LockState.LOCKED)
+                .apply { wakeOnOpenPref = false }
+            val viewModel = signedInWithClock(repo, wallStart)
+            runCurrent()
+            try {
+                viewModel.setInteractivePowerState(true)
+                advanceTimeBy(12_000)
+                runCurrent()
+                val start = testScheduler.currentTime
+                val last = wallStart + start
+                repo.reportClock = { last }
+                advanceTimeBy(2_000)
+                runCurrent()
+                repo.deferCloudStateUpdateOnCommand = true
+                viewModel.setLock(target)
+                runCurrent()
+                // Silent for 25 s after the tap, then back. Whoever unlocked a car that long
+                // ago may have opened it with the key and locked it again since.
+                advanceTimeBy(25_000)
+                runCurrent()
+                repo.reportClock = { last + (testScheduler.currentTime - start) / 1_500L * 1_500L }
+                repo.deferCloudStateUpdateOnCommand = false
+                advanceTimeBy(8_000)
+                runCurrent()
+                val expected = if (target == LockState.LOCKED) listOf(target, target) else listOf(target)
+                assertEquals("$target", expected, repo.lockStatesSent)
+            } finally {
+                viewModel.suspendPolling()
+            }
+        }
+    }
+
+    @Test
+    fun lock_isNotSentASecondTime_whenTheAppComesBackMinutesAfterTheTap() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            advanceTimeBy(2_000)
+            // The app is left with the lock unconfirmed, and opened again ten minutes later.
+            viewModel.suspendPolling()
+            advanceTimeBy(10 * 60_000)
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(30_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun diagnosticLog_saysWhenALockIsSentASecondTime_andWhy() = runTest {
+        val lines = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            com.droid.lucidgravitywatch.util.AppLog.sink = { _, tag, message -> lines += "$tag: $message" }
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = false
+            advanceTimeBy(9_000)
+            runCurrent()
+
+            val log = lines.toList()
+            assertEquals(log.toString(), 1, log.count { "Command \"Locking doors\" sent a second time: the car is reporting and shows no effect" in it })
+            assertEquals(1, log.count { "Command \"Locking doors\" accepted by Lucid Cloud the second time" in it })
+            assertTrue(log.any { "Confirmed by car: doors Locked" in it })
+        } finally {
+            com.droid.lucidgravitywatch.util.AppLog.sink = null
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun lockLeftUnconfirmed_isSentASecondTime_whenTheWearerLooksAgainWithinTwoMinutes_andNotLater() = runTest {
+        // The lock is tapped, the app is left before the car answers, and the car never got
+        // it. A look at the watch a minute later finds the car unlocked and locks it; a look
+        // after two minutes says "not confirmed", and leaves the asking to the wearer.
+        val wallStart = 1_800_000_000_000L
+        for ((awayMs, sentAgain) in listOf(60_000L to true, 117_000L to false)) {
+            val repo = reportingCar(wallStart, LockState.UNLOCKED)
+            val viewModel = signedInWithClock(repo, wallStart)
+            runCurrent()
+            try {
+                viewModel.setInteractivePowerState(true)
+                advanceTimeBy(12_000)
+                runCurrent()
+                repo.deferCloudStateUpdateOnCommand = true
+                viewModel.setLock(LockState.LOCKED)
+                runCurrent()
+                advanceTimeBy(2_000)
+                viewModel.suspendPolling()
+                advanceTimeBy(awayMs)
+                repo.deferCloudStateUpdateOnCommand = false
+                viewModel.setInteractivePowerState(true)
+                advanceTimeBy(20_000)
+                runCurrent()
+                val expected = if (sentAgain) listOf(LockState.LOCKED, LockState.LOCKED) else listOf(LockState.LOCKED)
+                assertEquals("away for ${awayMs / 1000} s", expected, repo.lockStatesSent)
+                if (sentAgain) assertEquals(LockState.LOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+            } finally {
+                viewModel.suspendPolling()
+            }
+        }
+    }
+
+    @Test
+    fun controlsStayHeld_whileTheSecondRequestIsInFlight_evenWhenTheCarAlreadyShowsTheState() = runTest {
+        // The first unlock got to the car late, just as the second went out on a slow
+        // connection. Released now, the controls would take a "Lock" that the second unlock,
+        // still in flight, could then undo.
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.LOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            advanceTimeBy(5_000)
+            runCurrent()
+            // The second request is held up on its way.
+            val gate = CompletableDeferred<Unit>()
+            repo.lockGate = gate
+            advanceTimeBy(4_000)
+            runCurrent()
+            // Meanwhile the car shows "unlocked" after all.
+            repo.snapshot = repo.snapshot.copy(lockState = LockState.UNLOCKED)
+            advanceTimeBy(3_000)
+            runCurrent()
+            assertEquals(LockState.UNLOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+            assertEquals("Unlocking doors…", viewModel.uiState.value.controlsLockedReason)
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
+
+            // It gets through: now the controls are free, and "Lock" is taken.
+            gate.complete(Unit)
+            runCurrent()
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+            assertEquals(CommandResult.CONFIRMED, viewModel.uiState.value.recentCommands.first().result)
+            repo.lockGate = null
+            repo.deferCloudStateUpdateOnCommand = false
+            viewModel.setLock(LockState.LOCKED)
+            advanceTimeBy(3_000)
+            runCurrent()
+            assertEquals(listOf(LockState.UNLOCKED, LockState.UNLOCKED, LockState.LOCKED), repo.lockStatesSent)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun secondRequestThatIsSlowToLeave_isWaitedFor_fromItsAnswer_notFromTheDecision() = runTest {
+        // On a slow connection the second lock takes ten seconds to be answered. Counted from
+        // the decision, its 20 s would be half gone: "not confirmed" with the lock on its way.
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            advanceTimeBy(5_000)
+            runCurrent()
+            val gate = CompletableDeferred<Unit>()
+            repo.lockGate = gate
+            advanceTimeBy(14_000)
+            runCurrent()
+            // Decided some ten seconds ago, not answered yet.
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED, LockState.LOCKED), repo.lockStatesSent)
+
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertEquals("Locking doors…", viewModel.uiState.value.controlsLockedReason)
+            assertNull(viewModel.uiState.value.errorMessage)
+            advanceTimeBy(8_000)
+            runCurrent()
+            assertEquals("Locking doors not confirmed by car", viewModel.uiState.value.errorMessage)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun secondRequestThatLucidCloudRefuses_endsTheWaitAtOnce() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            advanceTimeBy(5_000)
+            runCurrent()
+            repo.nextLockError = LucidApiException(grpcStatus = 7, message = "refused")
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED, LockState.LOCKED), repo.lockStatesSent)
+            // Nothing to wait for: said within moments, not after another 20 s.
+            assertEquals("Locking doors not confirmed by car", viewModel.uiState.value.errorMessage)
+            assertNull(viewModel.uiState.value.controlsLockedReason)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun secondUnlockStillOnTheWatch_doesNotLeaveIt_onceTheWatchIsLowered() = runTest {
+        // Decided while the wearer was looking; the connection is slow; the wrist goes down.
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.LOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            advanceTimeBy(5_000)
+            runCurrent()
+            val gate = CompletableDeferred<Unit>()
+            repo.lockGate = gate
+            advanceTimeBy(4_000)
+            runCurrent()
+            viewModel.setInteractivePowerState(false)
+            runCurrent()
+            gate.complete(Unit)
+            advanceTimeBy(30_000)
+            runCurrent()
+            assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun secondUnlockStillOnTheWatch_doesNotLeaveIt_laterThanTwentySecondsAfterTheTap() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.LOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            advanceTimeBy(5_000)
+            runCurrent()
+            val gate = CompletableDeferred<Unit>()
+            repo.lockGate = gate
+            // Held up until 22 s after the tap.
+            advanceTimeBy(17_000)
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
+            assertEquals(CommandResult.UNCONFIRMED, viewModel.uiState.value.recentCommands.first().result)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun unlock_isNotSentASecondTime_whileTheFrunkOrTheTrunkIsNotKnown() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.LOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.UNLOCKED)
+            runCurrent()
+            repo.snapshot = repo.snapshot.copy(frunkState = DoorState.UNKNOWN)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun lock_isNotSentASecondTime_whileADoorIsOpen_andIsOnceItIsShut() = runTest {
+        // Somebody is at the car. They may have unlocked it since the tap.
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            repo.snapshot = repo.snapshot.copy(frontLeftDoor = DoorState.OPEN)
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+
+            repo.snapshot = repo.snapshot.copy(frontLeftDoor = DoorState.CLOSED)
+            repo.deferCloudStateUpdateOnCommand = false
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED, LockState.LOCKED), repo.lockStatesSent)
+            assertEquals(LockState.LOCKED, viewModel.uiState.value.activeVehicle?.lockState)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun carThatReadsAsleepWhileCharging_getsNoSecondRequest_forItWouldBringASecondWakeUp() = runTest {
+        // A command to a car that reads "asleep" takes a wake-up with it (the repository's
+        // doing). Its reports keep coming while it charges, so it counts as reachable.
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED).apply {
+            snapshot = snapshot.copy(powerState = PowerState.SLEEP_CHARGE)
+            wakeOnOpenPref = false
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isVehicleReachable)
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.LOCKED)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED), repo.lockStatesSent)
+            assertEquals(0, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun noWakeUpIsSentUnasked_whileACommandWaitsForTheCar() = runTest {
+        // The screen is kept on during the wait, so the watch counts as looked at for as long
+        // as it lasts. A car silent for a minute would be woken by that alone, with the wrist
+        // down: before the screen was kept on, the watch had dimmed by then and sent nothing.
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            val last = wallStart + testScheduler.currentTime
+            repo.reportClock = { last }
+            advanceTimeBy(2_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            // Silent for 85 s by now, the wait still running (45 s, and 45 s more).
+            advanceTimeBy(83_000)
+            runCurrent()
+            assertEquals("Locking doors…", viewModel.uiState.value.controlsLockedReason)
+            assertEquals(0, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun watchLoweredAndRaised_whileTheSecondLockIsInFlight_doesNotStartItsWaitEarly() = runTest {
+        val wallStart = 1_800_000_000_000L
+        val repo = reportingCar(wallStart, LockState.UNLOCKED)
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            repo.deferCloudStateUpdateOnCommand = true
+            viewModel.setLock(LockState.LOCKED)
+            runCurrent()
+            advanceTimeBy(5_000)
+            runCurrent()
+            val gate = CompletableDeferred<Unit>()
+            repo.lockGate = gate
+            advanceTimeBy(4_000)
+            runCurrent()
+            viewModel.setInteractivePowerState(false)
+            advanceTimeBy(2_000)
+            viewModel.setInteractivePowerState(true)
+            // 14 s more on a connection that does not move: the request has neither left nor
+            // failed (it is given up 20 s after it was decided).
+            advanceTimeBy(14_000)
+            runCurrent()
+            assertEquals("Locking doors…", viewModel.uiState.value.controlsLockedReason)
+            assertNull(viewModel.uiState.value.errorMessage)
+
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(LockState.LOCKED, LockState.LOCKED), repo.lockStatesSent)
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertEquals("Locking doors…", viewModel.uiState.value.controlsLockedReason)
+            advanceTimeBy(8_000)
+            runCurrent()
+            assertEquals("Locking doors not confirmed by car", viewModel.uiState.value.errorMessage)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    /** A view model on a clock that can be put forward: the watch's processor slept meanwhile. */
+    private fun kotlinx.coroutines.test.TestScope.signedInOnAWatchThatSleeps(
+        repo: FakeLucidVehicleRepository,
+        sleptMs: () -> Long
+    ): GravityWatchViewModel {
+        val wallStart = 1_800_000_000_000L
+        return GravityWatchViewModel.Factory(
+            repo,
+            elapsedRealtimeMs = { testScheduler.currentTime + sleptMs() },
+            wallClockMs = { wallStart + testScheduler.currentTime + sleptMs() }
+        ).create(GravityWatchViewModel::class.java).also {
+            it.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        }
+    }
+
+    @Test
+    fun wakeUpOnAWatchThatDimmed_isFollowedByTheNextAfterThirtySecondsOfRealTime() = runTest {
+        // Log of 2027-01-01: the watch dimmed during a wake, its processor slept, and the 30 s
+        // after the wake-up took 86 s. Three looks at the watch in that time sent nothing.
+        var slept = 0L
+        val repo = FakeLucidVehicleRepository().apply { wakeHasNoEffect = true }
+        val viewModel = signedInOnAWatchThatSleeps(repo) { slept }
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+
+            advanceTimeBy(5_000)
+            runCurrent()
+            viewModel.setInteractivePowerState(false)
+            runCurrent()
+            // 40 s in which no timer of the app moves.
+            slept += 40_000L
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(2, repo.wakeCount)
+            assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
+
+            // Never sooner than that: with the processor awake throughout it is 30 s, as before.
+            advanceTimeBy(GravityWatchViewModel.WAKE_RETRY_INTERVAL_MS - 4_000L)
+            runCurrent()
+            assertEquals(2, repo.wakeCount)
+            advanceTimeBy(6_000)
+            runCurrent()
+            assertEquals(3, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun wakeUpOnAWatchThatDimmed_givesTheLineBackToTapAfterThirtySecondsOfRealTime() = runTest {
+        // In the same log the line read "Waking car…" and took no tap for those 86 s.
+        var slept = 0L
+        val repo = FakeLucidVehicleRepository().apply {
+            wakeHasNoEffect = true
+            wakeOnOpenPref = false
+        }
+        val viewModel = signedInOnAWatchThatSleeps(repo) { slept }
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(0, repo.wakeCount)
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertFalse(viewModel.uiState.value.canWakeManually)
+
+            advanceTimeBy(5_000)
+            runCurrent()
+            viewModel.setInteractivePowerState(false)
+            runCurrent()
+            slept += 40_000L
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertEquals("Car asleep", viewModel.uiState.value.controlsLockedReason)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(2, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun looksAtAWatchThatKeepsDimming_areOneRoundOfWakeUps_thenTheLineIsThereToTap() = runTest {
+        // Log of 2027-01-01: a car that did not answer, a watch that dimmed every few seconds,
+        // and four wake-ups that were each "1 of 3", because every look began the count anew.
+        val repo = FakeLucidVehicleRepository().apply { wakeHasNoEffect = true }
+        val viewModel = signedInWithClock(repo, 1_800_000_000_000L)
+        runCurrent()
+        fun dimFor(ms: Long) {
+            viewModel.setInteractivePowerState(false)
+            advanceTimeBy(ms)
+            runCurrent()
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+        }
+        val logged = mutableListOf<String>()
+        val sinkBefore = com.droid.lucidgravitywatch.util.AppLog.sink
+        com.droid.lucidgravitywatch.util.AppLog.sink = { _, _, message -> logged += message }
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+
+            dimFor(25_000)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(2, repo.wakeCount)
+            dimFor(25_000)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(3, repo.wakeCount)
+            assertEquals(
+                listOf("Wake-up 1 of 3 sent unasked", "Wake-up 2 of 3 sent unasked", "Wake-up 3 of 3 sent unasked"),
+                logged.filter { it.startsWith("Wake-up ") }
+            )
+
+            // The three are used up: further looks send nothing, and the line can be tapped.
+            dimFor(40_000)
+            advanceTimeBy(5_000)
+            runCurrent()
+            dimFor(40_000)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(3, repo.wakeCount)
+            assertEquals("Car asleep", viewModel.uiState.value.controlsLockedReason)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(4, repo.wakeCount)
+        } finally {
+            com.droid.lucidgravitywatch.util.AppLog.sink = sinkBefore
+            viewModel.suspendPolling()
+        }
+    }
+
+    /** What the log says of the wake-ups sent unasked, while [block] runs. */
+    private inline fun wakeUpsLogged(block: (List<String>) -> Unit) {
+        val logged = mutableListOf<String>()
+        val sinkBefore = com.droid.lucidgravitywatch.util.AppLog.sink
+        com.droid.lucidgravitywatch.util.AppLog.sink = { _, _, message ->
+            if (message.startsWith("Wake-up ")) logged += message
+        }
+        try {
+            block(logged)
+        } finally {
+            com.droid.lucidgravitywatch.util.AppLog.sink = sinkBefore
+        }
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.signedInOnTheTestClock(repo: FakeLucidVehicleRepository) =
+        GravityWatchViewModel.Factory(repo) { testScheduler.currentTime }
+            .create(GravityWatchViewModel::class.java)
+            .also { it.login("owner@lucidmotors.com", "password123", LucidRegion.US) }
+
+    @Test
+    fun fewSecondsOfReportsAfterAWakeUp_fromACarThatStillSaysAsleep_areNotItsAnswer() = runTest {
+        // Log of 2027-01-01, 19:32: Lucid accepted the wake-up, the car (not plugged in) stayed
+        // in SLEEP, sent new reports for ten seconds and went silent. They passed for a car that
+        // is online: the controls were free, the count of wake-ups began anew, and the next one
+        // waited 52 s, until the reports were 30 s old.
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(chargeState = ChargeState.NOT_CONNECTED)
+            wakeHasNoEffect = true
+        }
+        val viewModel = signedInOnTheTestClock(repo)
+        runCurrent()
+        wakeUpsLogged { logged ->
+            try {
+                viewModel.setInteractivePowerState(true)
+                runCurrent()
+                assertEquals(1, repo.wakeCount)
+
+                advanceTimeBy(8_000)
+                runCurrent()
+                repo.advanceReportOnStateFetchMs = 1_500L
+                advanceTimeBy(10_000)
+                runCurrent()
+                // The reports arrive, and the car is still the sleeping car it says it is.
+                assertTrue(viewModel.uiState.value.hasLiveReports)
+                assertFalse(viewModel.uiState.value.isVehicleReachable)
+                assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
+
+                repo.advanceReportOnStateFetchMs = 0L
+                advanceTimeBy(10_000)
+                runCurrent()
+                // 28 s after the wake-up: the next is not due yet.
+                assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
+                assertEquals(1, repo.wakeCount)
+
+                advanceTimeBy(5_000)
+                runCurrent()
+                assertEquals(2, repo.wakeCount)
+                assertEquals(listOf("Wake-up 1 of 3 sent unasked", "Wake-up 2 of 3 sent unasked"), logged)
+            } finally {
+                viewModel.suspendPolling()
+            }
+        }
+    }
+
+    @Test
+    fun carThatAnswersEveryWakeUpWithAFewReports_isSentThree_thenTheLineIsThereToTap() = runTest {
+        // Each burst of reports used to begin the count anew: such a car was sent a wake-up
+        // every 50 s for as long as the app stayed in front.
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(chargeState = ChargeState.NOT_CONNECTED)
+            wakeHasNoEffect = true
+        }
+        val viewModel = signedInOnTheTestClock(repo)
+        runCurrent()
+        fun reportsForTenSeconds() {
+            advanceTimeBy(5_000)
+            runCurrent()
+            repo.advanceReportOnStateFetchMs = 1_500L
+            advanceTimeBy(10_000)
+            runCurrent()
+            repo.advanceReportOnStateFetchMs = 0L
+        }
+        wakeUpsLogged { logged ->
+            try {
+                viewModel.setInteractivePowerState(true)
+                runCurrent()
+                assertEquals(1, repo.wakeCount)
+                reportsForTenSeconds()
+                advanceTimeBy(18_000)
+                runCurrent()
+                assertEquals(2, repo.wakeCount)
+                reportsForTenSeconds()
+                advanceTimeBy(18_000)
+                runCurrent()
+                assertEquals(3, repo.wakeCount)
+                reportsForTenSeconds()
+                advanceTimeBy(120_000)
+                runCurrent()
+
+                assertEquals(3, repo.wakeCount)
+                assertEquals(
+                    listOf("Wake-up 1 of 3 sent unasked", "Wake-up 2 of 3 sent unasked", "Wake-up 3 of 3 sent unasked"),
+                    logged
+                )
+                assertEquals("Car asleep", viewModel.uiState.value.controlsLockedReason)
+                assertTrue(viewModel.uiState.value.canWakeManually)
+                viewModel.wakeVehicle()
+                runCurrent()
+                assertEquals(4, repo.wakeCount)
+            } finally {
+                viewModel.suspendPolling()
+            }
+        }
+    }
+
+    @Test
+    fun carThatSaysAsleepUnplugged_andKeepsReporting_hasItsControlsAfterTwentySeconds() = runTest {
+        // Not seen so far: a car that is online, says SLEEP and is not plugged in. It is not
+        // locked out, and it is sent the one wake-up of the opening and no other.
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(chargeState = ChargeState.NOT_CONNECTED)
+            advanceReportOnStateFetchMs = 1_500L
+            wakeHasNoEffect = true
+        }
+        val viewModel = signedInOnTheTestClock(repo)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.hasLiveReports)
+            assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
+
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isVehicleReachable)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+
+            // From here on it is judged as before: a pause in its reports does not take it back.
+            repo.advanceReportOnStateFetchMs = 0L
+            advanceTimeBy(12_000)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isVehicleReachable)
+            repo.advanceReportOnStateFetchMs = 1_500L
+            advanceTimeBy(90_000)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun chargingCarWhoseReportsPauseWhenAWakeUpWouldBeDue_isSentNone() = runTest {
+        // A Gravity that charges reports SLEEP_CHARGE throughout and is online. It is believed
+        // as soon as its reports are live, and a pause in them, also one that runs across the
+        // 30 s after the wake-up of the opening, changes nothing for it.
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.SLEEP_CHARGE, chargeState = ChargeState.CHARGING)
+            advanceReportOnStateFetchMs = 1_500L
+            wakeHasNoEffect = true
+        }
+        val viewModel = signedInOnTheTestClock(repo)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+
+            advanceTimeBy(17_000)
+            runCurrent()
+            repo.advanceReportOnStateFetchMs = 0L
+            advanceTimeBy(20_000)
+            runCurrent()
+            // 42 s after the wake-up, 20 s into the pause.
+            assertTrue(viewModel.uiState.value.isVehicleReachable)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
+            repo.advanceReportOnStateFetchMs = 1_500L
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun carWithACableIn_thatSaysPlainAsleep_isBelievedByItsReportsAtOnce() = runTest {
+        val repo = FakeLucidVehicleRepository().apply {
+            snapshot = snapshot.copy(powerState = PowerState.SLEEP, chargeState = ChargeState.EVSE_NOT_READY)
+            advanceReportOnStateFetchMs = 1_500L
+            wakeHasNoEffect = true
+        }
+        val viewModel = signedInOnTheTestClock(repo)
+        runCurrent()
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isVehicleReachable)
+            assertFalse(viewModel.uiState.value.areControlsLocked)
         } finally {
             viewModel.suspendPolling()
         }

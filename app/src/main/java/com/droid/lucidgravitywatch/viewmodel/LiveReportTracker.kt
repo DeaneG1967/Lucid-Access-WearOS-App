@@ -20,7 +20,12 @@ internal class LiveReportTracker(private val now: () -> Long) {
     private var lastAdvanceAt = 0L
     private var latestSeenAt = 0L
 
+    /** The read last handed to [observe] showed a newer report than the one before it. */
+    var advancedAtLastRead = false
+        private set
+
     fun reset() {
+        advancedAtLastRead = false
         vehicle = null
         advanced = false
         latest = null
@@ -32,6 +37,7 @@ internal class LiveReportTracker(private val now: () -> Long) {
 
     fun observe(id: String, reportMs: Long): Boolean {
         val prior = latest
+        advancedAtLastRead = vehicle == id && prior != null && reportMs > prior
         if (vehicle != id || prior == null || reportMs < prior) {
             reset()
             vehicle = id

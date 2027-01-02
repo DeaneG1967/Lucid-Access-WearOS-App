@@ -153,6 +153,18 @@ data class GravityWatchUiState(
      */
     val isCarQuiet: Boolean = false,
     /**
+     * The reports of a car that does not report an awake state are taken for those of a car
+     * that is online: at once when it is plugged in (a Gravity that charges reports SLEEP_CHARGE
+     * throughout, with a new report every 1-3 s), and otherwise only when they have kept
+     * arriving for [GravityWatchViewModel.STEADY_REPORTS_AFTER_MS].
+     *
+     * In a log of 2027-01-01 a car that was not plugged in answered a wake-up with ten seconds
+     * of reports that said SLEEP, and went silent again. Those passed for a car that is online:
+     * "Waking car…" went away, the controls were free, the count of wake-ups began anew, and
+     * the next wake-up waited 52 s, until the reports were 30 s old.
+     */
+    val hasSteadyReports: Boolean = false,
+    /**
      * Goes up each time the watch stops being looked at (screen off, app left). The screens tie
      * their open questions and editors to it, so "Unlock Doors?" never waits for the next person
      * who raises the wrist.
@@ -192,10 +204,12 @@ data class GravityWatchUiState(
 
     /**
      * The active car reports an awake state and is still sending reports (see [isCarQuiet]), or
-     * it reports another state and is evidently online because its reports keep arriving.
+     * it reports another state and is evidently online because its reports keep arriving
+     * ([hasSteadyReports]: a few seconds of them are not that).
      */
     val isVehicleReachable: Boolean
-        get() = if (activeVehicle?.powerState?.isAwake == true) !isCarQuiet else hasLiveReports
+        get() = if (activeVehicle?.powerState?.isAwake == true) !isCarQuiet
+        else hasLiveReports && hasSteadyReports
 
     /**
      * Why vehicle controls are frozen, or null when the car is awake and its status is known.
@@ -352,11 +366,15 @@ class GravityWatchViewModel(
         /**
          * A car that is awake sends a report every one to three seconds. One whose newest report
          * is older than this, with no new one seen for as long, has stopped talking to Lucid's
-         * cloud (see [GravityWatchUiState.isCarQuiet]). The same length as the watch's own reads
-         * may reach before the controls freeze ([TELEMETRY_STALE_AFTER_MS]): the picture of the
-         * car that a command is sent on is no older than this, whichever end it grew old at.
+         * cloud (see [GravityWatchUiState.isCarQuiet]): it has missed two reports at least.
+         *
+         * It was fifteen seconds at first. A Gravity that stays awake goes silent for about a
+         * minute now and then, and an unlock tapped fifteen seconds into such a minute was
+         * accepted by Lucid Cloud and lost, a moment before the controls were held. The sooner
+         * the silence is noticed, the fewer taps fall into it; a tap in its first seconds
+         * cannot be told from one to a car that is listening.
          */
-        const val REPORT_QUIET_AFTER_MS = 15_000L
+        const val REPORT_QUIET_AFTER_MS = 6_000L
         /**
          * A car whose last report says "awake" and that has sent none for this long is woken
          * unasked, like one that reports "asleep" (see [wakeIfAsleep]): it is on its way to
@@ -365,6 +383,8 @@ class GravityWatchViewModel(
          */
         const val REPORT_QUIET_WAKE_AFTER_MS = 60_000L
         const val CAR_MOVING_MESSAGE = "Car is in gear"
+        /** What the regular read of the car's state is called in the log. */
+        private const val POLL_SOURCE = "poll"
         const val KEEP_CLIMATE_ON_MESSAGE = "Keep Climate is on"
 
         /** Away for longer than this, the app comes back on its home screen. */
@@ -411,6 +431,33 @@ class GravityWatchViewModel(
          */
         const val UNANSWERED_COMMAND_CONFIRMATION_MS = 20_000L
         /**
+         * A lock or unlock that Lucid Cloud accepted shows on a car that got it within a few
+         * seconds (one to four in every log so far). A car that has been reporting for this long
+         * since, and still shows the old state, did not get it: see [sendLockAgainIfLost].
+         */
+        const val LOCK_SECOND_TRY_AFTER_MS = 6_000L
+        /** How long the car is watched for the effect of a lock or unlock that was sent once more. */
+        const val LOCK_SECOND_TRY_CONFIRMATION_MS = 20_000L
+        /**
+         * A lock is sent a second time within this long of the tap, and no later: what the
+         * wearer asked for two minutes ago is not what they are asking for now.
+         */
+        const val LOCK_SECOND_TRY_WINDOW_MS = 2 * 60_000L
+        /**
+         * The same for an unlock, and much shorter, for this one opens the car: about as long
+         * as a watch stays lit after a tap. The screen is kept on while a command waits (see
+         * [COMMAND_SCREEN_ON_MAX_MS]), so a lit screen does not say that anyone is looking;
+         * the time since the tap does. Later than this the car may have been opened with the
+         * key and locked again by walking away, which the watch cannot know of a car that was
+         * silent: it would be opened behind its owner's back.
+         */
+        const val UNLOCK_SECOND_TRY_WINDOW_MS = 20_000L
+        /**
+         * The screen is kept on while a command waits for the car, for this long at the most:
+         * longer than any wait lasts, so that it only matters if one should fail to end.
+         */
+        const val COMMAND_SCREEN_ON_MAX_MS = 150_000L
+        /**
          * How long a command error stays on screen. Polls succeed every 1-3 s and used to wipe it
          * before it could be read. Only time while the app is interactive counts: with the screen
          * dimmed or off, or the app left, nobody is reading it.
@@ -448,11 +495,19 @@ class GravityWatchViewModel(
         const val AUTO_WAKE_MIN_BATTERY_PERCENT = 5.0
         /**
          * Automatic wake-ups sent in a row while the car stays unreachable. After these the app
-         * stops trying (and drops back to idle polling) until the user asks, or looks at the watch
-         * again: a car out of coverage would otherwise be sent a wake-up every 30 s, and polled
-         * every second, for as long as the app is on screen.
+         * stops trying (and drops back to idle polling) until the user asks, or comes back to the
+         * watch after [AUTO_WAKE_NEW_ROUND_AFTER_MS]: a car out of coverage would otherwise be
+         * sent a wake-up every 30 s, and polled every second, for as long as the app is on screen.
          */
         const val MAX_AUTO_WAKE_ATTEMPTS = 3
+        /**
+         * Away from the watch for longer than this, a look at it starts a new round of
+         * [MAX_AUTO_WAKE_ATTEMPTS]. A shorter time away is the same look: the screen of a watch
+         * dims after a few seconds, and someone waiting for a car to wake brings it back again
+         * and again. Counted anew at each of those, the three were no limit at all (log of
+         * 2027-01-01: four wake-ups, each one "1 of 3").
+         */
+        const val AUTO_WAKE_NEW_ROUND_AFTER_MS = RETURN_HOME_AFTER_MS
         /** A poll that takes longer than this is abandoned and counted as failed. */
         const val POLL_TIMEOUT_MS = 10_000L
         /** Longest wait between polls while they keep failing. */
@@ -465,6 +520,14 @@ class GravityWatchViewModel(
         const val LIVE_REPORT_MAX_SPACING_MS = 10_000L
         /** Live status lapses when no new report has arrived for this long (watch time). */
         const val LIVE_REPORT_STALE_AFTER_MS = 30_000L
+        /**
+         * For how long the reports of a car that says "asleep" and is not plugged in must keep
+         * arriving before it is taken for online (see [GravityWatchUiState.hasSteadyReports]).
+         * About twice the ten seconds of reports that a car which stayed asleep was seen to
+         * send after a wake-up, and less than [WAKE_RETRY_INTERVAL_MS]: a car that is online is
+         * found to be before another wake-up is due.
+         */
+        const val STEADY_REPORTS_AFTER_MS = 20_000L
         /** Cabin setpoint range accepted by SetCabinTemperature (about 60-85 °F). */
         const val MIN_CABIN_TEMP_C = 15.5
         const val MAX_CABIN_TEMP_C = 29.5
@@ -561,6 +624,41 @@ class GravityWatchViewModel(
     }
 
     private var commandJob: Job? = null
+
+    /**
+     * The lock or unlock under way, for as long as it may be sent once more (see
+     * [sendLockAgainIfLost]): what was asked for, when, and what the car has done since.
+     */
+    private class LockSecondTry(
+        val target: LockState,
+        val label: String,
+        val generation: Long,
+        /** [GravityWatchUiState.promptEpoch] at the tap: it moves when the watch stops being looked at. */
+        val lookedAtEpoch: Int,
+        val tappedAtMs: Long
+    ) {
+        /** When Lucid Cloud accepted the request, or gave no answer to it; null until then. */
+        var sentAtMs: Long? = null
+        /** The car stopped reporting, or could not be reached, at some read since. */
+        var carWentSilent = false
+        var waitExtended = false
+
+        /** How long after the tap it may still be sent: an unlock opens the car, and has less. */
+        val windowMs: Long
+            get() = if (target == LockState.UNLOCKED) UNLOCK_SECOND_TRY_WINDOW_MS else LOCK_SECOND_TRY_WINDOW_MS
+    }
+
+    private var lockSecondTry: LockSecondTry? = null
+    private var lockSecondTryJob: Job? = null
+
+    /**
+     * The second request is on its way to Lucid Cloud. The controls stay held until it has
+     * been answered, also when the car shows the wanted state before that (the first request
+     * got there late): a request still in flight must not land after a newer command that
+     * asks for the opposite.
+     */
+    private var secondLockRequestUnderWay = false
+    private var secondRequestIsUnlock = false
     /** Ends [GravityWatchUiState.isSignalCoolingDown]; see [startSignalCooldown]. */
     private var signalCooldownJob: Job? = null
     private var loginJob: Job? = null
@@ -635,6 +733,12 @@ class GravityWatchViewModel(
     private var consecutivePollFailures: Int = 0
     /** Automatic wake-ups sent since the car was last reachable (see [MAX_AUTO_WAKE_ATTEMPTS]). */
     private var autoWakeAttempts: Int = 0
+    /** Watch time of the first of the reports that have kept arriving; see [reportsAreSteady]. */
+    private var reportsArrivingSinceMs: Long? = null
+    /** Watch time of the read that showed the newest of them. */
+    private var newestReportReadAtMs = 0L
+    /** The car has been taken for online by its reports, and they are still live. */
+    private var reportsProvenSteady = false
     /**
      * When the app came to the screen ([elapsedRealtimeMs]), for [AUTO_WAKE_WINDOW_MS]; null
      * while it is off the screen. A tap on "tap to wake", another car and a sign-in start it
@@ -644,6 +748,11 @@ class GravityWatchViewModel(
 
     /** Tells the wake-up that is under way from one it replaced (see [requestWake]). */
     private var wakeToken: Any? = null
+    /**
+     * When the wait after the last wake-up is over ([elapsedRealtimeMs]); null while the request
+     * itself is being sent, and when there is no wait (see [isWakeHeld]).
+     */
+    private var wakeHoldUntilMs: Long? = null
 
     /** Wake-up requests that failed in a row, and when the last one did (see [WAKE_FAILED_RETRY_MS]). */
     private var wakeFailuresInARow: Int = 0
@@ -880,9 +989,10 @@ class GravityWatchViewModel(
             )
         }
         if (interactive && autoWakeWindowStartMs == null) autoWakeWindowStartMs = elapsedRealtimeMs()
+        var awayMs: Long? = null
         if (interactive != wasInteractive) {
             AppLog.d(TAG) { "Watch power state -> ${if (interactive) "interactive" else "ambient"}" }
-            if (interactive) returnHomeAfterAbsence() else noteWatchLeft()
+            if (interactive) awayMs = returnHomeAfterAbsence() else noteWatchLeft()
         }
 
         if (!_uiState.value.isAuthenticated) return
@@ -892,10 +1002,12 @@ class GravityWatchViewModel(
             isScreenLockTrusted()
             markTelemetryStaleIfOld()
             scheduleExpiry()
-            // The user is looking again: try at once, and allow a new round of wake-ups (while
-            // the app has not been on the screen for longer than AUTO_WAKE_WINDOW_MS).
+            // The user is looking again: try at once. Back after more than a minute, that is a
+            // new round of wake-ups (while the app has not been on the screen for longer than
+            // AUTO_WAKE_WINDOW_MS). Back sooner, it is the same look: a watch dims every few
+            // seconds while its wearer waits for the car, and the wake-ups sent so far count.
             consecutivePollFailures = 0
-            autoWakeAttempts = 0
+            if (awayMs == null || awayMs > AUTO_WAKE_NEW_ROUND_AFTER_MS) autoWakeAttempts = 0
             startPollingLoop(pollImmediately = rateLimitBackoffJob?.isActive != true)
         } else if (wasInteractive && !interactive && waitingForPoll) {
             // Replace an already scheduled fast tick without interrupting an in-flight read.
@@ -908,15 +1020,19 @@ class GravityWatchViewModel(
     /** The watch is no longer looked at: open questions close, the time is noted. */
     private fun noteWatchLeft() {
         leftAtMs = elapsedRealtimeMs()
+        // A second unlock that has not left the watch yet does not leave it now.
+        if (secondLockRequestUnderWay && secondRequestIsUnlock) lockSecondTryJob?.cancel()
         _uiState.update { it.copy(promptEpoch = it.promptEpoch + 1) }
     }
 
     /**
      * Back after more than [RETURN_HOME_AFTER_MS]: start on the home screen, not on the page that
      * happened to be open (the horn is one tap away there).
+     *
+     * Returns how long the watch was not looked at; null when it was not noted (the first look).
      */
-    private fun returnHomeAfterAbsence() {
-        val leftAt = leftAtMs ?: return
+    private fun returnHomeAfterAbsence(): Long? {
+        val leftAt = leftAtMs ?: return null
         leftAtMs = null
         val away = elapsedRealtimeMs() - leftAt
         if (away > STALE_CONFIRMATION_AFTER_MS) {
@@ -925,8 +1041,8 @@ class GravityWatchViewModel(
             // after the tap: read the car once, then say what became of it.
             confirmations.expirePaused()
         }
-        if (away <= RETURN_HOME_AFTER_MS) return
-        if (_uiState.value.currentPage != WatchPage.HOME) openPage(WatchPage.HOME)
+        if (away > RETURN_HOME_AFTER_MS && _uiState.value.currentPage != WatchPage.HOME) openPage(WatchPage.HOME)
+        return away
     }
 
     /** Freezes the controls until the next successful fetch when the shown car state is old. */
@@ -982,6 +1098,7 @@ class GravityWatchViewModel(
         expectedFrunkOpen = null
         expectedRearTrunkOpen = null
         expectedCondition = null
+        lockSecondTry = null
         confirmations.clear()
         deadlineReadJob?.cancel()
         deadlineReadJob = null
@@ -1110,7 +1227,7 @@ class GravityWatchViewModel(
 
         val showYellowDot = _uiState.value.isInteractive
         _uiState.update { it.copy(isPolling = showYellowDot) }
-        fetchAndApplyVehicleState("poll", retriesQuietly = true)
+        fetchAndApplyVehicleState(POLL_SOURCE, retriesQuietly = true)
     }
 
     /**
@@ -1170,7 +1287,17 @@ class GravityWatchViewModel(
             }
             val rawPolledVehicle = fetched.firstOrNull { it.vehicleId == selectedId }
 
-            AppLog.i(TAG) { "$source completed" }
+            if (source == POLL_SOURCE) {
+                // Every second or so: counted in the diagnostic log, with how old the car's
+                // newest report was at each. A car that is listening keeps that at a few seconds.
+                val reportAgeS = rawPolledVehicle?.lastUpdatedMs?.takeIf { it > 0L }
+                    ?.let { reported -> wallClockMs?.invoke()?.let { (it - reported) / 1000 } }
+                AppLog.routine(TAG, what = "$source completed, report age", value = reportAgeS ?: AppLog.NO_VALUE, unit = "s") {
+                    "$source completed"
+                }
+            } else {
+                AppLog.i(TAG) { "$source completed" }
+            }
             val polledVehicle = rawPolledVehicle?.let { settleWake(it) }
             val vehicles = fetched.replacing(polledVehicle)
             if (polledVehicle != null) {
@@ -1199,8 +1326,9 @@ class GravityWatchViewModel(
             // old report says (awake, in gear), the car is woken like one that reported "asleep".
             val silentReport = polledVehicle != null && reportOld && !liveReports
             val quiet = polledVehicle != null && isQuiet(polledVehicle, liveReports)
+            val steady = polledVehicle != null && reportsAreSteady(polledVehicle, liveReports)
             // The same test as GravityWatchUiState.isVehicleReachable.
-            val reachable = if (polledVehicle?.powerState?.isAwake == true) !quiet else liveReports
+            val reachable = if (polledVehicle?.powerState?.isAwake == true) !quiet else liveReports && steady
             val now = elapsedRealtimeMs()
             lastFetchSuccessAtMs = now
             if (readsList) lastListSuccessAtMs = now
@@ -1223,6 +1351,7 @@ class GravityWatchViewModel(
                     hasLiveReports = liveReports,
                     isReportOld = reportOld,
                     isCarQuiet = quiet,
+                    hasSteadyReports = steady,
                     isWakingVehicle = it.isWakingVehicle && (!reachable || silentReport),
                     isWakeSettling = wakeSettle.isSettling,
                     isRateLimited = false,
@@ -1234,6 +1363,7 @@ class GravityWatchViewModel(
             if (polledVehicle != null) logCarState(polledVehicle, rawPolledVehicle ?: polledVehicle)
             releaseControlsIfSettled()
             if (polledVehicle != null) {
+                sendLockAgainIfLost(polledVehicle, liveReports)
                 wakeIfAsleep(polledVehicle)
             }
             return true
@@ -1433,6 +1563,7 @@ class GravityWatchViewModel(
         val state = _uiState.value
         if (state.awaitingVehicleStateLabel == null) return
         if (state.isCommandPending || awaitingPostCommandPoll || hasPendingExpectedChanges()) return
+        if (secondLockRequestUnderWay) return
         AppLog.i(TAG) { "\"${state.awaitingVehicleStateLabel}\" settled; controls released" }
         val outcome = CommandOutcome(state.awaitingVehicleStateLabel, commandResult)
         _uiState.update {
@@ -1453,13 +1584,15 @@ class GravityWatchViewModel(
             if (tooEarly != null) {
                 // The controls are held and the line can be tapped to wake it meanwhile.
                 noteNoAutoWake(tooEarly)
-                if (_uiState.value.isWakingVehicle && wakeJob?.isActive != true) {
+                if (_uiState.value.isWakingVehicle && !isWakeHeld()) {
                     _uiState.update { it.copy(isWakingVehicle = false) }
                 }
                 return
             }
             // Woken like a car that reports "asleep": what follows holds for this one too.
-        } else if ((vehicle.powerState.isAwake && !silentReport) || _uiState.value.hasLiveReports) {
+        } else if ((vehicle.powerState.isAwake && !silentReport) ||
+            (_uiState.value.hasLiveReports && _uiState.value.hasSteadyReports)
+        ) {
             noteNoAutoWake(null)
             return
         }
@@ -1469,16 +1602,23 @@ class GravityWatchViewModel(
             // being flashed sends nothing for a while), or its battery is nearly empty: leave it
             // alone. The user can still tap to wake it, and a wake-up they asked for keeps its
             // "Waking car…" until that attempt is over.
-            if (_uiState.value.isWakingVehicle && wakeJob?.isActive != true) {
+            if (_uiState.value.isWakingVehicle && !isWakeHeld()) {
                 _uiState.update { it.copy(isWakingVehicle = false) }
             }
+            return
+        }
+        if (_uiState.value.awaitingVehicleStateLabel != null) {
+            // The screen is kept on while a command waits for the car, so "interactive" does
+            // not say that anyone is looking. Left to its own timeout the watch had dimmed by
+            // the time a wake-up was due, and none was sent: none is sent now.
+            noteNoAutoWake("a command is waiting for the car")
             return
         }
         if (!_uiState.value.isInteractive) {
             noteNoAutoWake("the watch is not being looked at")
             return
         }
-        if (wakeJob?.isActive == true) {
+        if (isWakeHeld()) {
             noteNoAutoWake("one was sent, or failed, a moment ago")
             return
         }
@@ -1530,6 +1670,63 @@ class GravityWatchViewModel(
         }
     }
 
+    /**
+     * Whether the reports of [vehicle] are those of a car that is online, although it may
+     * report a sleep state (see [GravityWatchUiState.hasSteadyReports]). Asked right after a
+     * read, which is when the watch sees a new report.
+     *
+     * - A car that reports an awake state, or that is plugged in, is believed as soon as its
+     *   reports are live, as before.
+     * - Any other is believed when its reports have kept arriving for
+     *   [STEADY_REPORTS_AFTER_MS], counted on the watch's clock from the read that showed the
+     *   first of them to the read that showed the newest. A read that finds none arrived for
+     *   [REPORT_QUIET_AFTER_MS] ends the count, and the next report begins a new one.
+     * - A car that is believed stays so until its reports are no longer live, as before.
+     *
+     * So a car that says "asleep", is not plugged in and sends reports for a few seconds is
+     * treated as the sleeping car it says it is: "Waking car…" stays, the controls stay held,
+     * the wake-ups sent so far count, and the next one goes out when it is due. It is sent
+     * nothing that a sleeping car is not sent. A car of that kind which really is online has
+     * its controls after twenty seconds, which is before a second wake-up would go out.
+     */
+    private fun reportsAreSteady(vehicle: GravityVehicleSnapshot, liveReports: Boolean): Boolean {
+        val now = elapsedRealtimeMs()
+        if (reports.advancedAtLastRead) {
+            // Reads that were far apart (the app was left meanwhile) say nothing of the time
+            // between them.
+            if (reportsArrivingSinceMs == null || now - newestReportReadAtMs > LIVE_REPORT_STALE_AFTER_MS) {
+                reportsArrivingSinceMs = now
+            }
+            newestReportReadAtMs = now
+        } else if (!reports.advancedWithin(REPORT_QUIET_AFTER_MS)) {
+            reportsArrivingSinceMs = null
+        }
+        if (!liveReports) {
+            reportsProvenSteady = false
+            return false
+        }
+        if (reportsProvenSteady) return true
+        val saysOnline = vehicle.powerState.isAwake ||
+            vehicle.powerState == PowerState.SLEEP_CHARGE || vehicle.chargeState.isCablePluggedIn
+        val keptArrivingMs = reportsArrivingSinceMs?.let { newestReportReadAtMs - it } ?: 0L
+        if (saysOnline) {
+            reportsProvenSteady = true
+        } else if (keptArrivingMs >= STEADY_REPORTS_AFTER_MS) {
+            AppLog.i(TAG) {
+                "Car says ${vehicle.powerState.displayName} and has kept reporting for " +
+                    "${keptArrivingMs / 1000}s: taken for online"
+            }
+            reportsProvenSteady = true
+        } else if (!_uiState.value.hasLiveReports) {
+            // Said once, when the reports begin.
+            AppLog.i(TAG) {
+                "Car says ${vehicle.powerState.displayName} and is not plugged in: its reports count " +
+                    "when they have kept arriving for ${STEADY_REPORTS_AFTER_MS / 1000}s"
+            }
+        }
+        return reportsProvenSteady
+    }
+
     private fun mayAutoWake(): Boolean =
         _uiState.value.wakeOnOpen && autoWakeAttempts < MAX_AUTO_WAKE_ATTEMPTS &&
             autoWakeWindowStartMs?.let { elapsedRealtimeMs() - it < AUTO_WAKE_WINDOW_MS } == true
@@ -1573,12 +1770,17 @@ class GravityWatchViewModel(
      * stays asleep. The line is a button again, and a tap during the wait is told why it has to
      * wait (see [wakeVehicle]).
      *
+     * The hold is counted on the watch's real time (see [isWakeHeld]): a watch that dims
+     * during a wake must not keep the line on "Waking car…", and refuse a tap on it, for minutes
+     * after the wake-up was given up.
+     *
      * [automatic] marks a wake-up nobody asked for (see [wakeIfAsleep]). With [record] set, what
      * became of the request is listed under "Recent" on the Details page, where it was asked for.
      */
     private fun requestWake(vehicle: GravityVehicleSnapshot, automatic: Boolean = false, record: Boolean = false) {
         val reachableWhenSent = _uiState.value.isVehicleReachable
         wakeHoldReason = null
+        wakeHoldUntilMs = null
         val token = Any()
         wakeToken = token
         _uiState.update { it.copy(isWakingVehicle = true, isWakeRequestUnderWay = true) }
@@ -1665,16 +1867,9 @@ class GravityWatchViewModel(
                     }
                 }
             }
+            wakeHoldUntilMs = elapsedRealtimeMs() + holdMs
             delay(holdMs)
-            wakeHoldReason = null
-            // Still asleep (or silent with an old report) and no further automatic attempt will
-            // follow: stop saying "Waking car…" (and polling every second for it).
-            val stillNeedsWake = !_uiState.value.isVehicleReachable ||
-                _uiState.value.drivingHazardReason == NO_RECENT_REPORT_MESSAGE
-            if (stillNeedsWake && !mayAutoWake()) {
-                AppLog.i(TAG) { "Car did not wake; waiting for the user to ask again" }
-                _uiState.update { it.copy(isWakingVehicle = false) }
-            }
+            endWakeHold()
         }.also { job ->
             // Over, however it ended (also cancelled with the car or the sign-in), unless a
             // newer wake-up has taken its place.
@@ -1682,6 +1877,44 @@ class GravityWatchViewModel(
                 if (wakeToken === token) _uiState.update { it.copy(isWakeRequestUnderWay = false) }
             }
         }
+    }
+
+    /** The wait after a wake-up is over: what [requestWake] held back may go on. */
+    private fun endWakeHold() {
+        wakeHoldUntilMs = null
+        wakeHoldReason = null
+        // Still asleep (or silent with an old report) and no further automatic attempt will
+        // follow: stop saying "Waking car…" (and polling every second for it).
+        val stillNeedsWake = !_uiState.value.isVehicleReachable ||
+            _uiState.value.drivingHazardReason == NO_RECENT_REPORT_MESSAGE
+        if (stillNeedsWake && !mayAutoWake()) {
+            AppLog.i(TAG) { "Car did not wake; waiting for the user to ask again" }
+            _uiState.update { it.copy(isWakingVehicle = false) }
+        }
+    }
+
+    /**
+     * A wake-up is being sent, or the wait after the last one is still running: no other is
+     * sent meanwhile.
+     *
+     * The wait is [wakeJob]'s `delay`, and that counts only while the watch's processor runs.
+     * A watch with a dimmed screen lets it sleep: in a log of 2027-01-01 the 30 s after a
+     * wake-up took 86 s, in which three looks at the watch sent nothing and the line could not
+     * be tapped. So whoever asks is also told by the watch's real-time clock
+     * ([wakeHoldUntilMs]), and a wait that is over by that clock is ended here. It never ends
+     * early, and the repository keeps its own 30 s between two wake-ups to a car, on the same
+     * clock, whatever is asked of it.
+     */
+    private fun isWakeHeld(): Boolean {
+        val job = wakeJob
+        if (job?.isActive != true) return false
+        val until = wakeHoldUntilMs
+        if (until == null || elapsedRealtimeMs() < until) return true
+        AppLog.i(TAG) { "The wait after the last wake-up is over by the clock" }
+        job.cancel()
+        endWakeHold()
+        _uiState.update { it.copy(isWakeRequestUnderWay = false) }
+        return false
     }
 
     fun selectRegion(region: LucidRegion) {
@@ -1959,6 +2192,8 @@ class GravityWatchViewModel(
         // Stop local work. A command already accepted by the cloud cannot be recalled.
         commandJob?.cancel()
         commandJob = null
+        lockSecondTryJob?.cancel()
+        lockSecondTryJob = null
         invalidateReads()
         wakeJob?.cancel()
         wakeJob = null
@@ -1974,10 +2209,13 @@ class GravityWatchViewModel(
         wakeHoldReason = null
         errorHeldUntilMs = Long.MIN_VALUE
         reports.reset()
+        reportsArrivingSinceMs = null
+        reportsProvenSteady = false
         resetWakeSettle()
         _uiState.update {
             it.copy(recentCommands = emptyList(), isWakeSettling = false, isWakingVehicle = false, isCommandPending = false, awaitingVehicleStateLabel = null,
-                hasLiveReports = false, isReportOld = false, isCarQuiet = false, errorMessage = null, statusBanner = null)
+                hasLiveReports = false, isReportOld = false, isCarQuiet = false, hasSteadyReports = false,
+                errorMessage = null, statusBanner = null)
         }
     }
 
@@ -2039,14 +2277,15 @@ class GravityWatchViewModel(
      * two signs says that it has not: its newest report is fresh by the watch's clock, or the
      * watch has itself just seen a new one arrive while they keep coming. The second holds
      * whatever the two clocks say: a watch whose clock is off waits a read or two for it and is
-     * not locked out. It is given one read's spacing more, since the watch sees a new report
-     * only when it reads. A clock that runs behind makes every report look fresh, which leaves
-     * the app as it was before this test.
+     * not locked out. This is asked right after a read, which is when the watch sees a new
+     * report: however far apart the reads are, a car that reports is found to have done so. A
+     * clock that runs behind makes every report look fresh, which leaves the app as it was
+     * before this test.
      */
     private fun isQuiet(vehicle: GravityVehicleSnapshot, liveReports: Boolean): Boolean {
         val now = wallClockMs?.invoke() ?: return false
         if (vehicle.lastUpdatedMs <= 0L || now - vehicle.lastUpdatedMs <= REPORT_QUIET_AFTER_MS) return false
-        return !(liveReports && reports.advancedWithin(REPORT_QUIET_AFTER_MS + resolvePollIntervalMs()))
+        return !(liveReports && reports.advancedWithin(REPORT_QUIET_AFTER_MS))
     }
 
     /**
@@ -2089,10 +2328,13 @@ class GravityWatchViewModel(
         actionLabel: String,
         awaitsStateChange: Boolean = false,
         refreshAfter: Boolean = true,
+        secondTry: LockSecondTry? = null,
         block: suspend (GravityVehicleSnapshot) -> Unit
     ) {
         AppLog.i(TAG) { "Command \"$actionLabel\" requested; ${carAtAGlance(vehicle)}" }
         val generation = selectionGeneration
+        // Whatever was left to do for the command before this one is over with it.
+        lockSecondTry = secondTry
         invalidateReads()
         settlingCommandFailed = false
         commandResult = if (awaitsStateChange) CommandResult.CONFIRMED else CommandResult.ACCEPTED
@@ -2117,6 +2359,7 @@ class GravityWatchViewModel(
                 if (generation != selectionGeneration) return@launch
                 invalidateReads()
                 AppLog.i(TAG) { "Command \"$actionLabel\" accepted by Lucid Cloud" }
+                secondTry?.sentAtMs = elapsedRealtimeMs()
                 awaitingPostCommandPoll = refreshAfter
                 _uiState.update {
                     it.copy(
@@ -2150,6 +2393,7 @@ class GravityWatchViewModel(
                     // the car stayed locked (or shut) when it may be about to unlock (or open):
                     // keep watching the car, and report what it does.
                     AppLog.w(TAG) { "No answer to the command; watching the car for its effect" }
+                    secondTry?.sentAtMs = elapsedRealtimeMs()
                     invalidateReads()
                     awaitingPostCommandPoll = true
                     _uiState.update {
@@ -2166,6 +2410,8 @@ class GravityWatchViewModel(
                 if (awaitsStateChange) {
                     clearExpectedChanges()
                 }
+                // Refused: the wearer is told, and asks again if they still want it.
+                if (lockSecondTry === secondTry) lockSecondTry = null
                 if (fastPollUntilAction == actionLabel) stopFastPollUntil("command failed")
                 if (awaitsStateChange) fastPollWindowJob?.cancel()
                 val limited = err.isRateLimit()
@@ -2194,6 +2440,177 @@ class GravityWatchViewModel(
     }
 
     /**
+     * Sends the lock or unlock under way a second time when the car evidently never got it.
+     * Asked after every read.
+     *
+     * Lucid Cloud answers "OK" to a command for a car that is not listening, and the car never
+     * gets it. An awake Gravity stops reporting for about a minute now and then; the controls
+     * are held once that shows ([GravityWatchUiState.isCarQuiet]), but a tap in the first
+     * seconds of such a silence cannot be told from any other, and was lost: "not confirmed by
+     * car", and the wearer had to notice and tap again.
+     *
+     * The request names the state that is wanted (locked, unlocked), so sending it twice asks
+     * for nothing the first did not. It is sent again, once, when all of this holds:
+     * - The first was accepted by Lucid Cloud, or got no answer, at least
+     *   [LOCK_SECOND_TRY_AFTER_MS] ago, and the car has not shown its effect. A car that got it
+     *   shows it several times sooner.
+     * - The car is listening now: it reports an awake state, it is reachable, its reports keep
+     *   coming, and this read brought a new one, with the doors in it. (A car that reads as
+     *   asleep is sent a wake-up with every command: a second request would bring a second
+     *   wake-up, and this sends none.)
+     * - Lucid Cloud has not asked for fewer requests just now.
+     * - A lock: within [LOCK_SECOND_TRY_WINDOW_MS] of the tap, and no door, frunk or trunk is
+     *   open (somebody is at the car, and may have unlocked it since). It only makes the car
+     *   safer, and it is what the wearer walked away on, so nobody has to be looking.
+     * - An unlock: within [UNLOCK_SECOND_TRY_WINDOW_MS] of the tap, with the watch looked at
+     *   ever since (lowered, dimmed or left in between: never), and with everything a tap is
+     *   checked for still true: the car is not being driven, its frunk and trunk are known,
+     *   the watch's screen lock is trusted.
+     *
+     * What holds when the request is decided must still hold when it leaves the watch, which
+     * can be seconds later on a slow connection: the time limit, and for an unlock the look
+     * and the drive check, are asked again at the last point before its bytes go out (see
+     * [SendDeadline]).
+     *
+     * Only locking and unlocking are sent again. The frunk, the trunk, the charge port and the
+     * windows move: what a second request does to one that is moving is not known. No wake-up
+     * is sent for this, and none sooner.
+     */
+    private fun sendLockAgainIfLost(vehicle: GravityVehicleSnapshot, liveReports: Boolean) {
+        val again = lockSecondTry ?: return
+        if (expectedLockState != again.target || again.generation != selectionGeneration) {
+            // Confirmed or given up, or another car by now.
+            lockSecondTry = null
+            return
+        }
+        val dropped = secondTryDropped(again)
+        if (dropped != null) {
+            AppLog.i(TAG) { "\"${again.label}\" will not be sent a second time: $dropped" }
+            lockSecondTry = null
+            return
+        }
+        val sentAt = again.sentAtMs ?: return // The request itself is still under way.
+        val state = _uiState.value
+        if (state.isCommandPending || wakeSettle.isSettling) return
+        if (!state.isVehicleReachable) {
+            again.carWentSilent = true
+            return
+        }
+        if (!vehicle.powerState.isAwake) return
+        if (!vehicle.hasBodyReading || !liveReports || !reports.advancedAtLastRead) return
+        if (elapsedRealtimeMs() - sentAt < LOCK_SECOND_TRY_AFTER_MS) return
+        // Lucid Cloud asked for fewer requests: this one waits like every other.
+        if (rateLimitBackoffJob?.isActive == true) return
+        if (again.target == LockState.UNLOCKED) {
+            if (vehicle.lockState == LockState.UNKNOWN || state.hatchesUnknown) return
+            if (state.requireScreenLock && !isScreenLockTrusted()) {
+                AppLog.i(TAG) { "\"${again.label}\" will not be sent a second time: the watch's screen lock is not trusted" }
+                lockSecondTry = null
+                return
+            }
+        } else if (vehicle.openClosuresText != null) {
+            return
+        }
+
+        lockSecondTry = null
+        AppLog.i(TAG) {
+            "Command \"${again.label}\" sent a second time: the car is reporting" +
+                (if (again.carWentSilent) " again after a silence" else "") +
+                " and shows no effect; ${carAtAGlance(vehicle)}"
+        }
+        // The first request's wait ends here, or it would be reported as "not confirmed" with
+        // this one on its way. The wait for this one starts when it has been answered, like
+        // the first one's: see resumeConfirmation.
+        confirmations.start(again.label, LOCK_SECOND_TRY_CONFIRMATION_MS)
+        activateFastPolling()
+        val generation = selectionGeneration
+        val sendBy = elapsedRealtimeMs() + COMMAND_SEND_WINDOW_MS
+        secondLockRequestUnderWay = true
+        secondRequestIsUnlock = again.target == LockState.UNLOCKED
+        lockSecondTryJob?.cancel()
+        lockSecondTryJob = viewModelScope.launch {
+            // Cut short without an answer, it may have left the watch all the same.
+            var mayHaveBeenSent = true
+            try {
+                // Asked again at the last point before the bytes go out, on whichever thread.
+                withContext(SendDeadline { elapsedRealtimeMs() > sendBy || secondTryDropped(again) != null }) {
+                    repository.setDoorLocks(vehicle, again.target)
+                }
+                if (generation == selectionGeneration) {
+                    AppLog.i(TAG) { "Command \"${again.label}\" accepted by Lucid Cloud the second time" }
+                }
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Exception) {
+                if (generation != selectionGeneration) return@launch
+                if (err is LucidSessionExpiredException) {
+                    handleSessionExpired("command \"${again.label}\"")
+                    return@launch
+                }
+                AppLog.w(TAG) { "Second request of the command failed: ${err.javaClass.simpleName}" }
+                if (err.isRateLimit()) startRateLimitBackoff()
+                mayHaveBeenSent = err.mayHaveBeenSent()
+            } finally {
+                secondLockRequestUnderWay = false
+                if (generation == selectionGeneration && _uiState.value.isAuthenticated) {
+                    if (hasPendingExpectedChanges()) {
+                        // Refused, or never sent: there is nothing to wait for. The car is read
+                        // once more and the wearer is told, as at the end of any wait.
+                        if (!mayHaveBeenSent) confirmations.start(again.label, 0L)
+                        resumeConfirmation()
+                    }
+                    // The car may have shown the wanted state while this was in flight.
+                    releaseControlsIfSettled()
+                }
+            }
+        }
+    }
+
+    /**
+     * Why the lock or unlock under way is not sent a second time any more; null while it may be.
+     * Asked from the thread that sends the request as well: it reads the screen's state and a
+     * clock, and changes nothing.
+     */
+    private fun secondTryDropped(again: LockSecondTry): String? {
+        val state = _uiState.value
+        return when {
+            elapsedRealtimeMs() - again.tappedAtMs > again.windowMs ->
+                "the tap is more than ${again.windowMs / 1000}s old"
+            again.target != LockState.UNLOCKED -> null
+            !state.isInteractive || state.promptEpoch != again.lookedAtEpoch ->
+                "the watch was not looked at all the while"
+            state.drivingHazardReason != null -> state.drivingHazardReason
+            else -> null
+        }
+    }
+
+    /**
+     * The time to confirm [actionLabel] is up, and it is a lock that may still be sent a second
+     * time: the car went silent, and has not come back yet. Its silences last about a minute,
+     * so the wait is extended once: by as much again, or by what is left of the time in which
+     * it may be sent, whichever is less. True when it was. Not on a dimmed watch, which reads
+     * too seldom to see that the car is back; and never for an unlock, whose time is up by
+     * then.
+     */
+    private fun extendWaitForSecondTry(actionLabel: String): Boolean {
+        val again = lockSecondTry ?: return false
+        if (again.label != actionLabel || expectedLockState != again.target || again.sentAtMs == null) return false
+        // Only for a car the watch has seen go silent: one that kept reporting was sent the
+        // second request long ago, and one that shows nothing either way gets the usual wait.
+        if (!again.carWentSilent || again.waitExtended || secondTryDropped(again) != null) return false
+        if (!_uiState.value.isInteractive) return false
+        again.waitExtended = true
+        val left = again.windowMs - (elapsedRealtimeMs() - again.tappedAtMs)
+        val more = left.coerceIn(1_000L, STATE_CONFIRMATION_TIMEOUT_MS)
+        AppLog.i(TAG) {
+            "\"$actionLabel\" not confirmed, and the car has not been listening: waiting " +
+                "${more / 1000}s more to send it a second time"
+        }
+        startConfirmationTimeout(actionLabel, more)
+        return true
+    }
+
+    /**
      * Gives up waiting for the car to confirm [actionLabel] after [STATE_CONFIRMATION_TIMEOUT_MS] of
      * polling time. Time while the app is not polling (screen off, app stopped) does not count:
      * watches dim after 7-15 s, and the car usually confirms in the meantime; the poll made when the
@@ -2206,6 +2623,8 @@ class GravityWatchViewModel(
 
     private fun resumeConfirmation() {
         if (!isPollingPowerStateActive()) return
+        // The wait for a second request starts when that request has been answered.
+        if (secondLockRequestUnderWay) return
         confirmations.resume { actionLabel ->
             if (!hasPendingExpectedChanges()) return@resume
             deadlineReadJob?.cancel()
@@ -2215,6 +2634,9 @@ class GravityWatchViewModel(
                 // car once more before saying it did nothing.
                 fetchAndApplyVehicleState("confirmation deadline read")
                 if (!hasPendingExpectedChanges()) return@launch
+                // That read sent the lock or unlock once more: it has a wait of its own now.
+                if (confirmations.isWaiting) return@launch
+                if (extendWaitForSecondTry(actionLabel)) return@launch
                 // Warnings are written in release builds too: they do not name the command, which
                 // can carry a value (a temperature, a charge limit).
                 AppLog.w(TAG) { "Command not confirmed by car in time" }
@@ -2231,6 +2653,7 @@ class GravityWatchViewModel(
                 expectedFrunkOpen = null
                 expectedRearTrunkOpen = null
                 expectedCondition = null
+                lockSecondTry = null
                 if (fastPollUntilAction == actionLabel) stopFastPollUntil("not confirmed")
                 commandResult = CommandResult.UNCONFIRMED
                 if (unconfirmedPart != null) {
@@ -2256,7 +2679,7 @@ class GravityWatchViewModel(
      */
     fun wakeVehicle(fromDetails: Boolean = false) {
         val current = _uiState.value.activeVehicle ?: return
-        if (wakeJob?.isActive == true) {
+        if (isWakeHeld()) {
             AppLog.i(TAG) { "Ignoring wake request: wake already in progress" }
             // The last wake-up failed or was refused and the next one has to wait: say so. A tap
             // that changes nothing on the screen is taken for a tap that missed, and repeated.
@@ -2300,7 +2723,8 @@ class GravityWatchViewModel(
         if (target == LockState.UNLOCKED && !maySendWhileDriven(label)) return
         if (target == LockState.UNLOCKED && !mayOpenCar("unlock doors")) return
         expectedLockState = target
-        executeVehicleCommand(current, label, awaitsStateChange = true) { vehicle ->
+        val secondTry = LockSecondTry(target, label, selectionGeneration, _uiState.value.promptEpoch, elapsedRealtimeMs())
+        executeVehicleCommand(current, label, awaitsStateChange = true, secondTry = secondTry) { vehicle ->
             repository.setDoorLocks(vehicle, target)
         }
     }
@@ -2946,6 +3370,9 @@ class GravityWatchViewModel(
         loginJob = null
         commandJob?.cancel()
         commandJob = null
+        lockSecondTryJob?.cancel()
+        lockSecondTryJob = null
+        lockSecondTry = null
         selectionGeneration++
         invalidateReads()
         stopPollingLoop()

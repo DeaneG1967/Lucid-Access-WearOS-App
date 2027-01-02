@@ -11,16 +11,19 @@ import com.droid.lucidgravitywatch.model.VehicleModel
  * In three logged wakes, the first awake report was the undocumented power state 12, with frunk
  * and trunk UNKNOWN and the charge port OPEN, although the port was closed throughout. The false
  * OPEN cleared 2.3-7.3 s (car report time) after that first awake report, and it doesn't clear at
- * the same time as frunk and trunk, which resolve on their own schedule.
+ * the same time as frunk and trunk, which resolve on their own schedule. In a fourth
+ * (2027-01-01) the first state 12 report still said CLOSED, and the false OPEN came with the
+ * second, a second later, and stayed into the first MONITOR report.
  *
  * So from a sleep to awake transition until the reports settle ([isSettling]):
- * - A port that was CLOSED before the wake is still shown CLOSED while the car says otherwise.
- *   The first CLOSED report ends this hold; a reading still not CLOSED [portHoldMaxMs] after the
- *   first awake report is believed (someone may really have opened it).
+ * - A port that was CLOSED before the wake is still shown CLOSED while the car says otherwise,
+ *   for as long as the settling lasts: a CLOSED report does not end this hold, an OPEN may
+ *   follow it. A reading still not CLOSED [portHoldMaxMs] after the first awake report is
+ *   believed (someone may really have opened it).
  * - With no reading from before the wake, the port is shown UNKNOWN while the car is in state 12.
  *   That includes a state 12 that follows an awake report: the app was away while the car slept.
  * - Settling ends once the power state is documented (not 12/13), frunk and trunk are known, and
- *   the port is no longer held. The view model polls fast meanwhile.
+ *   the port reads CLOSED or is no longer held. The view model polls fast meanwhile.
  *
  * Only the Gravity is handled: its port door is manual and display-only, and the Air hasn't shown
  * this. Report times are Lucid's clock and are only compared with each other.
@@ -34,6 +37,8 @@ internal class WakeSettleTracker(private val portHoldMaxMs: Long = PORT_HOLD_MAX
     private var lastRaw: GravityVehicleSnapshot? = null
     private var firstAwakeReportMs = 0L
     private var holdingPort = false
+    /** The car's port reading is being covered by the hold just now (for the log). */
+    private var coveringPort = false
     private var noPriorReading = false
 
     /** True from a Gravity's sleep to awake transition until its reports have settled. */
@@ -57,6 +62,7 @@ internal class WakeSettleTracker(private val portHoldMaxMs: Long = PORT_HOLD_MAX
     fun endSettling() {
         isSettling = false
         holdingPort = false
+        coveringPort = false
         noPriorReading = false
     }
 
@@ -105,18 +111,29 @@ internal class WakeSettleTracker(private val portHoldMaxMs: Long = PORT_HOLD_MAX
         var shown = raw
         if (holdingPort) {
             when {
-                raw.chargePortState == DoorState.CLOSED -> {
-                    holdingPort = false
+                // The hold goes on: the false OPEN may be yet to come.
+                raw.chargePortState == DoorState.CLOSED -> if (coveringPort) {
+                    coveringPort = false
                     event = join(event, "car now reports port CLOSED after ${seconds(elapsedMs)}")
                 }
                 elapsedMs >= portHoldMaxMs -> {
                     holdingPort = false
+                    coveringPort = false
                     event = join(
                         event,
                         "port still ${raw.chargePortState.name} after ${seconds(elapsedMs)}; showing it"
                     )
                 }
-                else -> shown = raw.copy(chargePortState = DoorState.CLOSED)
+                else -> {
+                    if (!coveringPort) {
+                        coveringPort = true
+                        event = join(
+                            event,
+                            "car reports port ${raw.chargePortState.name} after ${seconds(elapsedMs)}; shown CLOSED"
+                        )
+                    }
+                    shown = raw.copy(chargePortState = DoorState.CLOSED)
+                }
             }
         }
         val booting = raw.powerState == PowerState.UNDOCUMENTED_12
@@ -127,7 +144,7 @@ internal class WakeSettleTracker(private val portHoldMaxMs: Long = PORT_HOLD_MAX
         val settled = !raw.powerState.isUndocumented &&
             raw.frunkState != DoorState.UNKNOWN &&
             raw.rearTrunkState != DoorState.UNKNOWN &&
-            !holdingPort &&
+            !(holdingPort && raw.chargePortState != DoorState.CLOSED) &&
             !(noPriorReading && booting)
         if (settled) {
             endSettling()
@@ -140,6 +157,7 @@ internal class WakeSettleTracker(private val portHoldMaxMs: Long = PORT_HOLD_MAX
         isSettling = true
         firstAwakeReportMs = raw.lastUpdatedMs
         holdingPort = false
+        coveringPort = false
         noPriorReading = false
     }
 

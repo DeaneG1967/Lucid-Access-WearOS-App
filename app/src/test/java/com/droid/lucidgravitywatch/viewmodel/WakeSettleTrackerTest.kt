@@ -85,6 +85,51 @@ class WakeSettleTrackerTest {
         )
     )
 
+    /**
+     * Logged 2027-01-01: the first state 12 report still says CLOSED; the false OPEN comes a
+     * second later and stays into the first MONITOR report.
+     */
+    @Test
+    fun wake1703_falseOpenAfterAFirstClosedReport_isHeldToo() = replay(
+        listOf(
+            Step(SLEEP, UNKNOWN, UNKNOWN, CLOSED, -55_000, CLOSED, settling = false),
+            Step(UNDOCUMENTED_12, UNKNOWN, UNKNOWN, CLOSED, 0, CLOSED, settling = true),
+            Step(UNDOCUMENTED_12, UNKNOWN, UNKNOWN, OPEN, 1_086, CLOSED, settling = true),
+            Step(MONITOR, CLOSED, UNKNOWN, OPEN, 2_318, CLOSED, settling = true),
+            Step(MONITOR, CLOSED, CLOSED, CLOSED, 17_400, CLOSED, settling = false)
+        )
+    )
+
+    @Test
+    fun falseOpenAfterAFirstClosedReport_stillOpenAfterHoldLimit_isShown() = replay(
+        listOf(
+            Step(SLEEP, UNKNOWN, UNKNOWN, CLOSED, -55_000, CLOSED, settling = false),
+            Step(UNDOCUMENTED_12, UNKNOWN, UNKNOWN, CLOSED, 0, CLOSED, settling = true),
+            Step(MONITOR, CLOSED, UNKNOWN, OPEN, 2_000, CLOSED, settling = true),
+            Step(MONITOR, CLOSED, CLOSED, OPEN, 7_999, CLOSED, settling = true),
+            Step(MONITOR, CLOSED, CLOSED, OPEN, WakeSettleTracker.PORT_HOLD_MAX_MS, OPEN, settling = false)
+        )
+    )
+
+    @Test
+    fun heldPort_isNamedInTheLogEachTimeTheCarChangesItsWord() {
+        val tracker = WakeSettleTracker()
+        tracker.apply(report(SLEEP, UNKNOWN, UNKNOWN, CLOSED, -55_000))
+        assertEquals(
+            "woke from SLEEP; settling (port CLOSED before wake)",
+            tracker.apply(report(UNDOCUMENTED_12, UNKNOWN, UNKNOWN, CLOSED, 0)).event
+        )
+        assertEquals(
+            "car reports port OPEN after 1.1s; shown CLOSED",
+            tracker.apply(report(UNDOCUMENTED_12, UNKNOWN, UNKNOWN, OPEN, 1_086)).event
+        )
+        assertEquals(null, tracker.apply(report(MONITOR, CLOSED, UNKNOWN, OPEN, 2_318)).event)
+        assertEquals(
+            "car now reports port CLOSED after 3.4s; settled 3.4s after first awake report",
+            tracker.apply(report(MONITOR, CLOSED, CLOSED, CLOSED, 3_400)).event
+        )
+    }
+
     /** Port left open before sleep: the car reports OPEN throughout, with no false CLOSED. */
     @Test
     fun wake1343_portOpenBeforeSleep_isShownOpenThroughout() = replay(
