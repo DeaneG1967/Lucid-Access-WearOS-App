@@ -1478,6 +1478,36 @@ class GravityWatchAppUiTest {
     }
 
     @Test
+    fun loginView_onAWatchWithoutAScreenLock_saysSoOnBothSteps_beforeAnythingIsRefused() {
+        val state = androidx.compose.runtime.mutableStateOf(GravityWatchUiState(watchHasScreenLock = false))
+        var submitted = 0
+        composeTestRule.setContent {
+            LucidGravityWatchTheme {
+                GravityWatchScreen(uiState = state.value, onSelectRegion = {}, onLogin = { _, _, _ -> submitted++ })
+            }
+        }
+        val needed = com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel.SIGN_IN_NEEDS_SCREEN_LOCK_MESSAGE
+        composeTestRule.onNodeWithTag("login_error_text").assertTextEquals(needed)
+
+        // The fields still take text: the demo is signed in on such a watch.
+        enterRemoteInput("login_email_input", LOGIN_EMAIL_INPUT_KEY, "pilot@lucidmotors.com")
+        composeTestRule.onNodeWithTag("login_password_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("login_error_text").assertTextEquals(needed)
+        enterRemoteInput("login_password_input", LOGIN_PASSWORD_INPUT_KEY, "Gravity2026!")
+        assertEquals(1, submitted)
+
+        // Another message is shown in its place, not under it.
+        state.value = state.value.copy(errorMessage = "Wrong email or password")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("login_error_text").assertTextEquals("Wrong email or password")
+
+        // With a lock on the watch the line is gone.
+        state.value = GravityWatchUiState(watchHasScreenLock = true)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("login_error_text").assertDoesNotExist()
+    }
+
+    @Test
     fun loginPasswordStep_swipeRightReturnsToEmailEntry() {
         composeTestRule.setContent {
             LucidGravityWatchTheme {

@@ -159,6 +159,9 @@ class GravityWatchViewModelTest {
         override fun getActiveSession(): LucidSession? = currentSession
         var demo: Boolean = false
         override fun isDemoSession(): Boolean = demo
+        /** The e-mail address and password that start the demo, if this repository has one. */
+        var demoSignIn: Pair<String, String>? = null
+        override fun isDemoSignIn(email: String, password: String): Boolean = demoSignIn == (email to password)
         override fun isFahrenheitPreferred(): Boolean = useFahrenheit
         override fun setFahrenheitPreferred(fahrenheit: Boolean) {
             useFahrenheit = fahrenheit
@@ -1927,11 +1930,12 @@ class GravityWatchViewModelTest {
 
     @Test
     fun watchWithoutScreenLock_mayNotOpenTheCar_butMayStillCloseAndLockIt() = runTest {
-        val repo = awakeUnlockableRepo()
+        // Signed in while the watch had a screen lock; it has none now.
+        val repo = awakeUnlockableRepo().apply { currentSession = storedSession() }
         val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { false })
             .create(GravityWatchViewModel::class.java)
-        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
         advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isAuthenticated)
         assertTrue(viewModel.uiState.value.requireScreenLock)
         assertFalse(viewModel.uiState.value.areControlsLocked)
 
@@ -1993,8 +1997,9 @@ class GravityWatchViewModelTest {
 
     @Test
     fun screenLockRequirement_canBeTurnedOffInSettings_andIsRemembered() = runTest {
+        var secure = true
         val repo = awakeUnlockableRepo()
-        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { false })
+        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { secure })
             .create(GravityWatchViewModel::class.java)
         viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
         advanceUntilIdle()
@@ -2003,6 +2008,8 @@ class GravityWatchViewModelTest {
         assertFalse(viewModel.uiState.value.requireScreenLock)
         assertFalse(repo.requireLock)
 
+        // With the requirement off, the car opens from a watch whose lock was taken off since.
+        secure = false
         viewModel.toggleLock()
         advanceUntilIdle()
         assertEquals(listOf(LockState.UNLOCKED), repo.lockStatesSent)
@@ -5655,13 +5662,14 @@ class GravityWatchViewModelTest {
     @Test
     fun watchWithoutScreenLock_theOwnerMayTurnTheRequirementOff_forTenMinutesAfterThePassword() = runTest {
         var now = 1_000_000L
+        var secure = true
         val repo = awakeUnlockableRepo()
-        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { false }) { now }
+        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { secure }) { now }
             .create(GravityWatchViewModel::class.java)
         viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
         advanceUntilIdle()
-        // Signing in does not hide that the watch has no lock.
-        assertTrue(repo.seenWithoutLock)
+        // Signed in with a lock on the watch (there is no other way); the lock is taken off.
+        secure = false
 
         now += GravityWatchViewModel.LOCK_SETTING_AFTER_SIGN_IN_MS - 1
         viewModel.toggleScreenLockRequired()
@@ -5669,6 +5677,8 @@ class GravityWatchViewModelTest {
         assertFalse(viewModel.uiState.value.requireScreenLock)
         assertFalse(repo.requireLock)
         assertNull(viewModel.uiState.value.errorMessage)
+        // The password entered a moment ago does not hide that the watch has no lock.
+        assertTrue(repo.seenWithoutLock)
 
         // Turning it on is always possible; off again is still within the ten minutes.
         viewModel.toggleScreenLockRequired()
@@ -5680,11 +5690,13 @@ class GravityWatchViewModelTest {
     @Test
     fun watchWithoutScreenLock_tenMinutesAfterThePassword_theRequirementStaysOn() = runTest {
         var now = 1_000_000L
+        var secure = true
         val repo = awakeUnlockableRepo()
-        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { false }) { now }
+        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { secure }) { now }
             .create(GravityWatchViewModel::class.java)
         viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
         advanceUntilIdle()
+        secure = false
 
         now += GravityWatchViewModel.LOCK_SETTING_AFTER_SIGN_IN_MS
         viewModel.toggleScreenLockRequired()
@@ -6388,21 +6400,152 @@ class GravityWatchViewModelTest {
     }
 
     @Test
-    fun lockCanary_isNotArmedByAPasswordSignInOnAWatchWithoutAScreenLock() = runTest {
+    fun lockCanary_isNotArmedByASignInOnAWatchWithoutAScreenLock() = runTest {
         // One left armed by an earlier sign-in that ended without the app's doing.
         val canary = com.droid.lucidgravitywatch.storage.FakeLockCanary(armed = true)
-        val repo = awakeUnlockableRepo()
+        val repo = awakeUnlockableRepo().apply { demoSignIn = "demo@example.com" to "demo-password" }
         val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { false }, lockCanary = canary)
             .create(GravityWatchViewModel::class.java)
         advanceUntilIdle()
 
+        // The owner's sign-in is refused and touches nothing.
         viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.isAuthenticated)
+        assertEquals(0, canary.armCalls)
+        assertEquals(0, canary.disarmCalls)
+
+        // The demo is let in, and a watch without a lock gets no canary for it.
+        viewModel.login("demo@example.com", "demo-password", LucidRegion.US)
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value.isAuthenticated)
         assertEquals(0, canary.armCalls)
         assertFalse(canary.armed)
         assertTrue(repo.seenWithoutLock)
+    }
+
+    @Test
+    fun signIn_isRefusedOnAWatchWithoutAScreenLock_andThePasswordGoesNowhere() = runTest {
+        val repo = awakeUnlockableRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { false })
+            .create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+        // Said on the sign-in screen before anything is typed.
+        assertFalse(viewModel.uiState.value.watchHasScreenLock)
+        assertNull(viewModel.uiState.value.errorMessage)
+
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        advanceUntilIdle()
+
+        assertEquals(0, repo.loginCalls)
+        assertNull(repo.currentSession)
+        assertFalse(viewModel.uiState.value.isAuthenticated)
+        assertFalse(viewModel.uiState.value.isLoading)
+        assertEquals(
+            GravityWatchViewModel.SIGN_IN_NEEDS_SCREEN_LOCK_MESSAGE,
+            viewModel.uiState.value.errorMessage
+        )
+        // No switch turns this off: with "Watch lock needed" off the answer is the same.
+        repo.requireLock = false
+        viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+        advanceUntilIdle()
+        assertEquals(0, repo.loginCalls)
+        assertFalse(viewModel.uiState.value.isAuthenticated)
+    }
+
+    @Test
+    fun signInRefusedForAMissingScreenLock_worksOnceTheWatchHasOne() = runTest {
+        var secure = false
+        val repo = awakeUnlockableRepo()
+        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { secure })
+            .create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+        try {
+            viewModel.setInteractivePowerState(true)
+            viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+            // Not advanceUntilIdle: were the sign-in let through, the reads of a car on a lit
+            // screen would never end, and this test would hang where it should fail.
+            runCurrent()
+            assertEquals(0, repo.loginCalls)
+
+            // The wearer sets a PIN in the watch's settings and comes back to the app.
+            viewModel.setInteractivePowerState(false)
+            secure = true
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.watchHasScreenLock)
+            assertNull(viewModel.uiState.value.errorMessage)
+
+            viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
+            runCurrent()
+            assertEquals(1, repo.loginCalls)
+            assertTrue(viewModel.uiState.value.isAuthenticated)
+            // The lock was there when the password was entered: it is the owner's.
+            assertFalse(repo.seenWithoutLock)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun signInScreen_knowsOfALockTakenOffWhileSignedIn_andKeepsAnotherMessage() = runTest {
+        var secure = true
+        val repo = awakeUnlockableRepo().apply { currentSession = storedSession() }
+        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { secure })
+            .create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+        try {
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.watchHasScreenLock)
+
+            // The lock is taken off in the watch's settings; the sign-in stays (opening commands
+            // are held, see the tests above), and the wearer signs out.
+            viewModel.setInteractivePowerState(false)
+            secure = false
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isAuthenticated)
+            viewModel.logout()
+            runCurrent()
+
+            assertFalse(viewModel.uiState.value.isAuthenticated)
+            assertFalse(viewModel.uiState.value.watchHasScreenLock)
+
+            // A message that is not about the lock is not taken off by a lock that turns up.
+            viewModel.login("", "", LucidRegion.US)
+            val other = viewModel.uiState.value.errorMessage
+            assertNotNull(other)
+            viewModel.setInteractivePowerState(false)
+            secure = true
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.watchHasScreenLock)
+            assertEquals(other, viewModel.uiState.value.errorMessage)
+        } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun demoSignIn_worksOnAWatchWithoutAScreenLock() = runTest {
+        val repo = awakeUnlockableRepo().apply { demoSignIn = "demo@example.com" to "demo-password" }
+        val viewModel = GravityWatchViewModel.Factory(repo, isDeviceSecure = { false })
+            .create(GravityWatchViewModel::class.java)
+        advanceUntilIdle()
+
+        // The demo's address with another password is an ordinary sign-in, and is refused.
+        viewModel.login("demo@example.com", "guess", LucidRegion.US)
+        advanceUntilIdle()
+        assertEquals(0, repo.loginCalls)
+
+        // Typed with a space after it, as watch keyboards leave one.
+        viewModel.login("demo@example.com ", "demo-password", LucidRegion.US)
+        advanceUntilIdle()
+        assertEquals(1, repo.loginCalls)
+        assertTrue(viewModel.uiState.value.isAuthenticated)
+        assertNull(viewModel.uiState.value.errorMessage)
     }
 
     @Test

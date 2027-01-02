@@ -55,6 +55,7 @@ internal fun statusText(message: String): String {
         "Not sent in time" -> R.string.status_not_sent_in_time
         "Wrong email or password" -> R.string.status_wrong_email_or_password
         "Watch screen lock needed" -> R.string.status_watch_screen_lock_needed
+        "Set a watch screen lock to sign in" -> R.string.status_sign_in_needs_screen_lock
         "Watch lock is new. Sign in again." -> R.string.status_watch_lock_not_trusted
         "Sign in again to turn this off" -> R.string.status_sign_in_to_turn_lock_off
         "Sign-in expired. Sign in again." -> R.string.status_sign_in_expired_sign_in_again

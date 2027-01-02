@@ -130,6 +130,12 @@ Both draw from the last car state the app has seen. When that is more than ten m
 2. Tap the email field and type your Lucid account email with the watch's keyboard.
 3. Type your password the same way.
 
+**The watch needs a screen lock (PIN or pattern) before you can sign in.** On a watch without one the sign-in screen reads "Set a watch screen lock to sign in", and a sign-in is refused on the watch, before the password is sent anywhere. Set a lock in the watch's settings, come back to the app and sign in. No setting turns this off.
+
+The reason is how Lucid signs an app in: with the email and the password, and nothing else. Two-factor authentication can be set on a Lucid account, but as far as this project knows Lucid asks for the second factor on its website only, not when an app signs in, and an app cannot add that step, because it is Lucid's servers that would have to ask for it. So a signed-in watch is a key to the car, and the one thing the app can see to is that the watch locks itself when it leaves your wrist. The requirement stays until Lucid asks for a second factor at this sign-in.
+
+What it does not do: a sign-in made with an earlier version stays, and so does one on a watch whose lock is taken off later. The commands that open the car are then held as described under **Watch lock needed**. The demo account, which has no car and sends nothing to Lucid, signs in without a lock.
+
 The sign-in screen says that the app is unofficial, comes with no warranty and is used at your own risk. The same notice stays at the bottom of the Details page. The full text is in the [Disclaimer](#disclaimer).
 
 The app keeps you signed in and renews the sign-in by itself. If Lucid ends the session, the app returns to this screen with the message "Sign-in expired. Sign in again."
@@ -197,6 +203,7 @@ The watch can only ask Lucid's cloud to wake the car, and the cloud has to reach
 - The sign-in tokens are stored encrypted with a key kept in the watch's Android Keystore, and the app's data is excluded from backups and device transfer.
 - Release builds omit debug and info logs. Even in debug builds the transport logs method names, byte counts, status and timing without dumping request bodies, response bodies or server error text.
 - Your password is sent only to Lucid's sign-in service and is not stored.
+- Signing in needs a screen lock on the watch, and that cannot be turned off (see [Signing in and choosing a car](#signing-in-and-choosing-a-car)): Lucid asks an app for the password only, so the watch itself has to be one that locks.
 - Commands that open the car need a screen lock on the watch, unless you turn that off (see **Watch lock needed** above). The screen lock of the watch is what stops someone else from using the app.
 - All traffic uses HTTPS to Lucid's servers. The app has no server of its own and sends nothing anywhere else.
 - This is an unofficial app that uses Lucid's private API. It can stop working when Lucid changes that API.

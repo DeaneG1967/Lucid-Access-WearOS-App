@@ -99,6 +99,11 @@ data class GravityWatchUiState(
     val usePsi: Boolean = true,
     /** Opening commands (unlock, frunk, trunk, vent windows, charge port) need a watch screen lock. */
     val requireScreenLock: Boolean = true,
+    /**
+     * The watch has a screen lock (PIN or pattern), as of the last time the app came to the
+     * screen. Without one nobody is signed in: the sign-in screen says so before anything is typed.
+     */
+    val watchHasScreenLock: Boolean = true,
     /** Newest first, for this vehicle and this session only. Never persisted or logged. */
     val recentCommands: List<CommandOutcome> = emptyList(),
     val privateSurfaces: Boolean = false,
@@ -514,6 +519,13 @@ class GravityWatchViewModel(
          * be somebody else's.
          */
         const val SCREEN_LOCK_NOT_TRUSTED_MESSAGE = "Watch lock is new. Sign in again."
+        /**
+         * Shown on the sign-in screen of a watch that has no screen lock, and when a sign-in is
+         * refused for it. Lucid asks for nothing but the password at this sign-in (a second
+         * factor set on the account is asked for on its website only), so a signed-in watch is
+         * a key to the car: it has to be one that locks itself off the wrist. Not a setting.
+         */
+        const val SIGN_IN_NEEDS_SCREEN_LOCK_MESSAGE = "Set a watch screen lock to sign in"
         /** Shown when turning the screen lock requirement off is refused. */
         const val LOCK_SETTING_NEEDS_SIGN_IN_MESSAGE = "Sign in again to turn this off"
         /**
@@ -692,6 +704,7 @@ class GravityWatchViewModel(
     private var passwordSignInAtMs: Long? = null
 
     init {
+        noteScreenLockForSignIn()
         beginRestore()
         // For the diagnostic log: what the screen says and holds, each time that changes.
         viewModelScope.launch {
@@ -885,6 +898,8 @@ class GravityWatchViewModel(
             if (interactive) returnHomeAfterAbsence() else noteWatchLeft()
         }
 
+        // Back from the watch's settings, perhaps: a lock set there lets the wearer sign in.
+        noteScreenLockForSignIn()
         if (!_uiState.value.isAuthenticated) return
 
         resumeConfirmation()
@@ -1809,6 +1824,24 @@ class GravityWatchViewModel(
     }
 
     /**
+     * Reads whether the watch has a screen lock, for the sign-in screen (see
+     * [GravityWatchUiState.watchHasScreenLock]), and takes a refused sign-in's message off once
+     * the watch has one. The lock cannot change while the app stays in front, so reading it when
+     * the app starts and each time it comes to the screen keeps it true.
+     */
+    private fun noteScreenLockForSignIn() {
+        val secure = isDeviceSecure()
+        _uiState.update {
+            it.copy(
+                watchHasScreenLock = secure,
+                errorMessage = it.errorMessage.takeUnless { shown ->
+                    secure && shown == SIGN_IN_NEEDS_SCREEN_LOCK_MESSAGE
+                }
+            )
+        }
+    }
+
+    /**
      * Whether a command that opens the car up may be sent: with [GravityWatchUiState.requireScreenLock]
      * on, only from a watch that has a trusted screen lock (see [isScreenLockTrusted]), so a
      * watch someone else picks up (it locks when taken off the wrist) can't open the car. Shows
@@ -1841,6 +1874,15 @@ class GravityWatchViewModel(
         if (email.isBlank() || password.isBlank()) {
             _uiState.update {
                 it.copy(errorMessage = "Enter your Lucid account email and password.")
+            }
+            return
+        }
+        // Asked before anything is sent: the password of a refused sign-in never leaves the watch.
+        // The demo has no car and sends nothing to Lucid, so it needs no lock.
+        if (!isDeviceSecure() && !repository.isDemoSignIn(email.trim(), password)) {
+            AppLog.i(TAG) { "Sign-in refused: the watch has no screen lock" }
+            _uiState.update {
+                it.copy(watchHasScreenLock = false, errorMessage = SIGN_IN_NEEDS_SCREEN_LOCK_MESSAGE)
             }
             return
         }
@@ -2983,6 +3025,8 @@ class GravityWatchViewModel(
             useMiles = repository.isMilesPreferred(),
             usePsi = repository.isPsiPreferred(),
             requireScreenLock = repository.isScreenLockRequired(),
+            // The sign-in screen is next: it says so when the watch has no screen lock.
+            watchHasScreenLock = isDeviceSecure(),
             privateSurfaces = repository.privateSurfaces(),
             wakeOnOpen = repository.isWakeOnOpenEnabled(),
             diagnosticLog = repository.isDiagnosticLogEnabled()
