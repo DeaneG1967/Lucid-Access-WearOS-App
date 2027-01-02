@@ -2719,7 +2719,9 @@ class GravityWatchViewModelTest {
     @Test
     fun carThatDoesNotWake_isNotSentWakeUpsForever() = runTest {
         val repo = FakeLucidVehicleRepository().apply { wakeHasNoEffect = true }
-        val viewModel = GravityWatchViewModel.Factory(repo).create(GravityWatchViewModel::class.java)
+        var now = 0L
+        val viewModel = GravityWatchViewModel.Factory(repo, elapsedRealtimeMs = { now })
+            .create(GravityWatchViewModel::class.java)
         viewModel.login("owner@lucidmotors.com", "password123", LucidRegion.US)
         runCurrent()
         try {
@@ -2746,12 +2748,22 @@ class GravityWatchViewModelTest {
             assertEquals("Waking car…", viewModel.uiState.value.controlsLockedReason)
             assertFalse(viewModel.uiState.value.canWakeManually)
 
-            // Looking at the watch again allows a new round.
+            // Looking at the watch again a moment later does not start a new round...
             advanceTimeBy(600_000L)
             runCurrent()
             val afterManual = repo.wakeCount
             viewModel.setInteractivePowerState(false)
             runCurrent()
+            now += 10_000L
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+            assertEquals(afterManual, repo.wakeCount)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+
+            // ...coming back to it after more than a minute does.
+            viewModel.setInteractivePowerState(false)
+            runCurrent()
+            now += GravityWatchViewModel.AUTO_WAKE_NEW_ROUND_AFTER_MS + 1_000L
             viewModel.setInteractivePowerState(true)
             runCurrent()
             assertEquals(afterManual + 1, repo.wakeCount)
@@ -4330,6 +4342,7 @@ class GravityWatchViewModelTest {
         val round = GravityWatchViewModel.MAX_AUTO_WAKE_ATTEMPTS
         fun lookAwayAndBack() {
             viewModel.setInteractivePowerState(false)
+            advanceTimeBy(GravityWatchViewModel.AUTO_WAKE_NEW_ROUND_AFTER_MS + 1_000L)
             runCurrent()
             viewModel.setInteractivePowerState(true)
             runCurrent()
@@ -4340,7 +4353,7 @@ class GravityWatchViewModelTest {
             runCurrent()
             assertEquals(round, repo.wakeCount)
 
-            // Five minutes in, a look starts another round, as before.
+            // Five minutes in, a look after a minute away starts another round.
             lookAwayAndBack()
             advanceTimeBy(120_000)
             runCurrent()
@@ -7896,6 +7909,61 @@ class GravityWatchViewModelTest {
             runCurrent()
             assertEquals(2, repo.wakeCount)
         } finally {
+            viewModel.suspendPolling()
+        }
+    }
+
+    @Test
+    fun looksAtAWatchThatKeepsDimming_areOneRoundOfWakeUps_thenTheLineIsThereToTap() = runTest {
+        // Log of 2027-01-01: a car that did not answer, a watch that dimmed every few seconds,
+        // and four wake-ups that were each "1 of 3", because every look began the count anew.
+        val repo = FakeLucidVehicleRepository().apply { wakeHasNoEffect = true }
+        val viewModel = signedInWithClock(repo, 1_800_000_000_000L)
+        runCurrent()
+        fun dimFor(ms: Long) {
+            viewModel.setInteractivePowerState(false)
+            advanceTimeBy(ms)
+            runCurrent()
+            viewModel.setInteractivePowerState(true)
+            runCurrent()
+        }
+        val logged = mutableListOf<String>()
+        val sinkBefore = com.droid.lucidgravitywatch.util.AppLog.sink
+        com.droid.lucidgravitywatch.util.AppLog.sink = { _, _, message -> logged += message }
+        try {
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(1, repo.wakeCount)
+
+            dimFor(25_000)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(2, repo.wakeCount)
+            dimFor(25_000)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(3, repo.wakeCount)
+            assertEquals(
+                listOf("Wake-up 1 of 3 sent unasked", "Wake-up 2 of 3 sent unasked", "Wake-up 3 of 3 sent unasked"),
+                logged.filter { it.startsWith("Wake-up ") }
+            )
+
+            // The three are used up: further looks send nothing, and the line can be tapped.
+            dimFor(40_000)
+            advanceTimeBy(5_000)
+            runCurrent()
+            dimFor(40_000)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(3, repo.wakeCount)
+            assertEquals("Car asleep", viewModel.uiState.value.controlsLockedReason)
+            assertTrue(viewModel.uiState.value.canWakeManually)
+            viewModel.wakeVehicle()
+            runCurrent()
+            assertEquals(4, repo.wakeCount)
+        } finally {
+            com.droid.lucidgravitywatch.util.AppLog.sink = sinkBefore
             viewModel.suspendPolling()
         }
     }

@@ -481,11 +481,19 @@ class GravityWatchViewModel(
         const val AUTO_WAKE_MIN_BATTERY_PERCENT = 5.0
         /**
          * Automatic wake-ups sent in a row while the car stays unreachable. After these the app
-         * stops trying (and drops back to idle polling) until the user asks, or looks at the watch
-         * again: a car out of coverage would otherwise be sent a wake-up every 30 s, and polled
-         * every second, for as long as the app is on screen.
+         * stops trying (and drops back to idle polling) until the user asks, or comes back to the
+         * watch after [AUTO_WAKE_NEW_ROUND_AFTER_MS]: a car out of coverage would otherwise be
+         * sent a wake-up every 30 s, and polled every second, for as long as the app is on screen.
          */
         const val MAX_AUTO_WAKE_ATTEMPTS = 3
+        /**
+         * Away from the watch for longer than this, a look at it starts a new round of
+         * [MAX_AUTO_WAKE_ATTEMPTS]. A shorter time away is the same look: the screen of a watch
+         * dims after a few seconds, and someone waiting for a car to wake brings it back again
+         * and again. Counted anew at each of those, the three were no limit at all (log of
+         * 2027-01-01: four wake-ups, each one "1 of 3").
+         */
+        const val AUTO_WAKE_NEW_ROUND_AFTER_MS = RETURN_HOME_AFTER_MS
         /** A poll that takes longer than this is abandoned and counted as failed. */
         const val POLL_TIMEOUT_MS = 10_000L
         /** Longest wait between polls while they keep failing. */
@@ -953,9 +961,10 @@ class GravityWatchViewModel(
             )
         }
         if (interactive && autoWakeWindowStartMs == null) autoWakeWindowStartMs = elapsedRealtimeMs()
+        var awayMs: Long? = null
         if (interactive != wasInteractive) {
             AppLog.d(TAG) { "Watch power state -> ${if (interactive) "interactive" else "ambient"}" }
-            if (interactive) returnHomeAfterAbsence() else noteWatchLeft()
+            if (interactive) awayMs = returnHomeAfterAbsence() else noteWatchLeft()
         }
 
         if (!_uiState.value.isAuthenticated) return
@@ -965,10 +974,12 @@ class GravityWatchViewModel(
             isScreenLockTrusted()
             markTelemetryStaleIfOld()
             scheduleExpiry()
-            // The user is looking again: try at once, and allow a new round of wake-ups (while
-            // the app has not been on the screen for longer than AUTO_WAKE_WINDOW_MS).
+            // The user is looking again: try at once. Back after more than a minute, that is a
+            // new round of wake-ups (while the app has not been on the screen for longer than
+            // AUTO_WAKE_WINDOW_MS). Back sooner, it is the same look: a watch dims every few
+            // seconds while its wearer waits for the car, and the wake-ups sent so far count.
             consecutivePollFailures = 0
-            autoWakeAttempts = 0
+            if (awayMs == null || awayMs > AUTO_WAKE_NEW_ROUND_AFTER_MS) autoWakeAttempts = 0
             startPollingLoop(pollImmediately = rateLimitBackoffJob?.isActive != true)
         } else if (wasInteractive && !interactive && waitingForPoll) {
             // Replace an already scheduled fast tick without interrupting an in-flight read.
@@ -989,9 +1000,11 @@ class GravityWatchViewModel(
     /**
      * Back after more than [RETURN_HOME_AFTER_MS]: start on the home screen, not on the page that
      * happened to be open (the horn is one tap away there).
+     *
+     * Returns how long the watch was not looked at; null when it was not noted (the first look).
      */
-    private fun returnHomeAfterAbsence() {
-        val leftAt = leftAtMs ?: return
+    private fun returnHomeAfterAbsence(): Long? {
+        val leftAt = leftAtMs ?: return null
         leftAtMs = null
         val away = elapsedRealtimeMs() - leftAt
         if (away > STALE_CONFIRMATION_AFTER_MS) {
@@ -1000,8 +1013,8 @@ class GravityWatchViewModel(
             // after the tap: read the car once, then say what became of it.
             confirmations.expirePaused()
         }
-        if (away <= RETURN_HOME_AFTER_MS) return
-        if (_uiState.value.currentPage != WatchPage.HOME) openPage(WatchPage.HOME)
+        if (away > RETURN_HOME_AFTER_MS && _uiState.value.currentPage != WatchPage.HOME) openPage(WatchPage.HOME)
+        return away
     }
 
     /** Freezes the controls until the next successful fetch when the shown car state is old. */
