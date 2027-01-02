@@ -39,7 +39,7 @@ Check the verification output for an actual signature and the intended signer. A
 
 - Prepare the listing icon, feature graphic and watch captures separately. The [screenshots directory](../docs/screenshots/) contains synthetic development examples. Verify dimensions, translations and appearance against the candidate. Use demo data and remove personal information.
 - Test English, Spanish, French and German, including a small round screen, long labels, missing readings, privacy mode and temporary sign-in recovery.
-- Test the local reviewer experience on a clean install. Follow the demo path in [LucidVehicleRepository.kt](../app/src/main/java/com/droid/lucidgravitywatch/repository/LucidVehicleRepository.kt). Supply current demo instructions through the reviewer access form. Never supply a real owner account or use a real car for reviewer access.
+- Test the local reviewer experience on a clean install. Follow the demo path in [LucidVehicleRepository.kt](../app/src/main/java/com/droid/lucidgravitywatch/repository/LucidVehicleRepository.kt). Supply current demo instructions through the reviewer access form. Never supply a real owner account or use a real car for reviewer access. The demo account signs in on a watch or emulator that has no screen lock; every other sign-in is refused there with "Set a watch screen lock to sign in", so include a run on a device without a lock.
 - Check the privacy statement and store disclosures against the actual session, background refresh and cached vehicle behavior. Confirm the reviewer can sign out and see the signed-out watch surfaces.
 
 ## Suggested listing

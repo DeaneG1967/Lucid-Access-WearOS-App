@@ -288,6 +288,32 @@ class LucidCloudVehicleRepositoryTest {
     }
 
     @Test
+    fun isDemoSignIn_isTrueOnlyForWhatSignInTreatsAsTheDemo() = runTest {
+        // A watch without a screen lock is signed in to the demo only. What this says is the demo
+        // must send nothing, and everything else must be an ordinary sign-in.
+        val transport = FakeGrpcTransport()
+        val repo = LucidCloudVehicleRepository(transport, InMemorySessionStore())
+        val email = LucidCloudVehicleRepository.DEMO_REVIEWER_EMAIL
+        val password = LucidCloudVehicleRepository.DEMO_REVIEWER_PASSWORD
+
+        assertTrue(repo.isDemoSignIn(email, password))
+        assertTrue(repo.isDemoSignIn(" ${email.uppercase()} ", password))
+        assertFalse(repo.isDemoSignIn(email, "$password "))
+        assertFalse(repo.isDemoSignIn(email, password.lowercase()))
+        assertFalse(repo.isDemoSignIn("owner@example.com", password))
+        assertFalse(repo.isDemoSignIn(email, ""))
+
+        repo.login(" ${email.uppercase()} ", password, LucidRegion.US)
+        assertTrue(repo.isDemoSession())
+        assertTrue(transport.recordedCalls.isEmpty())
+        repo.logout()
+
+        runCatching { repo.login(email, "$password ", LucidRegion.US) }
+        assertFalse(repo.isDemoSession())
+        assertEquals(1, transport.recordedCalls.size)
+    }
+
+    @Test
     fun carWithoutAnId_isSentNoCommandAndNoWakeUp() = runTest {
         val transport = FakeGrpcTransport()
         val sessionStore = InMemorySessionStore()

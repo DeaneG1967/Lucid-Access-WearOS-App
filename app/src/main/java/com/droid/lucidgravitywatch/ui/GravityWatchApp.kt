@@ -543,6 +543,10 @@ private fun LoginForm(
     scrollsWithCrown: Boolean = true
 ) {
     val scrollState = rememberScrollState()
+    // A watch without a screen lock is not signed in. Said where an error would stand, before
+    // the wearer types an e-mail address and a password on a watch only to be refused.
+    val screenLockNotice =
+        GravityWatchViewModel.SIGN_IN_NEEDS_SCREEN_LOCK_MESSAGE.takeUnless { uiState.watchHasScreenLock }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -590,7 +594,7 @@ private fun LoginForm(
                 onValueEntered = onEmailEntered
             )
 
-            val displayedError = localError ?: uiState.errorMessage
+            val displayedError = localError ?: uiState.errorMessage ?: screenLockNotice
             if (!displayedError.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -632,7 +636,7 @@ private fun LoginForm(
                 )
             }
 
-            val displayedError = localError ?: uiState.errorMessage
+            val displayedError = localError ?: uiState.errorMessage ?: screenLockNotice
             if (!displayedError.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(

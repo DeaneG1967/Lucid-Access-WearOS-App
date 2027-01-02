@@ -61,6 +61,12 @@ interface LucidVehicleRepository {
 
     /** The active session is the demo: a made-up car, and nothing is sent to Lucid. */
     fun isDemoSession(): Boolean = false
+
+    /**
+     * Whether a sign-in with these would start the demo and not reach Lucid. The demo has no car
+     * to open, so it is let in on a watch without a screen lock (see the view model's `login`).
+     */
+    fun isDemoSignIn(email: String, password: String): Boolean = false
     fun isFahrenheitPreferred(): Boolean
     fun setFahrenheitPreferred(fahrenheit: Boolean)
     fun getSelectedVehicleId(): String?
@@ -362,6 +368,9 @@ class LucidCloudVehicleRepository(
 
     override fun isDemoSession(): Boolean = isDemoSession(sessionStore.loadSession())
 
+    override fun isDemoSignIn(email: String, password: String): Boolean =
+        email.trim().equals(DEMO_REVIEWER_EMAIL, ignoreCase = true) && password == DEMO_REVIEWER_PASSWORD
+
     override fun getActiveSession(): LucidSession? = sessionStore.loadSession()
 
     override fun isFahrenheitPreferred(): Boolean = sessionStore.isFahrenheitPreferred()
@@ -449,9 +458,7 @@ class LucidCloudVehicleRepository(
             ++loginGeneration
         }
         val trimmedEmail = email.trim()
-        if (trimmedEmail.equals(DEMO_REVIEWER_EMAIL, ignoreCase = true) &&
-            password == DEMO_REVIEWER_PASSWORD
-        ) {
+        if (isDemoSignIn(trimmedEmail, password)) {
             val demoSession = LucidSession(
                 uid = "demo-reviewer-uid",
                 idToken = DEMO_REVIEWER_TOKEN,
