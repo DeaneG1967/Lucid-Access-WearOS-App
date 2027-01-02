@@ -265,6 +265,7 @@ When something goes wrong that the screen does not explain (the car woke and a b
 While it is on, the app writes one line for each thing it does and each change it sees:
 
 - each request to Lucid's cloud by name, with how long it took and the status that came back,
+- the regular read of the car's state, counted: it goes out every second or so while the app is on the screen, so a run of reads that went well is one line, with how many there were, how long the answers took and how old the car's newest report was (`since 16:27:45.142: 9× ← GetVehicleState OK 194–240ms; 9× poll completed, report age 27–35s`). A car that is listening keeps that age at a few seconds; one that has stopped shows it growing. A read that fails, or that the app gives up, is a line of its own,
 - what the car reports when that changes: power state, lock, frunk, trunk, charge port, doors, gear, charging state, which parts the report carried, how old it is and whether new ones keep arriving,
 - what the screen shows and holds: the page, the message on the status line, why the controls are frozen,
 - each command from the tap to the car's confirmation, and each tap that was ignored, with the reason,

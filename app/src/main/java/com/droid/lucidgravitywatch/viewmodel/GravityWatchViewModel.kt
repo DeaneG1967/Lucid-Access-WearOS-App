@@ -369,6 +369,8 @@ class GravityWatchViewModel(
          */
         const val REPORT_QUIET_WAKE_AFTER_MS = 60_000L
         const val CAR_MOVING_MESSAGE = "Car is in gear"
+        /** What the regular read of the car's state is called in the log. */
+        private const val POLL_SOURCE = "poll"
         const val KEEP_CLIMATE_ON_MESSAGE = "Keep Climate is on"
 
         /** Away for longer than this, the app comes back on its home screen. */
@@ -1114,7 +1116,7 @@ class GravityWatchViewModel(
 
         val showYellowDot = _uiState.value.isInteractive
         _uiState.update { it.copy(isPolling = showYellowDot) }
-        fetchAndApplyVehicleState("poll", retriesQuietly = true)
+        fetchAndApplyVehicleState(POLL_SOURCE, retriesQuietly = true)
     }
 
     /**
@@ -1174,7 +1176,17 @@ class GravityWatchViewModel(
             }
             val rawPolledVehicle = fetched.firstOrNull { it.vehicleId == selectedId }
 
-            AppLog.i(TAG) { "$source completed" }
+            if (source == POLL_SOURCE) {
+                // Every second or so: counted in the diagnostic log, with how old the car's
+                // newest report was at each. A car that is listening keeps that at a few seconds.
+                val reportAgeS = rawPolledVehicle?.lastUpdatedMs?.takeIf { it > 0L }
+                    ?.let { reported -> wallClockMs?.invoke()?.let { (it - reported) / 1000 } }
+                AppLog.routine(TAG, what = "$source completed, report age", value = reportAgeS ?: AppLog.NO_VALUE, unit = "s") {
+                    "$source completed"
+                }
+            } else {
+                AppLog.i(TAG) { "$source completed" }
+            }
             val polledVehicle = rawPolledVehicle?.let { settleWake(it) }
             val vehicles = fetched.replacing(polledVehicle)
             if (polledVehicle != null) {

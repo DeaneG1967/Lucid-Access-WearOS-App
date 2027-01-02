@@ -7015,4 +7015,46 @@ class GravityWatchViewModelTest {
             viewModel.suspendPolling()
         }
     }
+
+    @Test
+    fun diagnosticLog_countsTheRegularReads_withTheAgeOfTheCarsNewestReportAtEach() = runTest {
+        // What tells a car that listens from one that has stopped: the first keeps its newest
+        // report a few seconds old, the second's grows older with every read.
+        val lines = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val ages = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val wallStart = 1_800_000_000_000L
+        val repo = awakeUnlockableRepo().apply {
+            reportClock = { wallStart + (testScheduler.currentTime / 1_500L) * 1_500L }
+        }
+        val viewModel = signedInWithClock(repo, wallStart)
+        runCurrent()
+        try {
+            com.droid.lucidgravitywatch.util.AppLog.sink = { _, tag, message -> lines += "$tag: $message" }
+            val named = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+            com.droid.lucidgravitywatch.util.AppLog.routineSink = { what, value, unit ->
+                named += "$what [$unit]"
+                ages += value
+            }
+            viewModel.setInteractivePowerState(true)
+            advanceTimeBy(12_000)
+            runCurrent()
+            assertTrue(ages.toString(), ages.size >= 3)
+            assertTrue(ages.toString(), ages.all { it in 0L..1L })
+            assertEquals(setOf("poll completed, report age [s]"), named.toSet())
+            // None of them is a line of its own.
+            assertTrue(lines.toString(), lines.none { "poll completed" in it })
+
+            // Its reports stop: the age goes up read by read.
+            val last = wallStart + testScheduler.currentTime
+            repo.reportClock = { last }
+            ages.clear()
+            advanceTimeBy(9_500)
+            runCurrent()
+            assertEquals(ages.toString(), ages.sorted(), ages.toList())
+            assertTrue(ages.toString(), ages.last() >= 9L)
+        } finally {
+            com.droid.lucidgravitywatch.util.AppLog.sink = null
+            viewModel.suspendPolling()
+        }
+    }
 }

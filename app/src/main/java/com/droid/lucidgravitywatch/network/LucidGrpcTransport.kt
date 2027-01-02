@@ -198,7 +198,15 @@ class OkHttpLucidGrpcTransport(
             requestBuilder.header(k, v)
         }
 
-        AppLog.i(TAG) { "→ $normalizedMethod request=${requestProtobuf.size}B" }
+        // The state read goes out every second or so: its request and its answer are counted
+        // in the diagnostic log, not written one by one. Every other call, and a state read
+        // that fails or is given up, is a line of its own.
+        val routine = isRoutineRead(normalizedMethod)
+        if (routine) {
+            AppLog.routine(TAG, what = null) { "→ $normalizedMethod request=${requestProtobuf.size}B" }
+        } else {
+            AppLog.i(TAG) { "→ $normalizedMethod request=${requestProtobuf.size}B" }
+        }
         val startedAtNanos = System.nanoTime()
 
         // Asynchronous and cancellable: when the caller is cancelled (the app is left, a poll
@@ -210,8 +218,14 @@ class OkHttpLucidGrpcTransport(
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAtNanos)
-                    AppLog.w(TAG) {
-                        "✕ $normalizedMethod network failure after ${elapsedMs}ms: ${e.javaClass.simpleName}"
+                    if (call.isCanceled() && !gaveUp.get()) {
+                        // The app's own doing (a read overtaken by a command, the app left): not
+                        // a failure of the network, and not to be read as one.
+                        AppLog.i(TAG) { "✕ $normalizedMethod given up by the app after ${elapsedMs}ms" }
+                    } else {
+                        AppLog.w(TAG) {
+                            "✕ $normalizedMethod network failure after ${elapsedMs}ms: ${e.javaClass.simpleName}"
+                        }
                     }
                     // Whatever OkHttp made of it: the command was given up, not sent.
                     continuation.resumeWith(Result.failure(if (gaveUp.get()) CommandNotSentException() else e))
@@ -224,8 +238,12 @@ class OkHttpLucidGrpcTransport(
                     result.exceptionOrNull()?.let { err ->
                         if (err is IOException && err !is LucidApiException) {
                             val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAtNanos)
-                            AppLog.w(TAG) {
-                                "✕ $normalizedMethod network failure after ${elapsedMs}ms: ${err.javaClass.simpleName}"
+                            if (call.isCanceled()) {
+                                AppLog.i(TAG) { "✕ $normalizedMethod given up by the app after ${elapsedMs}ms" }
+                            } else {
+                                AppLog.w(TAG) {
+                                    "✕ $normalizedMethod network failure after ${elapsedMs}ms: ${err.javaClass.simpleName}"
+                                }
                             }
                         }
                     }
@@ -316,8 +334,14 @@ class OkHttpLucidGrpcTransport(
                 cause = err
             )
         }
-        AppLog.i(TAG) {
-            "← $normalizedMethod OK (${elapsedMs}ms) response=${decoded.size}B"
+        if (isRoutineRead(normalizedMethod)) {
+            AppLog.routine(TAG, what = "← ${normalizedMethod.substringAfterLast('/')} OK", value = elapsedMs, unit = "ms") {
+                "← $normalizedMethod OK (${elapsedMs}ms) response=${decoded.size}B"
+            }
+        } else {
+            AppLog.i(TAG) {
+                "← $normalizedMethod OK (${elapsedMs}ms) response=${decoded.size}B"
+            }
         }
         return decoded
     }
@@ -380,6 +404,12 @@ class OkHttpLucidGrpcTransport(
          */
         internal fun isRepeatableRead(method: String): Boolean =
             method.endsWith("/GetVehicleState") || method.endsWith("/GetUserVehicles")
+
+        /**
+         * The read that is repeated every second or so while the app is on the screen. The
+         * diagnostic log counts the ones that go well (see [AppLog.routine]).
+         */
+        internal fun isRoutineRead(method: String): Boolean = method.endsWith("/GetVehicleState")
 
         private val GRPC_HEADER_SANITIZER = Interceptor { chain ->
             val sanitized = chain.request().newBuilder()
