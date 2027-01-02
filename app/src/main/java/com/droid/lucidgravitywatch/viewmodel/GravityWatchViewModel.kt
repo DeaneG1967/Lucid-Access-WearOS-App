@@ -352,11 +352,15 @@ class GravityWatchViewModel(
         /**
          * A car that is awake sends a report every one to three seconds. One whose newest report
          * is older than this, with no new one seen for as long, has stopped talking to Lucid's
-         * cloud (see [GravityWatchUiState.isCarQuiet]). The same length as the watch's own reads
-         * may reach before the controls freeze ([TELEMETRY_STALE_AFTER_MS]): the picture of the
-         * car that a command is sent on is no older than this, whichever end it grew old at.
+         * cloud (see [GravityWatchUiState.isCarQuiet]): it has missed two reports at least.
+         *
+         * It was fifteen seconds at first. A Gravity that stays awake goes silent for about a
+         * minute now and then, and an unlock tapped fifteen seconds into such a minute was
+         * accepted by Lucid Cloud and lost, a moment before the controls were held. The sooner
+         * the silence is noticed, the fewer taps fall into it; a tap in its first seconds
+         * cannot be told from one to a car that is listening.
          */
-        const val REPORT_QUIET_AFTER_MS = 15_000L
+        const val REPORT_QUIET_AFTER_MS = 6_000L
         /**
          * A car whose last report says "awake" and that has sent none for this long is woken
          * unasked, like one that reports "asleep" (see [wakeIfAsleep]): it is on its way to
@@ -2039,14 +2043,15 @@ class GravityWatchViewModel(
      * two signs says that it has not: its newest report is fresh by the watch's clock, or the
      * watch has itself just seen a new one arrive while they keep coming. The second holds
      * whatever the two clocks say: a watch whose clock is off waits a read or two for it and is
-     * not locked out. It is given one read's spacing more, since the watch sees a new report
-     * only when it reads. A clock that runs behind makes every report look fresh, which leaves
-     * the app as it was before this test.
+     * not locked out. This is asked right after a read, which is when the watch sees a new
+     * report: however far apart the reads are, a car that reports is found to have done so. A
+     * clock that runs behind makes every report look fresh, which leaves the app as it was
+     * before this test.
      */
     private fun isQuiet(vehicle: GravityVehicleSnapshot, liveReports: Boolean): Boolean {
         val now = wallClockMs?.invoke() ?: return false
         if (vehicle.lastUpdatedMs <= 0L || now - vehicle.lastUpdatedMs <= REPORT_QUIET_AFTER_MS) return false
-        return !(liveReports && reports.advancedWithin(REPORT_QUIET_AFTER_MS + resolvePollIntervalMs()))
+        return !(liveReports && reports.advancedWithin(REPORT_QUIET_AFTER_MS))
     }
 
     /**
