@@ -17,6 +17,10 @@ internal class CommandConfirmationTimer(
 
     private var pending: Pending? = null
 
+    /** A wait is open: running, or paused with time left. */
+    val isWaiting: Boolean
+        get() = pending != null
+
     fun start(label: String, timeout: Long) {
         clear()
         pending = Pending(label, timeout)

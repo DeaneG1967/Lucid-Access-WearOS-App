@@ -60,6 +60,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.junit.Assert.assertFalse
+import com.droid.lucidgravitywatch.viewmodel.GravityWatchViewModel
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], application = Application::class)
@@ -2816,5 +2818,59 @@ class GravityWatchAppUiTest {
         state.value = state.value.copy(isWakingVehicle = false, isCarQuiet = false)
         composeTestRule.onNodeWithTag("vehicle_status_text").assertDoesNotExist()
         composeTestRule.onNodeWithTag("primary_lock_toggle_button").assertIsEnabled()
+    }
+
+    @Test
+    fun commandThatWaitsForTheCar_keepsTheScreenOn_untilTheWaitIsOver() {
+        var awaiting by mutableStateOf(false)
+        lateinit var view: android.view.View
+        composeTestRule.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            CommandScreenHold(awaitingCar = awaiting)
+        }
+        composeTestRule.runOnIdle { assertFalse(view.keepScreenOn) }
+
+        awaiting = true
+        composeTestRule.runOnIdle { assertTrue(view.keepScreenOn) }
+        // Well into the wait, still on.
+        composeTestRule.mainClock.advanceTimeBy(60_000)
+        composeTestRule.runOnIdle { assertTrue(view.keepScreenOn) }
+
+        awaiting = false
+        composeTestRule.runOnIdle { assertFalse(view.keepScreenOn) }
+    }
+
+    @Test
+    fun waitThatFailsToEnd_doesNotKeepTheScreenOnForGood() {
+        lateinit var view: android.view.View
+        composeTestRule.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            CommandScreenHold(awaitingCar = true)
+        }
+        composeTestRule.runOnIdle { assertTrue(view.keepScreenOn) }
+
+        composeTestRule.mainClock.advanceTimeBy(GravityWatchViewModel.COMMAND_SCREEN_ON_MAX_MS + 1_000)
+
+        composeTestRule.runOnIdle { assertFalse(view.keepScreenOn) }
+    }
+
+    @Test
+    fun screenStaysOn_untilTheLastPartThatAskedForItIsGone() {
+        // The diagnostic log's page and a command that waits for the car can both be up.
+        var first by mutableStateOf(true)
+        var second by mutableStateOf(true)
+        lateinit var view: android.view.View
+        composeTestRule.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            if (first) KeepScreenOn()
+            if (second) KeepScreenOn()
+        }
+        composeTestRule.runOnIdle { assertTrue(view.keepScreenOn) }
+
+        first = false
+        composeTestRule.runOnIdle { assertTrue(view.keepScreenOn) }
+
+        second = false
+        composeTestRule.runOnIdle { assertFalse(view.keepScreenOn) }
     }
 }
